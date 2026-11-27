@@ -72,7 +72,7 @@ func (a *app) newLocatorCommand() *cobra.Command {
 }
 
 func (a *app) newLocatorFindCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
+	var targetID, urlContains, titleContains, frameID string
 	var targetIndex int
 	var by, role, testIDAttr string
 	var exact, includeHidden bool
@@ -85,32 +85,45 @@ func (a *app) newLocatorFindCommand() *cobra.Command {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
 				return err
 			}
+			if frameID != "" && (targetID == "" || urlContains != "" || titleContains != "" || targetIndex != 0) {
+				return commandError("usage", "usage", "--frame requires an exact parent --target", ExitUsage, []string{"cdp locator find --help"})
+			}
 			by = normalizeLocatorStrategy(by)
 			if err := validateLocatorFindOptions(by, role, testIDAttr, limit); err != nil {
 				return err
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, session, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
 			defer session.Close(ctx)
 
 			var result locatorFindResult
-			if err := evaluateJSONValue(ctx, session, locatorFindExpression(by, args[0], role, exact, includeHidden, testIDAttr, limit), "locator find", &result); err != nil {
+			expression := locatorFindExpression(by, args[0], role, exact, includeHidden, testIDAttr, limit)
+			if frameID == "" {
+				err = evaluateJSONValue(ctx, session, expression, "locator find", &result)
+			} else {
+				err = evaluateExactChildFrame(ctx, client, session, targetID, frameID, expression, "frame locator find", &result)
+			}
+			if err != nil {
 				return err
 			}
 			if result.Error != nil {
 				return commandError("invalid_locator", "usage", fmt.Sprintf("locator %s %q: %s", by, args[0], result.Error.Message), ExitUsage, []string{"cdp locator find Search --by label --json", "cdp locator find Submit --by role --role button --json"})
 			}
-			next := locatorNextCommands(result)
 			report := map[string]any{
 				"ok":            true,
 				"target":        pageRow(target),
 				"locator":       result,
 				"matches":       result.Matches,
-				"next_commands": next,
+				"next_commands": locatorNextCommands(result),
+			}
+			if frameID != "" {
+				report["frame_id"] = frameID
+				report["parent_target_id"] = target.TargetID
+				report["next_commands"] = []string{"cdp frames --target " + shellQuote(target.TargetID) + " --json"}
 			}
 			if targetIndex > 0 {
 				report["target_index"] = targetIndex
@@ -119,6 +132,7 @@ func (a *app) newLocatorFindCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact child frame ID within the selected parent target")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")

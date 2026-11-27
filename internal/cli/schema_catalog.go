@@ -1416,6 +1416,8 @@ func schemaCatalog() map[string]schemaInfo {
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when locator discovery completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata, including a page selected by --target-index."},
+				{Name: "parent_target_id", Type: "string", Description: "Exact parent target ID when --frame is used."},
+				{Name: "frame_id", Type: "string", Description: "Verified child frame ID when --frame is used."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "locator", Type: "locator_find_result", Required: true, Description: "Requested strategy, query, strictness, counts, and bounded matches."},
 				{Name: "matches", Type: "array<locator_match>", Required: true, Description: "Matches duplicated for jq convenience with selector hints, role/name/text, visibility, and geometry."},
@@ -2005,6 +2007,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "assertion", Type: "assert_aria_snapshot_result", Required: true, Description: "Selector, normalized expected and actual snapshot text, expected_lines, actual_lines, embedded snapshot metadata, optional diff, match mode contains/exact/regex, pass/fail status, line_count, attempts, elapsed_ms, and poll_interval."},
 				{Name: "snapshot", Type: "a11y_snapshot", Required: true, Description: "Bounded accessibility snapshot used for the assertion, including selector scope, source, lines, text, line_count, depth, limit, truncation, and include_ignored metadata."},
+				{Name: "artifact", Type: "artifact", Description: "Optional local JSON evidence with timing, line counts, and mismatch positions. Page text and URLs are omitted."},
 			},
 		},
 		"assert-visible": {

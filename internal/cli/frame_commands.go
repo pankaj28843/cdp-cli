@@ -73,8 +73,28 @@ type textResult struct {
 
 func extractFrameText(ctx context.Context, client cdp.CommandClient, parent *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, outPath, selector string, limit, minChars int) (commandRetryResult, error) {
 	result := commandRetryResult{Target: &target}
-	if target.TargetID != parentID {
-		return result, targetNotFound("frame text requires the exact parent target ID")
+	var text textResult
+	if err := evaluateExactChildFrame(ctx, client, parent, parentID, frameID, textExpression(selector, limit, minChars), "frame text", &text); err != nil {
+		return result, err
+	}
+	if text.Error != nil {
+		return result, invalidSelectorError(selector, text.Error, "cdp text --help")
+	}
+	writtenPath := filepath.Clean(outPath)
+	if err := writeLocalFileAtomic(writtenPath, []byte(text.Text), 0o600); err != nil {
+		return result, fmt.Errorf("write frame text: %w", err)
+	}
+	result.Human = writtenPath
+	result.Data = map[string]any{
+		"ok": true, "parent_target_id": parentID, "frame_id": frameID,
+		"path": writtenPath, "count": text.Count,
+	}
+	return result, nil
+}
+
+func evaluateExactChildFrame(ctx context.Context, client cdp.CommandClient, parent *cdp.PageSession, parentID, frameID, expression, label string, out any) error {
+	if parent.TargetID != parentID {
+		return targetNotFound("frame inspection requires the exact parent target ID")
 	}
 
 	var owner struct {
@@ -82,7 +102,7 @@ func extractFrameText(ctx context.Context, client cdp.CommandClient, parent *cdp
 	}
 	params := map[string]any{"frameId": frameID}
 	if err := execSessionJSON(ctx, parent, "DOM.getFrameOwner", params, &owner); err != nil || owner.BackendNodeID == 0 {
-		return result, frameTextError(parentID, frameID, "frame_owner", err)
+		return frameInspectionError(parentID, frameID, "frame_owner", err)
 	}
 
 	var world struct {
@@ -97,41 +117,28 @@ func extractFrameText(ctx context.Context, client cdp.CommandClient, parent *cdp
 		if lookupErr == nil && info.TargetID == frameID && info.Type == "iframe" {
 			session, err = cdp.AttachToTargetWithClient(ctx, client, frameID, nil)
 			if err != nil {
-				return result, frameTextError(parentID, frameID, "attach", err)
+				return frameInspectionError(parentID, frameID, "attach", err)
 			}
 			defer session.Close(ctx)
 			err = execSessionJSON(ctx, session, "Page.createIsolatedWorld", params, &world)
 		}
 	}
 	if err != nil || world.ContextID == 0 {
-		return result, frameTextError(parentID, frameID, "execution_context", err)
+		return frameInspectionError(parentID, frameID, "execution_context", err)
 	}
-	var text textResult
-	if err := evaluateJSONValueInContext(ctx, session, world.ContextID, textExpression(selector, limit, minChars), "frame text", &text); err != nil {
-		return result, err
-	}
-	if text.Error != nil {
-		return result, invalidSelectorError(selector, text.Error, "cdp text --help")
+	if err := evaluateJSONValueInContext(ctx, session, world.ContextID, expression, label, out); err != nil {
+		return err
 	}
 
 	backendNodeID := owner.BackendNodeID
 	owner.BackendNodeID = 0
 	if err := execSessionJSON(ctx, parent, "DOM.getFrameOwner", params, &owner); err != nil || owner.BackendNodeID != backendNodeID {
-		return result, frameTextError(parentID, frameID, "frame_owner", err)
+		return frameInspectionError(parentID, frameID, "frame_owner", err)
 	}
-	writtenPath := filepath.Clean(outPath)
-	if err := writeLocalFileAtomic(writtenPath, []byte(text.Text), 0o600); err != nil {
-		return result, fmt.Errorf("write frame text: %w", err)
-	}
-	result.Human = writtenPath
-	result.Data = map[string]any{
-		"ok": true, "parent_target_id": parentID, "frame_id": frameID,
-		"path": writtenPath, "count": text.Count,
-	}
-	return result, nil
+	return nil
 }
 
-func frameTextError(parentID, frameID, stage string, cause error) error {
+func frameInspectionError(parentID, frameID, stage string, cause error) error {
 	message := "could not verify the requested frame"
 	if cause != nil {
 		message = fmt.Sprintf("%s: %v", message, cause)

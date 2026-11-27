@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1469,7 +1471,7 @@ func (a *app) newAssertNameCommand() *cobra.Command {
 }
 
 func (a *app) newAssertAriaSnapshotCommand() *cobra.Command {
-	var targetID, urlContains, titleContains, selector, mode, expectedText, expectedFile string
+	var targetID, urlContains, titleContains, selector, mode, expectedText, expectedFile, outPath string
 	var depth, limit int
 	var poll time.Duration
 	var includeIgnored bool
@@ -1478,7 +1480,7 @@ func (a *app) newAssertAriaSnapshotCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return a.runAssertAriaSnapshotCommand(cmd, expected, mode, targetID, urlContains, titleContains, selector, depth, limit, includeIgnored, poll)
+		return a.runAssertAriaSnapshotCommand(cmd, expected, mode, targetID, urlContains, titleContains, selector, depth, limit, includeIgnored, poll, outPath)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -1490,6 +1492,7 @@ func (a *app) newAssertAriaSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&mode, "mode", "contains", "match mode: contains, exact, or regex")
 	cmd.Flags().StringVar(&expectedText, "expected", "", "inline expected ARIA snapshot text")
 	cmd.Flags().StringVar(&expectedFile, "file", "", "read expected ARIA snapshot text from a file")
+	cmd.Flags().StringVar(&outPath, "out", "", "write local JSON evidence with timing, line counts, and mismatch positions")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	return cmd
 }
@@ -2356,7 +2359,7 @@ func accessibleFieldValue(match locatorMatch, field string) string {
 	}
 }
 
-func (a *app) runAssertAriaSnapshotCommand(cmd *cobra.Command, expected, mode, targetID, urlContains, titleContains, selector string, depth, limit int, includeIgnored bool, poll time.Duration) error {
+func (a *app) runAssertAriaSnapshotCommand(cmd *cobra.Command, expected, mode, targetID, urlContains, titleContains, selector string, depth, limit int, includeIgnored bool, poll time.Duration, outPath string) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -2393,13 +2396,43 @@ func (a *app) runAssertAriaSnapshotCommand(cmd *cobra.Command, expected, mode, t
 	got.Snapshot.Title = target.Title
 	report := map[string]any{"ok": got.Passed, "target": pageRow(target), "assertion": got, "snapshot": got.Snapshot}
 	addAssertionTargetIndexEvidence(report, targetIndex)
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		path := filepath.Clean(outPath)
+		if writeErr := writeAriaAssertionEvidence(path, target.TargetID, got); writeErr != nil {
+			return commandErrorWithData("artifact_write_failed", "io", writeErr.Error(), ExitInternal, nil, report)
+		}
+		report["artifact"] = map[string]any{"path": path, "type": "assert-aria-snapshot"}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("ARIA snapshot assertion for %q did not pass before timeout: %v", got.Selector, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, ariaSnapshotAssertionRemediations(got.Selector, depth, limit), report)
 		}
 		return err
 	}
 	return a.render(ctx, "assertion passed", report)
+}
+
+func writeAriaAssertionEvidence(path, targetID string, got assertAriaSnapshotResult) error {
+	evidence := map[string]any{
+		"assertion": "aria-snapshot", "target_id": targetID, "matched": got.Passed,
+		"mode": got.Mode, "attempts": got.Attempts, "elapsed_ms": got.ElapsedMS,
+		"expected_line_count": len(got.ExpectedLines), "actual_line_count": len(got.ActualLines),
+		"truncated": got.Snapshot.Truncated,
+	}
+	if got.Diff != nil {
+		diff := *got.Diff
+		diff.ExpectedLine, diff.ActualLine = "", ""
+		evidence["diff"] = diff
+	}
+	data, err := json.Marshal(evidence)
+	if err != nil {
+		return fmt.Errorf("encode ARIA assertion evidence: %w", err)
+	}
+	if err := writeLocalFileAtomic(path, append(data, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write ARIA assertion evidence: %w", err)
+	}
+	return nil
 }
 
 func waitForAriaSnapshotAssertion(ctx context.Context, session *cdp.PageSession, expected, mode, selector string, depth, limit int, includeIgnored bool, poll time.Duration, start time.Time) (assertAriaSnapshotResult, error) {

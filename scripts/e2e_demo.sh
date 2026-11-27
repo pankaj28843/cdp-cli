@@ -535,8 +535,14 @@ require_artifact "$state_dir/page-load.local.json"
   | jq -e '.ok == true and (.text.text | contains("CDP CLI Demo Ready"))' >/dev/null
 "$binary" a11y snapshot --selector body --depth 5 --limit 80 --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .snapshot.selector == "body" and .snapshot.source == "cdp-accessibility-tree" and .snapshot.line_count >= 1 and (.snapshot.lines | length) == .snapshot.line_count and (.snapshot.text | contains("Click target")) and (.text | contains("button"))' >/dev/null
-"$binary" assert aria-snapshot --expected '- button "Click target"' --selector body --depth 5 --limit 80 --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert aria-snapshot --expected '- button "Click target"' --selector body --depth 5 --limit 80 --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/aria-pass.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.selector == "body" and .assertion.mode == "contains" and .assertion.expected == "- button \"Click target\"" and (.assertion.actual_lines | index("- button \"Click target\"")) and .assertion.line_count == .snapshot.line_count and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms"' >/dev/null
+jq -e '.matched == true and .attempts >= 1 and .actual_line_count >= 1 and (has("diff") | not)' "$state_dir/aria-pass.json" >/dev/null
+aria_timeout_status=0
+"$binary" assert aria-snapshot --expected '- button "Absent synthetic marker"' --selector body --timeout 500ms --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/aria-timeout.json" --json >"$state_dir/aria-timeout-result.json" || aria_timeout_status=$?
+test "$aria_timeout_status" -ne 0
+jq -e --arg path "$state_dir/aria-timeout.json" '.code == "timeout" and .data.artifact.path == $path and .data.assertion.passed == false' "$state_dir/aria-timeout-result.json" >/dev/null
+jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.diff | has("expected_line") or has("actual_line") | not) and (has("snapshot") | not)' "$state_dir/aria-timeout.json" >/dev/null
 "$binary" locator find "Agent input" --by label --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .locator.strict == true and .locator.matches[0].selector_hint == "input#agent-input" and any(.next_commands[]; contains("cdp fill"))' >/dev/null
 "$binary" locator find "Click target" --by role --role button --state-dir "$state_dir/cdp-state" --json \
@@ -824,6 +830,12 @@ if "$binary" text h1 --target "$collector_target_id" --frame "$frame_id" --out "
 fi
 jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/frame-error.json" >/dev/null
 test ! -e "$state_dir/foreign-frame.txt"
+"$binary" locator find 'Popup target ready' --by role --role heading --exact --target "$frame_parent" --frame "$frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg parent "$frame_parent" --arg id "$frame_id" '.ok and .parent_target_id == $parent and .frame_id == $id and .locator.count == 1 and .matches[0].name == "Popup target ready" and all(.next_commands[]; startswith("cdp frames "))' >/dev/null
+if "$binary" locator find 'Popup target ready' --by role --role heading --target "$collector_target_id" --frame "$frame_id" --state-dir "$frame_state" --json >"$state_dir/foreign-frame-locator.json"; then
+  exit 1
+fi
+jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/foreign-frame-locator.json" >/dev/null
 "$binary" page close --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.target_gone' >/dev/null
 "$binary" dom query button --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and (.nodes | length >= 1)' >/dev/null

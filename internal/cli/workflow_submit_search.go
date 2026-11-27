@@ -251,9 +251,13 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 					By: suggestionOpts.By, Role: suggestionOpts.Role, TestIDAttr: suggestionOpts.TestIDAttr,
 					Exact: suggestionOpts.Exact, IncludeHidden: suggestionOpts.IncludeHidden, Limit: suggestionOpts.Limit,
 				})
-				timedOut := suggestionCtx.Err() == context.DeadlineExceeded
+				// The daemon and its socket can report the deadline before the context timer fires.
+				timedOut := errors.Is(err, context.DeadlineExceeded) || exitCode(err) == ExitTimeout
+				suggestionDeadline, _ := suggestionCtx.Deadline()
+				parentDeadline, parentBounded := ctx.Deadline()
 				cancelSuggestion()
-				if err != nil && (ctx.Err() != nil || !timedOut || observed == nil) {
+				if err != nil && (!timedOut || observed == nil || ctx.Err() != nil ||
+					(parentBounded && !suggestionDeadline.Before(parentDeadline))) {
 					return err
 				}
 				suggestion = observed
