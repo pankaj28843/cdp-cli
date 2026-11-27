@@ -2320,6 +2320,19 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "artifacts", Type: "array<artifact>", Required: false, Description: "Artifact list for agent workflows."},
 			},
 		},
+		"storage-restore": {
+			Name:        "storage-restore",
+			Description: "Preview or merge one Web Storage backend from an unredacted snapshot into an exact same-origin page.",
+			Fields: []schemaField{
+				{Name: "ok", Type: "boolean", Required: true, Description: "True when the preview or application completed."},
+				{Name: "target_id", Type: "string", Required: true, Description: "Exact destination page target ID."},
+				{Name: "origin", Type: "string", Required: true, Description: "Required origin from the snapshot."},
+				{Name: "backend", Type: "string", Required: true, Description: "localStorage or sessionStorage."},
+				{Name: "dry_run", Type: "boolean", Required: true, Description: "True when no writes were requested."},
+				{Name: "entries", Type: "integer", Required: true, Description: "Number of entries in the selected snapshot backend."},
+				{Name: "applied", Type: "integer", Required: true, Description: "Number of completed writes. A browser rejection can leave earlier writes applied."},
+			},
+		},
 		"storage-diff": {
 			Name:        "storage-diff",
 			Description: "Difference between two storage snapshot artifacts.",

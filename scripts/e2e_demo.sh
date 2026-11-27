@@ -1026,6 +1026,19 @@ fi
   | jq -e '.ok == true and .storage.backend == "localStorage" and .storage.value == "disabled"' >/dev/null
 "$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.found == true and .storage.value == "disabled"' >/dev/null
+storage_restore_source="$state_dir/storage-restore.local.json"
+"$binary" storage snapshot --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage --out "$storage_restore_source" --json >/dev/null
+"$binary" storage set localStorage feature changed --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
+"$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$storage_restore_source" --json \
+  | jq -e '.ok and .dry_run and .entries > 0 and .applied == 0' >/dev/null
+"$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
+  | jq -e '.storage.value == "changed"' >/dev/null
+"$binary" eval 'window.fixtureSetItem = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error("fixture override") }; true' --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$storage_restore_source" --apply --json \
+  | jq -e '.ok and (.dry_run | not) and .applied == .entries and .applied > 0' >/dev/null
+"$binary" eval 'Storage.prototype.setItem = window.fixtureSetItem; true' --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
+  | jq -e '.storage.value == "disabled"' >/dev/null
 "$binary" storage set localStorage debug_bundle_sentinel preserved --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json >/dev/null
 "$binary" storage indexeddb put cdp-demo-db settings debug-bundle-sentinel '{"preserved":true}' --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json >/dev/null
 "$binary" storage cookies set --state-dir "$state_dir/cdp-state" --url "$app_url" --name debug_bundle_sentinel --value preserved --json >/dev/null
@@ -1055,6 +1068,10 @@ fi
 "$binary" storage snapshot --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --include localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota --redact safe --out "$state_dir/storage.local.json" --json \
   | jq -e --arg path "$state_dir/storage.local.json" --arg scope "$app_url/" '.ok == true and .artifact.path == $path and .storage.redact == "safe" and (.snapshot.local_storage.entries[] | select(.key == "feature" and .value == "<redacted>")) and (.snapshot.indexeddb[] | select(.name == "cdp-demo-db" and (.stores[] | select(.name == "settings")))) and (.snapshot.cache_storage[] | select(.name == "cdp-demo-cache")) and (.snapshot.service_workers[] | select(.scope_url == $scope))' >/dev/null
 require_artifact "$state_dir/storage.local.json"
+if "$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$state_dir/storage.local.json" --apply --json >"$state_dir/storage-restore-rejected.json"; then
+  exit 1
+fi
+jq -e '.code == "invalid_storage_snapshot"' "$state_dir/storage-restore-rejected.json" >/dev/null
 "$binary" storage indexeddb list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and (.storage.databases[] | select(.name == "cdp-demo-db" and (.stores[] | select(.name == "settings" and .count >= 1))))' >/dev/null
 "$binary" storage indexeddb get cdp-demo-db settings feature --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

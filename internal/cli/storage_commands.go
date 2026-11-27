@@ -21,6 +21,7 @@ func (a *app) newStorageCommand() *cobra.Command {
 	cmd.AddCommand(a.newStorageDeleteCommand())
 	cmd.AddCommand(a.newStorageClearCommand())
 	cmd.AddCommand(a.newStorageSnapshotCommand())
+	cmd.AddCommand(a.newStorageRestoreCommand())
 	cmd.AddCommand(a.newStorageDiffCommand())
 	cmd.AddCommand(a.newStorageCookiesCommand())
 	cmd.AddCommand(a.newStorageIndexedDBCommand())

@@ -105,11 +105,8 @@ func evaluateExactChildFrame(ctx context.Context, client cdp.CommandClient, pare
 		return frameInspectionError(parentID, frameID, "frame_owner", err)
 	}
 
-	var world struct {
-		ContextID int `json:"executionContextId"`
-	}
 	session := parent
-	err := execSessionJSON(ctx, session, "Page.createIsolatedWorld", params, &world)
+	contextID, err := createIsolatedWorld(ctx, session, frameID)
 	if err != nil && ctx.Err() == nil {
 		// A cross-process iframe runs in its own target. Confirm the type
 		// and exact identity before attaching to it.
@@ -120,13 +117,13 @@ func evaluateExactChildFrame(ctx context.Context, client cdp.CommandClient, pare
 				return frameInspectionError(parentID, frameID, "attach", err)
 			}
 			defer session.Close(ctx)
-			err = execSessionJSON(ctx, session, "Page.createIsolatedWorld", params, &world)
+			contextID, err = createIsolatedWorld(ctx, session, frameID)
 		}
 	}
-	if err != nil || world.ContextID == 0 {
+	if err != nil {
 		return frameInspectionError(parentID, frameID, "execution_context", err)
 	}
-	if err := evaluateJSONValueInContext(ctx, session, world.ContextID, expression, label, out); err != nil {
+	if err := evaluateJSONValueInContext(ctx, session, contextID, expression, label, out); err != nil {
 		return err
 	}
 
@@ -136,6 +133,17 @@ func evaluateExactChildFrame(ctx context.Context, client cdp.CommandClient, pare
 		return frameInspectionError(parentID, frameID, "frame_owner", err)
 	}
 	return nil
+}
+
+func createIsolatedWorld(ctx context.Context, session *cdp.PageSession, frameID string) (int, error) {
+	var world struct {
+		ContextID int `json:"executionContextId"`
+	}
+	err := execSessionJSON(ctx, session, "Page.createIsolatedWorld", map[string]any{"frameId": frameID}, &world)
+	if err == nil && world.ContextID == 0 {
+		err = fmt.Errorf("browser did not return an execution context")
+	}
+	return world.ContextID, err
 }
 
 func frameInspectionError(parentID, frameID, stage string, cause error) error {

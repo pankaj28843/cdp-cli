@@ -631,6 +631,10 @@ func commandExamples(path string) []string {
 			"cdp storage snapshot --redact safe --out tmp/app-storage-shareable.json --json",
 			"cdp storage snapshot --target-index 2 --redact safe --out tmp/app-storage-shareable.json --json",
 		},
+		"cdp storage restore": {
+			"cdp storage restore localStorage --from tmp/app-storage.local.json --target TARGET_ID --json",
+			"cdp storage restore localStorage --from tmp/app-storage.local.json --target TARGET_ID --apply --json",
+		},
 		"cdp storage diff": {
 			"cdp storage diff --left tmp/before.local.json --right tmp/after.local.json --json",
 		},
