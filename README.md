@@ -860,6 +860,18 @@ choosing another query or requesting deeper result pages. The delay is session
 stewardship, not a substitute for stopping when a consent, CAPTCHA, unusual
 traffic, authentication, or bot-check page appears.
 
+Use `--timeout` to set a shared sampling deadline across engine lanes.
+Completed captures remain in the output directory. Read `query-outcomes.json`
+for one record per input row and engine, and `retry-queries.json` for
+deadline-skipped and timed-out pages. Both files retain zero-based input row
+indexes, original time filters, and engine names.
+
+The report's `batch_outcome` is `success`, `partial_success`, or
+`zero_coverage`. A batch has usable coverage when it captures an external
+candidate or a nonempty Google AI response from an unblocked page. With
+`--strict-exit`, zero coverage returns exit 1 after writing the report and
+artifacts. By default a completed report retains exit 0.
+
 ### Local PDF Text-Layer Extraction
 
 `workflow pdf-to-markdown` converts a local PDF's embedded text layer into

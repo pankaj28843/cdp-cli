@@ -47,6 +47,7 @@ func (a *app) newWorkflowWebResearchSERPCommand() *cobra.Command {
 	var blockedFailureThreshold int
 	var parallelEngines bool
 	var navigationDelay time.Duration
+	var strictExit bool
 	cmd := &cobra.Command{
 		Use:   "serp",
 		Short: "Collect rendered SERP artifacts and deduped research candidates",
@@ -70,10 +71,17 @@ always overrides that machine policy for one run.
 
 --navigation-delay applies a cancellable minimum delay between navigation starts
 within each SERP engine lane. There is no delay before the first navigation.
-Parallel engine lanes are paced independently.`,
+Parallel engine lanes are paced independently.
+
+The batch outcome is success, partial_success, or zero_coverage. Usable
+coverage means at least one external candidate or captured Google AI response
+from an unblocked page. --strict-exit returns 1 for zero_coverage after
+printing the same report and saving its artifacts. The default exits 0 for
+a completed report, even after an incomplete batch. Deadline retry entries
+retain the original zero-based query index, engine, time filter, and pages.`,
 		Example: `  printf '%s\t%s\n' 'agentic engineering' 'cdr:1,cd_min:07/01/2026,cd_max:07/01/2026' > tmp/research/queries.txt
   cdp --browser-mode headed workflow web-research serp --query-file tmp/research/queries.txt --serp google --parallel 1 --navigation-delay 30s --wait 30s --settle 3s --out-dir tmp/research --json
-  cdp --browser-mode headed workflow web-research serp --query-file tmp/research/queries.txt --serp google --google-ai mode --parallel 1 --wait 30s --settle 3s --out-dir tmp/research-ai-mode --json`,
+  cdp --browser-mode headed workflow web-research serp --query-file tmp/research/queries.txt --serp google --google-ai mode --parallel 1 --wait 30s --settle 3s --out-dir tmp/research-ai-mode --strict-exit --json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if wait < 0 || settle < 0 || navigationDelay < 0 || maxCandidates < 0 || parallel < 0 || resultPages < 0 || minVisibleWords < 0 || minMarkdownWords < 0 || minHTMLChars < 0 || blockedFailureThreshold < 0 {
@@ -148,7 +156,10 @@ Parallel engine lanes are paced independently.`,
 				}
 			}
 
-			ctx := cmd.Context()
+			ctx, cancel := a.commandContext(cmd)
+			defer cancel()
+			// Nested extraction deadlines must share the batch's overall ceiling.
+			cmd.SetContext(ctx)
 			queriesPath := filepath.Join(outDir, "queries.json")
 			effectiveParallelEngines := parallelEngines && len(primarySerps) > 1
 			perEngineParallel := parallel
@@ -173,18 +184,20 @@ Parallel engine lanes are paced independently.`,
 				SerpPage   int
 			}
 			type serpResult struct {
-				Serp       string
-				QueryIndex int
-				SerpPage   int
-				Query      webResearchQuery
-				Result     renderedExtractResult
-				Err        error
+				Serp              string
+				QueryIndex        int
+				SerpPage          int
+				Query             webResearchQuery
+				Result            renderedExtractResult
+				Err               error
+				NavigationStarted bool
 			}
 			type serpRunStats struct {
-				Scheduled int
-				Completed int
-				Blocked   int
-				FastFail  bool
+				Scheduled  int
+				Completed  int
+				Blocked    int
+				FastFail   bool
+				StopReason string
 			}
 			type serpEngineLane struct {
 				Serp            string `json:"serp"`
@@ -204,6 +217,8 @@ Parallel engine lanes are paced independently.`,
 			}
 			runJob := func(activeSerp, artifactRoot string, job serpJob, reusePage *renderedExtractReusablePage, pacer *webResearchNavigationPacer) serpResult {
 				query := queries[job.QueryIndex]
+				navigationStarted := false
+				var pacingErr error
 				queryURL := webResearchSearchURLWithGoogleAI(activeSerp, query.Text, query.TimeFilter, job.SerpPage, googleAI)
 				result, err := a.runRenderedExtractWorkflow(cmd, renderedExtractOptions{
 					WorkflowName:       "web-research-serp",
@@ -223,9 +238,19 @@ Parallel engine lanes are paced independently.`,
 					MinMarkdownWords:   minMarkdownWords,
 					MinHTMLChars:       minHTMLChars,
 					ReusePage:          reusePage,
-					BeforeNavigate:     pacer.Wait,
+					BeforeNavigate: func(navCtx context.Context) error {
+						pacingErr = pacer.Wait(navCtx)
+						navigationStarted = pacingErr == nil
+						return pacingErr
+					},
 				})
-				return serpResult{Serp: activeSerp, QueryIndex: job.QueryIndex, SerpPage: job.SerpPage, Query: query, Result: result, Err: err}
+				if pacingErr != nil {
+					result = renderedExtractResult{}
+					err = pacingErr
+				} else if !navigationStarted && ctx.Err() != nil {
+					err = ctx.Err()
+				}
+				return serpResult{Serp: activeSerp, QueryIndex: job.QueryIndex, SerpPage: job.SerpPage, Query: query, Result: result, Err: err, NavigationStarted: navigationStarted}
 			}
 			blockedFailureLimit := blockedFailureThreshold
 			if blockedFailureLimit == 0 {
@@ -234,34 +259,27 @@ Parallel engine lanes are paced independently.`,
 			runBatch := func(activeSerp, artifactRoot string, batchParallel int) ([]serpResult, serpRunStats, serpEngineLane) {
 				jobs := make(chan serpJob)
 				resultCount := len(queries) * resultPages
-				results := make(chan serpResult, resultCount)
-				var wg sync.WaitGroup
 				if batchParallel <= 0 {
 					batchParallel = 1
 				}
+				results := make(chan serpResult, batchParallel)
+				var wg sync.WaitGroup
 				pacer := newWebResearchNavigationPacer(navigationDelay, nil, nil)
 				var reusePage *renderedExtractReusablePage
 				lane := serpEngineLane{Serp: activeSerp, NavigationDelay: navigationDelay.String()}
+				if err := ctx.Err(); err != nil {
+					return nil, serpRunStats{StopReason: webResearchSERPContextReason(err)}, lane
+				}
 				if batchParallel == 1 && resultCount > 0 {
 					page, err := a.openRenderedExtractReusablePage(ctx, "about:blank", "web-research-serp-"+activeSerp, false)
 					if err != nil {
+						failed := make([]serpResult, 0, resultCount)
 						for queryIndex, query := range queries {
 							for page := 1; page <= resultPages; page++ {
-								results <- serpResult{Serp: activeSerp, QueryIndex: queryIndex, SerpPage: page, Query: query, Err: err}
+								failed = append(failed, serpResult{Serp: activeSerp, QueryIndex: queryIndex, SerpPage: page, Query: query, Err: err})
 							}
 						}
-						close(results)
-						failed := make([]serpResult, 0, resultCount)
-						for result := range results {
-							failed = append(failed, result)
-						}
-						sort.SliceStable(failed, func(i, j int) bool {
-							if failed[i].QueryIndex == failed[j].QueryIndex {
-								return failed[i].SerpPage < failed[j].SerpPage
-							}
-							return failed[i].QueryIndex < failed[j].QueryIndex
-						})
-						return failed, serpRunStats{Scheduled: resultCount, Completed: resultCount}, lane
+						return failed, serpRunStats{StopReason: webResearchSERPContextReason(ctx.Err())}, lane
 					}
 					reusePage = page
 					lane.PageReused = true
@@ -330,7 +348,7 @@ Parallel engine lanes are paced independently.`,
 					}
 				}
 				scheduleNext := func() bool {
-					if fastFailTriggered {
+					if fastFailTriggered || ctx.Err() != nil {
 						return false
 					}
 					job, ok := nextJob()
@@ -342,36 +360,18 @@ Parallel engine lanes are paced independently.`,
 					activeJobs++
 					return true
 				}
-				if fastFailBlocked && batchParallel == 1 {
-					for {
-						job, ok := nextJob()
-						if !ok {
-							break
-						}
-						result := runJob(activeSerp, artifactRoot, job, reusePage, pacer)
-						serpResults = append(serpResults, result)
-						scheduledJobs++
-						completedJobs++
+				for activeJobs < batchParallel && scheduleNext() {
+				}
+				for activeJobs > 0 {
+					result := <-results
+					serpResults = append(serpResults, result)
+					completedJobs++
+					activeJobs--
+					if fastFailBlocked {
 						recordFastFailSignal(result)
-						emitProgress(result)
-						if fastFailTriggered {
-							break
-						}
 					}
-				} else {
+					emitProgress(result)
 					for activeJobs < batchParallel && scheduleNext() {
-					}
-					for activeJobs > 0 {
-						result := <-results
-						serpResults = append(serpResults, result)
-						completedJobs++
-						activeJobs--
-						if fastFailBlocked {
-							recordFastFailSignal(result)
-						}
-						emitProgress(result)
-						for activeJobs < batchParallel && scheduleNext() {
-						}
 					}
 				}
 				close(jobs)
@@ -383,7 +383,11 @@ Parallel engine lanes are paced independently.`,
 					}
 					return serpResults[i].QueryIndex < serpResults[j].QueryIndex
 				})
-				return serpResults, serpRunStats{Scheduled: scheduledJobs, Completed: completedJobs, Blocked: blockedFailures, FastFail: fastFailTriggered}, closeLane(completedJobs)
+				stopReason := webResearchSERPContextReason(ctx.Err())
+				if fastFailTriggered {
+					stopReason = "blocked_fast_fail"
+				}
+				return serpResults, serpRunStats{Scheduled: scheduledJobs, Completed: completedJobs, Blocked: blockedFailures, FastFail: fastFailTriggered, StopReason: stopReason}, closeLane(completedJobs)
 			}
 
 			primaryArtifactRoot := func(activeSerp string) string {
@@ -438,6 +442,47 @@ Parallel engine lanes are paced independently.`,
 			queryBlockedPages := make([]int, len(queries))
 			queryFailedPages := make([]int, len(queries))
 			googleAIResponseCount := 0
+			usableAIResponseCount := 0
+			queryOutcomes := make([]webResearchSERPQueryOutcome, 0, len(queries)*len(primarySerps))
+			retryQueries := make([]webResearchSERPQueryOutcome, 0)
+			incomplete := false
+			recordOutcomes := func(engine, stopReason string, results []serpResult) {
+				offset := 0
+				for index, query := range queries {
+					outcome := webResearchSERPQueryOutcome{QueryIndex: index, Query: query.Text, TimeFilter: query.TimeFilter, Serp: engine, Status: "completed", Pages: make([]webResearchSERPPageOutcome, 0, resultPages)}
+					retry := outcome
+					for page := 1; page <= resultPages; page++ {
+						entry := webResearchSERPPageOutcome{Page: page, Status: "skipped_before_navigation", Reason: stopReason}
+						if offset < len(results) && results[offset].QueryIndex == index && results[offset].SerpPage == page {
+							result := results[offset]
+							offset++
+							entry = classifyWebResearchSERPPage(page, result.NavigationStarted, result.Err, result.Result, stopReason)
+						}
+						if page == 1 {
+							outcome.Status = entry.Status
+						} else if outcome.Status != entry.Status {
+							outcome.Status = "mixed"
+						}
+						incomplete = incomplete || entry.Status != "completed"
+						outcome.Pages = append(outcome.Pages, entry)
+					}
+					queryOutcomes = append(queryOutcomes, outcome)
+					// Allocate retry pages separately from the full manifest.
+					retry.Pages = nil
+					for _, page := range outcome.Pages {
+						if page.Reason == "deadline" || page.Status == "timed_out_in_flight" {
+							retry.Pages = append(retry.Pages, page)
+						}
+					}
+					if len(retry.Pages) > 0 {
+						retry.Status = outcome.Status
+						retryQueries = append(retryQueries, retry)
+					}
+				}
+			}
+			for _, batch := range primaryBatches {
+				recordOutcomes(batch.Serp, batch.Stats.StopReason, batch.Results)
+			}
 			for index := range queryCandidateSeen {
 				queryCandidateSeen[index] = map[string]bool{}
 			}
@@ -462,6 +507,9 @@ Parallel engine lanes are paced independently.`,
 							queryBlockedPages[result.QueryIndex]++
 						}
 						continue
+					}
+					if result.Result.GoogleAI != nil && result.Result.GoogleAI.Status == "present" && result.Result.GoogleAI.TextLength > 0 {
+						usableAIResponseCount++
 					}
 					if result.QueryIndex < 0 || result.QueryIndex >= len(queries) {
 						continue
@@ -497,13 +545,14 @@ Parallel engine lanes are paced independently.`,
 					warnings = append(warnings, fmt.Sprintf("%s SERP sampling stopped early after %d consecutive blocked pages", batch.Serp, batch.Stats.Blocked))
 				}
 			}
-			if resolvedFallbackSerp != "none" && primaryCandidateCount == 0 && primaryFailureCount > 0 && primaryBlockedFailures == primaryFailureCount {
+			if ctx.Err() == nil && resolvedFallbackSerp != "none" && primaryCandidateCount == 0 && primaryFailureCount > 0 && primaryBlockedFailures == primaryFailureCount {
 				fallbackTriggered = true
 				fallbackReason = fmt.Sprintf("%s produced zero candidates after %d blocked SERP pages", primarySerps[0], primaryBlockedFailures)
 				warnings = append(warnings, fmt.Sprintf("%s; running fallback SERP %s", fallbackReason, resolvedFallbackSerp))
 				fallbackResults, fallbackStats, fallbackLane := runBatch(resolvedFallbackSerp, filepath.Join(outDir, "fallback-serps", resolvedFallbackSerp), parallel)
 				stats = append(stats, fallbackStats)
 				engineLanes = append(engineLanes, fallbackLane)
+				recordOutcomes(resolvedFallbackSerp, fallbackStats.StopReason, fallbackResults)
 				processResults(fallbackResults)
 				candidates, queryCoverage = selectFairWebResearchCandidates(queries, candidatePool, maxCandidates)
 				if fallbackStats.FastFail {
@@ -564,6 +613,34 @@ Parallel engine lanes are paced independently.`,
 				return err
 			}
 
+			sort.SliceStable(queryOutcomes, func(i, j int) bool {
+				return queryOutcomes[i].QueryIndex < queryOutcomes[j].QueryIndex
+			})
+			sort.SliceStable(retryQueries, func(i, j int) bool {
+				return retryQueries[i].QueryIndex < retryQueries[j].QueryIndex
+			})
+			writeManifest := func(name string, entries []webResearchSERPQueryOutcome) (string, error) {
+				payload, err := json.MarshalIndent(entries, "", "  ")
+				if err != nil {
+					return "", err
+				}
+				return writeArtifactFile(filepath.Join(outDir, name), append(payload, '\n'))
+			}
+			outcomesPath, err := writeManifest("query-outcomes.json", queryOutcomes)
+			if err != nil {
+				return err
+			}
+			retryPath, err := writeManifest("retry-queries.json", retryQueries)
+			if err != nil {
+				return err
+			}
+			batchOutcome := "success"
+			if len(candidates) == 0 && usableAIResponseCount == 0 {
+				batchOutcome = "zero_coverage"
+			} else if incomplete {
+				batchOutcome = "partial_success"
+			}
+
 			scheduledResultPages := 0
 			completedResultPages := 0
 			fastFailTriggered := false
@@ -575,7 +652,10 @@ Parallel engine lanes are paced independently.`,
 				}
 			}
 			report := map[string]any{
-				"ok":             len(failures) == 0,
+				"ok":             batchOutcome == "success",
+				"batch_outcome":  batchOutcome,
+				"query_outcomes": queryOutcomes,
+				"retry_queries":  retryQueries,
 				"queries":        queries,
 				"serps":          serpReports,
 				"candidates":     candidates,
@@ -583,9 +663,11 @@ Parallel engine lanes are paced independently.`,
 				"warnings":       warnings,
 				"failures":       failures,
 				"artifacts": map[string]string{
-					"queries_json":    queriesPath,
-					"candidates_json": candidateOut,
-					"candidates_tsv":  candidatesTSV,
+					"queries_json":        queriesPath,
+					"query_outcomes_json": outcomesPath,
+					"retry_queries_json":  retryPath,
+					"candidates_json":     candidateOut,
+					"candidates_tsv":      candidatesTSV,
 				},
 				"workflow": map[string]any{
 					"name":                      "web-research-serp",
@@ -628,7 +710,20 @@ Parallel engine lanes are paced independently.`,
 					"next_commands":             []string{"jq -r '.[].url' " + candidateOut + " > " + filepath.Join(outDir, "visit-urls.txt"), "cdp workflow web-research extract --url-file " + filepath.Join(outDir, "visit-urls.txt") + " --out-dir " + filepath.Join(outDir, "pages") + " --json"},
 				},
 			}
-			return a.render(ctx, fmt.Sprintf("web-research-serp\t%d queries\t%d candidates", len(queries), len(candidates)), report)
+			// Reporting and jq must be able to run after the sampling deadline.
+			reportCtx := ctx
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				var cancel context.CancelFunc
+				reportCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+				defer cancel()
+			}
+			if err := a.render(reportCtx, fmt.Sprintf("web-research-serp\t%d queries\t%d candidates\t%s", len(queries), len(candidates), batchOutcome), report); err != nil {
+				return err
+			}
+			if strictExit && batchOutcome == "zero_coverage" {
+				return &renderedResultExit{ExitCode: ExitCheckFailed}
+			}
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&queryFile, "query-file", "", "query file: query or query<TAB>Google tbs time filter per row; blank and # comment rows ignored")
@@ -651,6 +746,7 @@ Parallel engine lanes are paced independently.`,
 	cmd.Flags().BoolVar(&fastFailBlocked, "fast-fail-blocked", false, "stop SERP sampling early after repeated consent, CAPTCHA, auth, or bot-check pages")
 	cmd.Flags().IntVar(&blockedFailureThreshold, "blocked-failure-threshold", 3, "consecutive blocked SERP pages required before --fast-fail-blocked stops scheduling")
 	cmd.Flags().BoolVar(&parallelEngines, "parallel-engines", true, "run comma-separated or all SERP engines concurrently with one reusable page lane per engine")
+	cmd.Flags().BoolVar(&strictExit, "strict-exit", false, "exit 1 after emitting the report if the batch produced zero usable coverage")
 	return cmd
 }
 

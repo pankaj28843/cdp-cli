@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -15,6 +16,54 @@ import (
 type webResearchQuery struct {
 	Text       string `json:"query"`
 	TimeFilter string `json:"time_filter,omitempty"`
+}
+
+type webResearchSERPQueryOutcome struct {
+	QueryIndex int                          `json:"query_index"`
+	Query      string                       `json:"query"`
+	TimeFilter string                       `json:"time_filter,omitempty"`
+	Serp       string                       `json:"serp"`
+	Status     string                       `json:"status"`
+	Pages      []webResearchSERPPageOutcome `json:"pages"`
+}
+
+type webResearchSERPPageOutcome struct {
+	Page   int    `json:"serp_page"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+func webResearchSERPContextReason(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return ""
+	}
+}
+
+func classifyWebResearchSERPPage(page int, navigationStarted bool, err error, result renderedExtractResult, stopReason string) webResearchSERPPageOutcome {
+	outcome := webResearchSERPPageOutcome{Page: page, Status: "completed"}
+	class := classifyWorkflowSERPFailure(err, result)
+	switch {
+	case class == "serp_blocked":
+		outcome.Status, outcome.Reason = "blocked", class
+	case err == nil:
+	case !navigationStarted:
+		outcome.Status, outcome.Reason = "skipped_before_navigation", class
+		if reason := webResearchSERPContextReason(err); reason != "" {
+			outcome.Reason = reason
+		} else if class == "page_timeout" && stopReason == "deadline" {
+			outcome.Reason = stopReason
+		}
+	case class == "page_timeout":
+		outcome.Status, outcome.Reason = "timed_out_in_flight", class
+	default:
+		outcome.Status, outcome.Reason = "failed", class
+	}
+	return outcome
 }
 
 type webResearchCandidate struct {

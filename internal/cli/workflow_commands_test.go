@@ -3404,3 +3404,124 @@ func testContainsSubstring(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestWorkflowWebResearchSERPDeadlineManifest(t *testing.T) {
+	server := newFakeCDPServer(t, nil)
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+	dir := t.TempDir()
+	queryFile := filepath.Join(dir, "queries.txt")
+	if err := os.WriteFile(queryFile, []byte("repeated query\nrepeated query\tqdr:d\nlast query\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	code := cli.Execute(context.Background(), []string{
+		"workflow", "web-research", "serp", "--query-file", queryFile,
+		"--timeout", "2s", "--navigation-delay", "1h", "--parallel", "1",
+		"--google-ai", "off", "--fallback-serp", "none",
+		"--wait", "250ms", "--settle", "0", "--out-dir", dir, "--json",
+	}, &out, &stderr, cli.BuildInfo{})
+	if code != cli.ExitOK {
+		t.Fatalf("exit=%d stdout=%s stderr=%s", code, &out, &stderr)
+	}
+	var result struct {
+		BatchOutcome  string `json:"batch_outcome"`
+		QueryOutcomes []struct {
+			QueryIndex int    `json:"query_index"`
+			TimeFilter string `json:"time_filter"`
+			Status     string `json:"status"`
+		} `json:"query_outcomes"`
+		RetryQueries json.RawMessage   `json:"retry_queries"`
+		Artifacts    map[string]string `json:"artifacts"`
+		Candidates   []json.RawMessage `json:"candidates"`
+		Workflow     struct {
+			Scheduled int `json:"scheduled_result_pages"`
+		} `json:"workflow"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.BatchOutcome != "partial_success" || len(result.Candidates) == 0 || len(result.QueryOutcomes) != 3 || result.Workflow.Scheduled != 2 {
+		t.Fatalf("outcome=%q candidates=%d rows=%+v scheduled=%d", result.BatchOutcome, len(result.Candidates), result.QueryOutcomes, result.Workflow.Scheduled)
+	}
+	for i, want := range []string{"completed", "skipped_before_navigation", "skipped_before_navigation"} {
+		if got := result.QueryOutcomes[i]; got.QueryIndex != i || got.Status != want {
+			t.Fatalf("outcome %d = %+v, want %s", i, got, want)
+		}
+	}
+	if result.QueryOutcomes[1].TimeFilter != "qdr:d" {
+		t.Fatalf("dated duplicate lost its filter: %+v", result.QueryOutcomes[1])
+	}
+	manifest, err := os.ReadFile(result.Artifacts["retry_queries_json"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retries []struct {
+		QueryIndex int    `json:"query_index"`
+		TimeFilter string `json:"time_filter"`
+	}
+	if err := json.Unmarshal(manifest, &retries); err != nil {
+		t.Fatal(err)
+	}
+	if len(retries) != 2 || retries[0].QueryIndex != 1 || retries[0].TimeFilter != "qdr:d" || retries[1].QueryIndex != 2 {
+		t.Fatalf("unexpected retries: %+v", retries)
+	}
+}
+
+func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{{"targetId": "page-1", "type": "page", "url": "https://example.test/original"}})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+	for _, tc := range []struct {
+		name, rows, outcome, timeout, settle string
+		statuses                             []string
+		code                                 int
+	}{
+		{"success", "synthetic query\n", "success", "5s", "0", []string{"completed"}, cli.ExitOK},
+		{"blocked", "serp block fixture one\n", "zero_coverage", "5s", "0", []string{"blocked"}, cli.ExitCheckFailed},
+		{"in flight", "first query\nsecond query\nthird query\n", "partial_success", "3s", "2s", []string{"completed", "timed_out_in_flight", "skipped_before_navigation"}, cli.ExitOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			queryFile := filepath.Join(dir, "queries.txt")
+			if err := os.WriteFile(queryFile, []byte(tc.rows), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			code := cli.Execute(context.Background(), []string{
+				"workflow", "web-research", "serp", "--query-file", queryFile,
+				"--timeout", tc.timeout, "--parallel", "1", "--strict-exit",
+				"--google-ai", "off", "--fallback-serp", "none",
+				"--wait", "4s", "--settle", tc.settle, "--out-dir", dir, "--json",
+			}, &out, &stderr, cli.BuildInfo{})
+			if code != tc.code {
+				t.Fatalf("exit=%d want=%d stdout=%s stderr=%s", code, tc.code, &out, &stderr)
+			}
+			var result struct {
+				OK            bool   `json:"ok"`
+				BatchOutcome  string `json:"batch_outcome"`
+				QueryOutcomes []struct {
+					Status string `json:"status"`
+				} `json:"query_outcomes"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.BatchOutcome != tc.outcome || result.OK != (tc.outcome == "success") || len(result.QueryOutcomes) != len(tc.statuses) {
+				t.Fatalf("unexpected report: %+v", result)
+			}
+			for i, status := range tc.statuses {
+				if got := result.QueryOutcomes[i].Status; got != status {
+					t.Fatalf("outcome %d = %s, want %s", i, got, status)
+				}
+			}
+		})
+	}
+	out, stderr := new(bytes.Buffer), new(bytes.Buffer)
+	if code := cli.Execute(context.Background(), []string{"pages", "--json"}, out, stderr, cli.BuildInfo{}); code != cli.ExitOK {
+		t.Fatalf("pages after cancellation exit=%d stdout=%s stderr=%s", code, out, stderr)
+	}
+	if !strings.Contains(out.String(), "page-1") {
+		t.Fatalf("original page missing after cancellation: %s", out)
+	}
+}
