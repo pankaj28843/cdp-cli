@@ -243,8 +243,12 @@ func shouldAutoScrollBeforePointerAction(action string, result actionabilityResu
 }
 
 func autoScrollPointerTarget(ctx context.Context, session *cdp.PageSession, selector string) (scrollResult, error) {
+	return autoScrollPointerTargetInContext(ctx, session, 0, selector)
+}
+
+func autoScrollPointerTargetInContext(ctx context.Context, session *cdp.PageSession, contextID int, selector string) (scrollResult, error) {
 	var result scrollResult
-	if err := evaluateJSONValue(ctx, session, scrollExpression(selector, "center", "nearest", true), "auto-scroll", &result); err != nil {
+	if err := evaluateJSONValueInContext(ctx, session, contextID, scrollExpression(selector, "center", "nearest", true), "auto-scroll", &result); err != nil {
 		return scrollResult{}, err
 	}
 	result.Block = "center"

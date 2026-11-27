@@ -183,7 +183,7 @@ func (a *app) newUncheckCommand() *cobra.Command {
 }
 
 func (a *app) newCheckedCommand(name string, desired bool) *cobra.Command {
-	var targetID, urlContains, titleContains string
+	var targetID, urlContains, titleContains, frameID string
 	var locatorOpts locatorActionOptions
 	var trial bool
 	var force bool
@@ -205,132 +205,120 @@ func (a *app) newCheckedCommand(name string, desired bool) *cobra.Command {
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
 			}
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, nil)
+			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
+			defer root.Close(ctx)
 
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, name)
-			if err != nil {
-				return err
-			}
-			actionability, err := evaluateActionability(ctx, session, selector, name)
-			if err != nil {
-				return err
-			}
-			if actionability.Error != nil {
-				return invalidSelectorError(selector, actionability.Error, "cdp "+name+" 'Subscribe to newsletter' --by label --trial --json")
-			}
-			prepareActionability(&actionability, name, trial, force)
-			var autoScroll *scrollResult
-			if !trial && shouldAutoScrollBeforePointerAction(name, actionability) {
-				scrolled, err := autoScrollPointerTarget(ctx, session, selector)
+			runCheck := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, name)
 				if err != nil {
 					return err
 				}
-				autoScroll = &scrolled
-				if scrolled.Error == nil && scrolled.After.InViewport {
-					actionability, err = evaluateActionability(ctx, session, selector, name)
+				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, name, "")
+				if err != nil {
+					return err
+				}
+				if actionability.Error != nil {
+					return invalidSelectorError(selector, actionability.Error, "cdp "+name+" 'Subscribe to newsletter' --by label --trial --json")
+				}
+				prepareActionability(&actionability, name, trial, force)
+				var autoScroll *scrollResult
+				if !trial && shouldAutoScrollBeforePointerAction(name, actionability) {
+					scrolled, err := autoScrollPointerTargetInContext(ctx, session, contextID, selector)
 					if err != nil {
 						return err
 					}
-					if actionability.Error != nil {
-						return invalidSelectorError(selector, actionability.Error, "cdp "+name+" 'Subscribe to newsletter' --by label --trial --json")
+					autoScroll = &scrolled
+					if scrolled.Error == nil && scrolled.After.InViewport {
+						actionability, err = evaluateActionabilityInContext(ctx, session, contextID, selector, name, "")
+						if err != nil {
+							return err
+						}
+						if actionability.Error != nil {
+							return invalidSelectorError(selector, actionability.Error, "cdp "+name+" 'Subscribe to newsletter' --by label --trial --json")
+						}
+						prepareActionability(&actionability, name, trial, force)
 					}
-					prepareActionability(&actionability, name, trial, force)
 				}
-			}
 
-			result := checkResult{
-				URL:            actionability.URL,
-				Title:          actionability.Title,
-				Selector:       selector,
-				Count:          actionability.Count,
-				DesiredChecked: desired,
-				Trial:          trial,
-				Force:          force,
-			}
-			if trial && actionability.Actionable {
-				if err := evaluateJSONValue(ctx, session, checkExpression(selector, desired, false), name+" trial", &result); err != nil {
+				result := checkResult{
+					URL:            actionability.URL,
+					Title:          actionability.Title,
+					Selector:       selector,
+					Count:          actionability.Count,
+					DesiredChecked: desired,
+					Trial:          trial,
+					Force:          force,
+				}
+				if trial && actionability.Actionable {
+					if err := evaluateJSONValueInContext(ctx, session, contextID, checkExpression(selector, desired, false), name+" trial", &result); err != nil {
+						return err
+					}
+					result.Trial = true
+					result.Force = force
+					if result.Error != nil {
+						return checkCommandResultError(name, selector, result.Error)
+					}
+				}
+				report := map[string]any{"target": pageRow(target), "actionability": actionability}
+				if frameID != "" {
+					report["parent_target_id"], report["frame_id"] = target.TargetID, frameID
+				}
+				if locator != nil {
+					report["locator"], report["resolved_selector"] = locator, selector
+				}
+				addInputTargetIndexEvidence(report, targetIndex)
+				if autoScroll != nil {
+					report["auto_scroll"] = autoScroll
+				}
+				if trial || !actionability.Actionable {
+					action := "blocked"
+					if trial {
+						action = "trial"
+					}
+					report["ok"], report["action"], report[name] = actionability.Actionable, action, result
+					if !actionability.Actionable {
+						return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage(name, selector, actionability), ExitCheckFailed, actionabilityRemediations(name, args[0], selector, locatorOpts), report)
+					}
+					return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
+				}
+
+				if frameID != "" {
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+				}
+
+				if err := evaluateJSONValueInContext(ctx, session, contextID, checkExpression(selector, desired, true), name, &result); err != nil {
 					return err
 				}
-				result.Trial = true
 				result.Force = force
 				if result.Error != nil {
 					return checkCommandResultError(name, selector, result.Error)
 				}
-			}
-			if trial {
-				report := map[string]any{
-					"ok":            actionability.Actionable,
-					"action":        "trial",
-					"target":        pageRow(target),
-					name:            result,
-					"actionability": actionability,
+				if result.Checked != desired {
+					return commandError(name+"_failed", "check_failed", fmt.Sprintf("%s %q did not reach checked state %t", name, selector, desired), ExitCheckFailed, []string{"cdp form get " + shellQuote(selector) + " --json"})
 				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				if !actionability.Actionable {
-					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage(name, selector, actionability), ExitCheckFailed, actionabilityRemediations(name, args[0], selector, locatorOpts), report)
-				}
-				return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
+				report["ok"], report["action"], report[name] = true, actionName, result
+				return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", actionName, target.TargetID, result.Selector), report)
 			}
-			if !actionability.Actionable {
-				report := map[string]any{
-					"ok":            false,
-					"action":        "blocked",
-					"target":        pageRow(target),
-					name:            result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				if autoScroll != nil {
-					report["auto_scroll"] = autoScroll
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage(name, selector, actionability), ExitCheckFailed, actionabilityRemediations(name, args[0], selector, locatorOpts), report)
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, runCheck)
 			}
-
-			if err := evaluateJSONValue(ctx, session, checkExpression(selector, desired, true), name, &result); err != nil {
-				return err
-			}
-			result.Force = force
-			if result.Error != nil {
-				return checkCommandResultError(name, selector, result.Error)
-			}
-			if result.Checked != desired {
-				return commandError(name+"_failed", "check_failed", fmt.Sprintf("%s %q did not reach checked state %t", name, selector, desired), ExitCheckFailed, []string{"cdp form get " + shellQuote(selector) + " --json"})
-			}
-			report := map[string]any{
-				"ok":            true,
-				"action":        actionName,
-				"target":        pageRow(target),
-				name:            result,
-				"actionability": actionability,
-			}
-			if locator != nil {
-				report["locator"] = locator
-				report["resolved_selector"] = selector
-			}
-			if autoScroll != nil {
-				report["auto_scroll"] = autoScroll
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", actionName, target.TargetID, result.Selector), report)
+			return runCheck(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without changing checked state")
@@ -482,7 +470,7 @@ func normalizeScrollAlignment(value, flag string) (string, error) {
 }
 
 func (a *app) newSelectCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
+	var targetID, urlContains, titleContains, frameID string
 	var locatorOpts locatorActionOptions
 	var trial bool
 	var force bool
@@ -512,112 +500,104 @@ func (a *app) newSelectCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, nil)
+			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
+			defer root.Close(ctx)
 
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "select")
-			if err != nil {
-				return err
-			}
-			actionability, err := evaluateActionability(ctx, session, selector, "select")
-			if err != nil {
-				return err
-			}
-			if actionability.Error != nil {
-				return invalidSelectorError(selector, actionability.Error, "cdp select 'select[name=plan]' pro --trial --json")
-			}
-			prepareActionability(&actionability, "select", trial, force)
-			if trial {
-				result := selectResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Selected: false, Trial: true, Force: force, Value: args[1], RequestedValue: args[1]}
-				report := map[string]any{
-					"ok":            actionability.Actionable,
-					"action":        "trial",
-					"target":        pageRow(target),
-					"select":        result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				if !actionability.Actionable {
-					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("select", selector, actionability), ExitCheckFailed, actionabilityRemediations("select", args[0], selector, locatorOpts), report)
-				}
-				return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
-			}
-			if !actionability.Actionable {
-				result := selectResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Selected: false, Force: force, Value: args[1], RequestedValue: args[1]}
-				report := map[string]any{
-					"ok":            false,
-					"action":        "blocked",
-					"target":        pageRow(target),
-					"select":        result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("select", selector, actionability), ExitCheckFailed, actionabilityRemediations("select", args[0], selector, locatorOpts), report)
-			}
-
-			var result selectResult
-			if err := evaluateJSONValue(ctx, session, selectExpression(selector, args[1]), "select", &result); err != nil {
-				return err
-			}
-			result.Force = force
-			if result.Error != nil {
-				if result.Error.Name == "OptionNotFoundError" {
-					return commandError("option_not_found", "check_failed", fmt.Sprintf("select %q: %s", selector, result.Error.Message), ExitCheckFailed, []string{"cdp form get " + shellQuote(selector) + " --json"})
-				}
-				return commandError("invalid_selector", "usage", fmt.Sprintf("select %q: %s", selector, result.Error.Message), ExitUsage, []string{"cdp select 'select[name=plan]' pro --json"})
-			}
-			if !result.Selected {
-				return commandError("option_not_selected", "check_failed", fmt.Sprintf("select %q did not select value %q", selector, args[1]), ExitCheckFailed, []string{"cdp form get " + shellQuote(selector) + " --json"})
-			}
-			verified := true
-			var verification *waitResult
-			if hasWaitText || hasWaitSelector {
-				wait, err := waitForClickVerification(ctx, session, poll, waitText, waitSelector)
+			runSelect := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "select")
 				if err != nil {
 					return err
 				}
-				verified = wait.Matched
-				result.Verified = &verified
-				verification = &wait
+				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "select", "")
+				if err != nil {
+					return err
+				}
+				if actionability.Error != nil {
+					return invalidSelectorError(selector, actionability.Error, "cdp select 'select[name=plan]' pro --trial --json")
+				}
+				prepareActionability(&actionability, "select", trial, force)
+				report := map[string]any{"target": pageRow(target), "actionability": actionability}
+				if frameID != "" {
+					report["parent_target_id"], report["frame_id"] = target.TargetID, frameID
+				}
+				if locator != nil {
+					report["locator"], report["resolved_selector"] = locator, selector
+				}
+				addInputTargetIndexEvidence(report, targetIndex)
+				if trial || !actionability.Actionable {
+					action := "blocked"
+					if trial {
+						action = "trial"
+					}
+					report["ok"], report["action"] = actionability.Actionable, action
+					report["select"] = selectResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Trial: trial, Force: force, Value: args[1], RequestedValue: args[1]}
+					if !actionability.Actionable {
+						return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("select", selector, actionability), ExitCheckFailed, actionabilityRemediations("select", args[0], selector, locatorOpts), report)
+					}
+					return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
+				}
+
+				if frameID != "" {
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+				}
+
+				var result selectResult
+				if err := evaluateJSONValueInContext(ctx, session, contextID, selectExpression(selector, args[1]), "select", &result); err != nil {
+					return err
+				}
+				result.Force = force
+				if result.Error != nil {
+					if result.Error.Name == "OptionNotFoundError" {
+						return commandError("option_not_found", "check_failed", fmt.Sprintf("select %q: %s", selector, result.Error.Message), ExitCheckFailed, []string{"cdp form get " + shellQuote(selector) + " --json"})
+					}
+					return commandError("invalid_selector", "usage", fmt.Sprintf("select %q: %s", selector, result.Error.Message), ExitUsage, []string{"cdp select 'select[name=plan]' pro --json"})
+				}
+				if !result.Selected {
+					return commandError("option_not_selected", "check_failed", fmt.Sprintf("select %q did not select value %q", selector, args[1]), ExitCheckFailed, []string{"cdp form get " + shellQuote(selector) + " --json"})
+				}
+				verified := true
+				if hasWaitText || hasWaitSelector {
+					criteria := actionWaitCriteria{Text: waitText, Selector: waitSelector}
+					var wait waitResult
+					if frameID == "" {
+						wait, err = waitForActionVerification(ctx, root, poll, criteria)
+					} else {
+						wait, err = waitForFrameActionVerification(ctx, client, root, target.TargetID, frameID, poll, criteria)
+					}
+					if err != nil {
+						return err
+					}
+					verified = wait.Matched
+					result.Verified = &verified
+					report["verification"] = wait
+				}
+				report["ok"], report["action"], report["select"] = verified, "selected", result
+				human := fmt.Sprintf("selected\t%s\t%s", target.TargetID, result.Selector)
+				if !verified {
+					human = fmt.Sprintf("select-unverified\t%s\t%s", target.TargetID, result.Selector)
+				}
+				return a.render(ctx, human, report)
 			}
-			report := map[string]any{
-				"ok":            verified,
-				"action":        "selected",
-				"target":        pageRow(target),
-				"select":        result,
-				"actionability": actionability,
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, runSelect)
 			}
-			if verification != nil {
-				report["verification"] = verification
-			}
-			if locator != nil {
-				report["locator"] = locator
-				report["resolved_selector"] = selector
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			human := fmt.Sprintf("selected\t%s\t%s", target.TargetID, result.Selector)
-			if !verified {
-				human = fmt.Sprintf("select-unverified\t%s\t%s", target.TargetID, result.Selector)
-			}
-			return a.render(ctx, human, report)
+			return runSelect(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without changing the selected option")
