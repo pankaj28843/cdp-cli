@@ -342,6 +342,9 @@ retain the original zero-based query index, engine, time filter, and pages.`,
 						event["error"] = result.Err.Error()
 					} else if blocked {
 						event["err_class"] = "serp_blocked"
+					} else if domains := duckDuckGoPromoDomains(result.Result.Links); len(domains) > 0 {
+						event["err_class"] = "serp_low_quality_candidates"
+						event["candidate_domains"] = domains
 					}
 					if payload, err := json.Marshal(event); err == nil {
 						fmt.Fprintln(a.err, string(payload))
@@ -505,6 +508,14 @@ retain the original zero-based query index, engine, time filter, and pages.`,
 						warnings = append(warnings, fmt.Sprintf("%s SERP page %d for query %q was blocked by a consent, CAPTCHA, auth, or bot-check page", result.Serp, result.SerpPage, result.Query.Text))
 						if result.QueryIndex >= 0 && result.QueryIndex < len(queryBlockedPages) {
 							queryBlockedPages[result.QueryIndex]++
+						}
+						continue
+					}
+					if domains := duckDuckGoPromoDomains(result.Result.Links); len(domains) > 0 {
+						failures = append(failures, map[string]any{"serp": result.Serp, "query": result.Query.Text, "time_filter": result.Query.TimeFilter, "serp_page": result.SerpPage, "err_class": "serp_low_quality_candidates", "candidate_domains": domains})
+						warnings = append(warnings, fmt.Sprintf("serp_low_quality_candidates: %s SERP page %d for query %q yielded only promotional links from %s", result.Serp, result.SerpPage, result.Query.Text, strings.Join(domains, ", ")))
+						if result.QueryIndex >= 0 && result.QueryIndex < len(queryFailedPages) {
+							queryFailedPages[result.QueryIndex]++
 						}
 						continue
 					}
@@ -754,6 +765,9 @@ func classifyWorkflowSERPFailure(err error, result renderedExtractResult) string
 	if blocked, _ := detectSERPBlocked(result); blocked {
 		return "serp_blocked"
 	}
+	if err == nil && len(duckDuckGoPromoDomains(result.Links)) > 0 {
+		return "serp_low_quality_candidates"
+	}
 	return classifyWorkflowExtractFailure(err)
 }
 
@@ -769,6 +783,14 @@ func detectSERPBlocked(result renderedExtractResult) (bool, []string) {
 	}
 	for _, warning := range result.Warnings {
 		lower := strings.ToLower(warning)
+		switch {
+		case strings.HasPrefix(lower, "bing page text suggests a challenge"):
+			signals = append(signals, "bing_challenge_text")
+		case strings.HasPrefix(lower, "bing page text suggests a visual search fallback"):
+			signals = append(signals, "bing_visual_search_fallback")
+		case strings.HasPrefix(lower, "brave page text suggests a slider challenge"):
+			signals = append(signals, "brave_slider_challenge")
+		}
 		if strings.Contains(lower, "consent") || strings.Contains(lower, "captcha") || strings.Contains(lower, "bot-check") || strings.Contains(lower, "auth") {
 			signals = append(signals, "bot_check_warning")
 		}

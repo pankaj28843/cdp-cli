@@ -180,6 +180,49 @@ func TestDetectSERPBlocked(t *testing.T) {
 	}
 }
 
+func TestDetectSERPEngineChallengeText(t *testing.T) {
+	for _, tc := range []struct {
+		engine, visibleText string
+		links               int
+		blocked             bool
+	}{
+		{"bing", "One last step\nPlease solve the challenge below to continue", 0, true},
+		{"bing", "Visual Search\nSearch with an image", 0, true},
+		{"bing", "One last step in learning to sew", 1, false},
+		{"bing", "Search results\nVisual Search\nSearch with an image", 2, false},
+		{"brave", "Verifying you're not a bot\nDrag the slider", 0, true},
+		{"brave", "Drag the slider to adjust your screen brightness", 1, false},
+	} {
+		t.Run(tc.engine+"/"+tc.visibleText, func(t *testing.T) {
+			warnings := renderedExtractWarnings(renderedExtractReadiness{}, tc.visibleText, 1, 20, 200, 20, tc.links, 0, 0, 0, tc.engine)
+			blocked, _ := detectSERPBlocked(renderedExtractResult{Warnings: warnings})
+			if blocked != tc.blocked {
+				t.Fatalf("blocked = %v, want %v (warnings %v)", blocked, tc.blocked, warnings)
+			}
+		})
+	}
+}
+
+func TestDuckDuckGoPromoOnlySERP(t *testing.T) {
+	links := renderedExtractLinks{Serp: "duckduckgo", Results: []renderedExtractLink{
+		{URL: "https://apps.apple.com/app/duckduckgo-private-browser/id663592361"},
+		{URL: "https://play.google.com/store/apps/details?id=com.duckduckgo.mobile.android"},
+		{URL: "https://duck.ai/"},
+		{URL: "https://insideduckduckgo.substack.com/?showWelcome=true"},
+		{URL: "https://www.reddit.com/r/duckduckgo/"},
+	}}
+	result := renderedExtractResult{Links: links}
+	page := classifyWebResearchSERPPage(1, true, nil, result, "")
+	if page.Status != "failed" || page.Reason != "serp_low_quality_candidates" {
+		t.Fatalf("promo-only page = %+v", page)
+	}
+	result.Links.Results = append(links.Results, renderedExtractLink{URL: "https://example.org/query-answer"})
+	page = classifyWebResearchSERPPage(1, true, nil, result, "")
+	if page.Status != "completed" {
+		t.Fatalf("mixed page with a query result = %+v", page)
+	}
+}
+
 func TestRenderedExtractLinksExpressionDecodesDuckDuckGoRedirects(t *testing.T) {
 	expr := renderedExtractLinksExpression("duckduckgo")
 	for _, want := range []string{"decodeDuckDuckGoURL", "uddg", "serp === \"duckduckgo\""} {

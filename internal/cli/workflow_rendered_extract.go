@@ -1432,7 +1432,19 @@ func renderedExtractWarnings(readiness renderedExtractReadiness, visibleText str
 	if strings.Contains(lowerSignal, "sorry") || strings.Contains(lowerSignal, "captcha") || strings.Contains(lowerSignal, "consent") || strings.Contains(lowerSignal, "challenge") || strings.Contains(lowerSignal, "signin") || strings.Contains(lowerSignal, "login") {
 		warnings = append(warnings, "final URL suggests consent, CAPTCHA, auth, or bot-check handling")
 	}
-	lowerText := strings.ToLower(visibleText)
+	lowerText := strings.Join(strings.Fields(strings.ToLower(visibleText)), " ")
+	switch serpMode {
+	case "bing":
+		if strings.Contains(lowerText, "one last step") && strings.Contains(lowerText, "please solve the challenge below to continue") {
+			warnings = append(warnings, "bing page text suggests a challenge: one last step; solve the challenge below")
+		} else if externalLinks == 0 && strings.Contains(lowerText, "visual search") && strings.Contains(lowerText, "search with an image") {
+			warnings = append(warnings, "bing page text suggests a visual search fallback with no external result links")
+		}
+	case "brave":
+		if strings.Contains(lowerText, "drag the slider") && (strings.Contains(lowerText, "verifying you're not a bot") || strings.Contains(lowerText, "verifying you’re not a bot")) {
+			warnings = append(warnings, "brave page text suggests a slider challenge: verifying you're not a bot; drag the slider")
+		}
+	}
 	if strings.Contains(lowerText, "unusual traffic") ||
 		strings.Contains(lowerText, "not a robot") ||
 		strings.Contains(lowerText, "enable javascript") ||

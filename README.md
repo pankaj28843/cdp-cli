@@ -881,6 +881,18 @@ candidate or a nonempty Google AI response from an unblocked page. With
 `--strict-exit`, zero coverage returns exit 1 after writing the report and
 artifacts. By default a completed report retains exit 0.
 
+Bing and Brave challenge pages appear as `serp_blocked` failures with their
+matched signals. DuckDuckGo pages containing only recognized promotional
+links appear as `serp_low_quality_candidates` with a `candidate_domains`
+list. The page capture stays available for inspection and its promotional
+links are excluded from the batch candidates.
+
+DuckDuckGo can serve bot-check pages in headless Chrome. When every primary
+page is blocked and yields zero candidates, `--fallback-serp auto` can try
+Google on the same runtime. Check `workflow.fallback_triggered`,
+`workflow.fallback_reason`, and the per-engine failures to see whether either
+engine returned usable results.
+
 ### Local PDF Text-Layer Extraction
 
 `workflow pdf-to-markdown` converts a local PDF's embedded text layer into

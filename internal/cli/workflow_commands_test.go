@@ -3473,13 +3473,14 @@ func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
 	defer server.Close()
 	startFakeDaemon(t, server, "browser_url")
 	for _, tc := range []struct {
-		name, rows, outcome, timeout, settle string
-		statuses                             []string
-		code                                 int
+		name, engine, rows, outcome, timeout, settle string
+		statuses                                     []string
+		code                                         int
 	}{
-		{"success", "synthetic query\n", "success", "5s", "0", []string{"completed"}, cli.ExitOK},
-		{"blocked", "serp block fixture one\n", "zero_coverage", "5s", "0", []string{"blocked"}, cli.ExitCheckFailed},
-		{"in flight", "first query\nsecond query\nthird query\n", "partial_success", "3s", "2s", []string{"completed", "timed_out_in_flight", "skipped_before_navigation"}, cli.ExitOK},
+		{"success", "google", "synthetic query\n", "success", "5s", "0", []string{"completed"}, cli.ExitOK},
+		{"blocked", "google", "serp block fixture one\n", "zero_coverage", "5s", "0", []string{"blocked"}, cli.ExitCheckFailed},
+		{"promo only", "duckduckgo", "promo-only-fixture\n", "zero_coverage", "5s", "0", []string{"failed"}, cli.ExitCheckFailed},
+		{"in flight", "google", "first query\nsecond query\nthird query\n", "partial_success", "3s", "2s", []string{"completed", "timed_out_in_flight", "skipped_before_navigation"}, cli.ExitOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -3490,7 +3491,7 @@ func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
 			var out, stderr bytes.Buffer
 			code := cli.Execute(context.Background(), []string{
 				"workflow", "web-research", "serp", "--query-file", queryFile,
-				"--timeout", tc.timeout, "--parallel", "1", "--strict-exit",
+				"--timeout", tc.timeout, "--parallel", "1", "--strict-exit", "--serp", tc.engine,
 				"--google-ai", "off", "--fallback-serp", "none",
 				"--wait", "4s", "--settle", tc.settle, "--out-dir", dir, "--json",
 			}, &out, &stderr, cli.BuildInfo{})
@@ -3503,6 +3504,10 @@ func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
 				QueryOutcomes []struct {
 					Status string `json:"status"`
 				} `json:"query_outcomes"`
+				Failures []struct {
+					Class   string   `json:"err_class"`
+					Domains []string `json:"candidate_domains"`
+				} `json:"failures"`
 			}
 			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 				t.Fatal(err)
@@ -3514,6 +3519,9 @@ func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
 				if got := result.QueryOutcomes[i].Status; got != status {
 					t.Fatalf("outcome %d = %s, want %s", i, got, status)
 				}
+			}
+			if tc.name == "promo only" && (len(result.Failures) != 1 || result.Failures[0].Class != "serp_low_quality_candidates" || strings.Join(result.Failures[0].Domains, ",") != "apps.apple.com,duck.ai") {
+				t.Fatalf("unexpected promotional page failure: %+v", result.Failures)
 			}
 		})
 	}

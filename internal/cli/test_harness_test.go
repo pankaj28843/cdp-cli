@@ -2084,6 +2084,14 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 		}
 	}
 	if strings.Contains(req.Expression, "__cdp_cli_rendered_extract_links__") {
+		if navigated, ok := navigatedURLs.Load(sessionID); ok && strings.Contains(fmt.Sprint(navigated), "q=promo-only-fixture") {
+			return map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{
+				"results": []map[string]any{
+					{"rank": 1, "title": "DuckDuckGo on the App Store", "url": "https://apps.apple.com/app/duckduckgo-private-browser/id663592361"},
+					{"rank": 2, "title": "Duck.ai", "url": "https://duck.ai/"},
+				},
+			}}}
+		}
 		if serpBlocked {
 			return map[string]any{
 				"result": map[string]any{

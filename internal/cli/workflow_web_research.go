@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,8 @@ func classifyWebResearchSERPPage(page int, navigationStarted bool, err error, re
 	switch {
 	case class == "serp_blocked":
 		outcome.Status, outcome.Reason = "blocked", class
+	case class == "serp_low_quality_candidates":
+		outcome.Status, outcome.Reason = "failed", class
 	case err == nil:
 	case !navigationStarted:
 		outcome.Status, outcome.Reason = "skipped_before_navigation", class
@@ -64,6 +67,38 @@ func classifyWebResearchSERPPage(page int, navigationStarted bool, err error, re
 		outcome.Status, outcome.Reason = "failed", class
 	}
 	return outcome
+}
+
+func duckDuckGoPromoDomains(links renderedExtractLinks) []string {
+	if links.Serp != "duckduckgo" || len(links.Results) == 0 {
+		return nil
+	}
+	domains := make(map[string]bool)
+	for _, link := range links.Results {
+		parsed, err := url.Parse(link.URL)
+		if err != nil {
+			return nil
+		}
+		host := strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
+		path := strings.ToLower(parsed.Path)
+		switch {
+		case host == "duck.ai", host == "insideduckduckgo.substack.com":
+		case host == "duckduckgo.com", strings.HasSuffix(host, ".duckduckgo.com"):
+		case host == "duck.com", strings.HasSuffix(host, ".duck.com"):
+		case host == "apps.apple.com" && strings.Contains(path, "/app/duckduckgo-"):
+		case host == "play.google.com" && path == "/store/apps/details" && parsed.Query().Get("id") == "com.duckduckgo.mobile.android":
+		case host == "reddit.com" && strings.TrimSuffix(path, "/") == "/r/duckduckgo":
+		default:
+			return nil
+		}
+		domains[host] = true
+	}
+	summary := make([]string, 0, len(domains))
+	for host := range domains {
+		summary = append(summary, host)
+	}
+	sort.Strings(summary)
+	return summary
 }
 
 type webResearchCandidate struct {
