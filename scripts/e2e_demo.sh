@@ -920,6 +920,21 @@ owned_frame_popup="$("$binary" click '#owned-click' --target "$frame_parent" --f
 for popup_target in "$wrong_frame_popup" "$owned_frame_popup"; do
   "$binary" page close --target "$popup_target" --state-dir "$frame_state" --json | jq -e '.target_gone' >/dev/null
 done
+frame_download_literal="$(jq -nc --arg url "$app_url/download/report.txt" '$url')"
+frame_download_listener="window.addEventListener('message', event => { if (event.data === 'frame-download') location.href = $frame_download_literal; }); true"
+"$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$frame_download_listener" '{expression:$expression,returnByValue:true}')" --state-dir "$frame_state" --json \
+  | jq -e '.result.result.value == true' >/dev/null
+frame_eval 'document.querySelector("#owned-click").onclick = () => parent.postMessage("frame-download", location.origin); true' \
+  | jq -e '.result.result.value == true' >/dev/null
+if "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-download-url /download/report.txt --download-dir "$state_dir/wrong-downloads" --timeout 2s --state-dir "$frame_state" --json >"$state_dir/frame-download-timeout.json"; then
+  exit 1
+fi
+jq -e --arg frame "$nested_frame_id" '.code == "timeout" and .data.click.clicked and .data.click.verified == false and .data.download_wait.criteria.frame_id == $frame and .data.download_wait.event_count > 0 and .data.download_wait.observed_count == 0 and .data.last_download_event == null' "$state_dir/frame-download-timeout.json" >/dev/null
+frame_eval "document.querySelector('#owned-click').onclick = () => { location.href = $frame_download_literal; }; true" \
+  | jq -e '.result.result.value == true' >/dev/null
+"$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-download-url /download/report.txt --download-dir "$state_dir/frame-downloads" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .click.verified and .download_wait.matched and .download.frame_id == $frame and .download.state == "completed"' >/dev/null
+test -s "$state_dir/frame-downloads/report.txt"
 navigated_frame_url="$app_url/popup?frame-click=verified"
 navigated_frame_literal="$(jq -nc --arg url "$navigated_frame_url" '$url')"
 frame_eval "document.querySelector('#owned-click').onclick = () => { location.href = $navigated_frame_literal; }; true" \

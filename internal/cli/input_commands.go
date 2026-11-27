@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -322,8 +321,8 @@ func (a *app) newClickCommand() *cobra.Command {
 				if targetID == "" {
 					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
 				}
-				if strategy == "dom" || waitDownload || waitDialog || waitFileChooser {
-					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and popup, request, or response waits", ExitUsage, []string{"cdp click --help"})
+				if strategy == "dom" || waitDialog || waitFileChooser {
+					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and popup, download, request, or response waits", ExitUsage, []string{"cdp click --help"})
 				}
 			}
 
@@ -399,8 +398,31 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 			}
 
+			var download *clickDownloadWait
+			if waitDownload {
+				explicitDownloadDir := strings.TrimSpace(waitDownloadDir)
+				download = &clickDownloadWait{opts: downloadWaitOptions{
+					Criteria: downloadWaitCriteria{
+						URLContains:      strings.TrimSpace(waitDownloadURL),
+						FilenameContains: strings.TrimSpace(waitDownloadFilename),
+						State:            strings.TrimSpace(waitDownloadState),
+						FrameID:          frameID,
+					},
+					DownloadDir:               explicitDownloadDir,
+					Redact:                    waitDownloadRedact,
+					FinalizeSuggestedFilename: explicitDownloadDir != "",
+				}}
+				if err := a.normalizeDownloadWaitOptions(&download.opts); err != nil {
+					return err
+				}
+				download.redactor, err = networkWaitRedactor(download.opts.Redact)
+				if err != nil {
+					return err
+				}
+			}
+
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, formTokenName, writeDiagnostics)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, formTokenName, writeDiagnostics)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -484,7 +506,6 @@ func (a *app) newClickCommand() *cobra.Command {
 			var popupBaseline []popupWaitTarget
 			var popupReport map[string]any
 			var popupErr error
-			var downloadOpts downloadWaitOptions
 			var downloadReport map[string]any
 			var downloadErr error
 			var dialogOpts dialogWaitOptions
@@ -504,39 +525,12 @@ func (a *app) newClickCommand() *cobra.Command {
 				defer cleanup()
 			}
 
-			if waitDownload {
-				explicitDownloadDir := strings.TrimSpace(waitDownloadDir)
-				downloadOpts = downloadWaitOptions{
-					Criteria: downloadWaitCriteria{
-						URLContains:      strings.TrimSpace(waitDownloadURL),
-						FilenameContains: strings.TrimSpace(waitDownloadFilename),
-						State:            strings.TrimSpace(waitDownloadState),
-					},
-					DownloadDir:               explicitDownloadDir,
-					Redact:                    waitDownloadRedact,
-					FinalizeSuggestedFilename: explicitDownloadDir != "",
-				}
-				if err := a.normalizeDownloadWaitOptions(&downloadOpts); err != nil {
-					return err
-				}
-				if _, err := networkWaitRedactor(downloadOpts.Redact); err != nil {
-					return err
-				}
-				if err := os.MkdirAll(downloadOpts.DownloadDir, 0o700); err != nil {
-					return commandError("download_dir_unavailable", "usage", fmt.Sprintf("create download dir %s: %v", downloadOpts.DownloadDir, err), ExitUsage, []string{"cdp click 'Download' --wait-download --download-dir tmp/downloads --json"})
-				}
-				teardown, err := setupDownloadWait(ctx, client, downloadOpts)
+			if download != nil {
+				cleanup, err := download.arm(ctx, client, target.TargetID)
 				if err != nil {
-					return commandError("connection_failed", "connection", fmt.Sprintf("click download wait target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
+					return err
 				}
-				defer func() {
-					teardownCtx, teardownCancel := context.WithTimeout(context.Background(), 2*time.Second)
-					defer teardownCancel()
-					_ = teardown(teardownCtx)
-				}()
-				if _, err := client.DrainEvents(ctx); err != nil {
-					return commandError("connection_failed", "connection", fmt.Sprintf("click download wait target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
-				}
+				defer cleanup()
 			}
 			if waitDialog {
 				dialogOpts = dialogWaitOptions{
@@ -669,18 +663,9 @@ func (a *app) newClickCommand() *cobra.Command {
 					popupErr = err
 				}
 			}
-			if waitDownload {
-				redactor, err := networkWaitRedactor(downloadOpts.Redact)
-				if err != nil {
-					return err
-				}
-				observation, err := collectDownloadEvent(ctx, client, downloadOpts)
-				downloadReport = downloadWaitReport(observation, downloadOpts, target, time.Since(eventWaitStart), a.effectiveNetworkWaitTimeout(), redactor)
-				verified = observation.Matched
+			if download != nil {
+				downloadReport, verified, downloadErr = download.collect(ctx, client, target, eventWaitStart, a.effectiveNetworkWaitTimeout())
 				result.Verified = &verified
-				if err != nil {
-					downloadErr = err
-				}
 			}
 			if waitDialog {
 				redactor, err := networkWaitRedactor(dialogOpts.Redact)
@@ -778,7 +763,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				return popupWaitError(ctx, target.TargetID, popupCriteria, report, popupErr)
 			}
 			if downloadErr != nil {
-				return downloadWaitError(ctx, target.TargetID, downloadOpts, report, downloadErr)
+				return downloadWaitError(ctx, target.TargetID, download.opts, report, downloadErr)
 			}
 			if dialogErr != nil {
 				return dialogWaitError(ctx, target.TargetID, dialogOpts, report, dialogErr)

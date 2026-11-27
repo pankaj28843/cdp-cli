@@ -38,6 +38,7 @@ type downloadWaitCriteria struct {
 	URLContains      string `json:"url_contains,omitempty"`
 	FilenameContains string `json:"filename_contains,omitempty"`
 	State            string `json:"state"`
+	FrameID          string `json:"frame_id,omitempty"`
 }
 
 type downloadWaitOptions struct {
@@ -220,6 +221,39 @@ func setupDownloadWait(ctx context.Context, client browserEventClient, opts down
 	return teardown, nil
 }
 
+type clickDownloadWait struct {
+	opts     downloadWaitOptions
+	redactor *artifacts.Redactor
+}
+
+func (w *clickDownloadWait) arm(ctx context.Context, client browserEventClient, targetID string) (func(), error) {
+	if err := os.MkdirAll(w.opts.DownloadDir, 0o700); err != nil {
+		return nil, commandError("download_dir_unavailable", "usage", fmt.Sprintf("create download dir %s: %v", w.opts.DownloadDir, err), ExitUsage, []string{"cdp click 'Download' --wait-download --download-dir tmp/downloads --json"})
+	}
+	connectionError := func(err error) error {
+		return commandError("connection_failed", "connection", fmt.Sprintf("click download wait target %s: %v", targetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
+	}
+	teardown, err := setupDownloadWait(ctx, client, w.opts)
+	if err != nil {
+		return nil, connectionError(err)
+	}
+	cleanup := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = teardown(ctx)
+	}
+	if _, err := client.DrainEvents(ctx); err != nil {
+		cleanup()
+		return nil, connectionError(err)
+	}
+	return cleanup, nil
+}
+
+func (w *clickDownloadWait) collect(ctx context.Context, client browserEventClient, target cdp.TargetInfo, started time.Time, timeout time.Duration) (map[string]any, bool, error) {
+	observation, err := collectDownloadEvent(ctx, client, w.opts)
+	return downloadWaitReport(observation, w.opts, target, time.Since(started), timeout, w.redactor), observation.Matched, err
+}
+
 func collectDownloadEvent(ctx context.Context, client browserEventClient, opts downloadWaitOptions) (downloadWaitObservation, error) {
 	observation := downloadWaitObservation{}
 	observe := func(event cdp.Event) (bool, error) {
@@ -228,7 +262,10 @@ func collectDownloadEvent(ctx context.Context, client browserEventClient, opts d
 			return false, nil
 		}
 		observation.EventCount++
-		observation.LastEvent = &downloadEvent
+		if opts.Criteria.FrameID == "" || downloadEvent.FrameID == opts.Criteria.FrameID ||
+			(observation.Begin != nil && downloadEvent.GUID == observation.Begin.GUID) {
+			observation.LastEvent = &downloadEvent
+		}
 		if downloadEvent.Kind == "will-begin" {
 			if !downloadWaitMatches(downloadEvent, opts.Criteria) {
 				return false, nil
@@ -634,6 +671,9 @@ func downloadWaitEventFromCDP(event cdp.Event) (downloadWaitEvent, bool) {
 }
 
 func downloadWaitMatches(event downloadWaitEvent, criteria downloadWaitCriteria) bool {
+	if criteria.FrameID != "" && event.FrameID != criteria.FrameID {
+		return false
+	}
 	if criteria.URLContains != "" && !strings.Contains(strings.ToLower(event.URL), strings.ToLower(criteria.URLContains)) {
 		return false
 	}

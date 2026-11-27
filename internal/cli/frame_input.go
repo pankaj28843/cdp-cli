@@ -42,7 +42,7 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
+func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, download *clickDownloadWait, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
 		if err != nil {
@@ -130,6 +130,14 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			defer cleanup()
 		}
 
+		if download != nil {
+			cleanup, err := download.arm(ctx, client, parentID)
+			if err != nil {
+				return err
+			}
+			defer cleanup()
+		}
+
 		if err := verifyFrameBoundaries(ctx, parentID, frameID, boundaries); err != nil {
 			return err
 		}
@@ -190,6 +198,14 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			click.Verified = &verified
 		}
 
+		var downloadErr error
+		if download != nil {
+			var wait map[string]any
+			wait, verified, downloadErr = download.collect(ctx, client, target, started, a.effectiveNetworkWaitTimeout())
+			addDownloadWaitToClickReport(report, wait)
+			click.Verified = &verified
+		}
+
 		after := target
 		if !trial {
 			after, _ = refreshedClickTarget(ctx, client, target)
@@ -210,10 +226,15 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		if popupErr != nil {
 			return popupWaitError(ctx, parentID, popup, report, popupErr)
 		}
+		if downloadErr != nil {
+			return downloadWaitError(ctx, parentID, download.opts, report, downloadErr)
+		}
 		if !verified {
 			action = "click-unverified"
 		} else if popup.OpenerFrameID != "" {
 			action = "clicked-popup"
+		} else if download != nil {
+			action = "clicked-download"
 		}
 		return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", action, frameID, evidenceSelector), report)
 	})
