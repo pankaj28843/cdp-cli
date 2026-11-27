@@ -26,18 +26,47 @@ func TestDecodeThreadPageRequiresExactActivityRootAndCommentScope(t *testing.T) 
 	}
 }
 
-func TestDecodeThreadCommentsRejectsRootReplacementAndCrossActivity(t *testing.T) {
+func TestDecodeThreadPageRequiresArticleProofForUGCPostComments(t *testing.T) {
+	request, _ := Parse("https://www.linkedin.com/posts/example-activity-123/")
+	linked := `{"records":[
+		{"kind":"comment","id":"urn:li:comment:(ugcPost:456,789)","canonical_url":"/posts/example-activity-123/","activity_id":"123"},
+		{"kind":"activity","id":"123","data_urn":"urn:li:activity:123","canonical_url":"/posts/example-activity-123/","activity_id":"123","ugc_post_urn":"urn:li:ugcPost:456"}
+	]}`
+	for _, test := range []struct {
+		name string
+		raw  string
+		ok   bool
+	}{
+		{"verified", linked, true},
+		{"unrelated", strings.Replace(linked, "ugcPost:456,789", "ugcPost:457,789", 1), false},
+		{"unproven", strings.Replace(linked, `,"ugc_post_urn":"urn:li:ugcPost:456"`, "", 1), false},
+		{"mixed", strings.Replace(linked, `{"kind":"activity"`, `{"kind":"comment","id":"urn:li:comment:(ugcPost:457,790)","canonical_url":"/posts/example-activity-123/","activity_id":"123"},{"kind":"activity"`, 1), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if page, err := DecodeThreadPage(request, json.RawMessage(test.raw)); (err == nil) != test.ok {
+				t.Fatalf("decoded %+v with %v, want success=%t", page, err, test.ok)
+			}
+		})
+	}
+}
+
+func TestDecodeExpandedThreadPageRejectsRootReplacementAndCrossActivity(t *testing.T) {
 	request, _ := Parse("https://www.linkedin.com/feed/update/urn:li:activity:7482842673645584386/")
+	root := Record{Kind: RecordActivity, ID: request.ActivityID, ActivityID: request.ActivityID, DataURN: "urn:li:activity:" + request.ActivityID, CanonicalURL: "/feed/update/urn:li:activity:" + request.ActivityID + "/", UGCPostURN: "urn:li:ugcPost:456"}
 	valid := json.RawMessage(`{"records":[{"kind":"comment","id":"urn:li:comment:(activity:7482842673645584386,7482842673645584387)","canonical_url":"/feed/update/urn:li:activity:7482842673645584386/","activity_id":"7482842673645584386","body":"reply","discovery_surface":"activity_comment"}]}`)
-	if _, err := DecodeThreadComments(request, valid); err != nil {
-		t.Fatalf("DecodeThreadComments() = %v", err)
+	if _, err := DecodeExpandedThreadPage(request, valid, root); err != nil {
+		t.Fatalf("DecodeExpandedThreadPage() = %v", err)
+	}
+	ugcComment := json.RawMessage(strings.Replace(string(valid), "activity:7482842673645584386,", "ugcPost:456,", 1))
+	if page, err := DecodeExpandedThreadPage(request, ugcComment, root); err != nil || len(page.Records) != 1 {
+		t.Fatalf("DecodeExpandedThreadPage after root virtualization = %+v, %v", page, err)
 	}
 	for _, bad := range []json.RawMessage{
-		json.RawMessage(`{"records":[{"kind":"activity","id":"7482842673645584386","data_urn":"urn:li:activity:7482842673645584386","canonical_url":"/feed/update/urn:li:activity:7482842673645584386/","activity_id":"7482842673645584386","timestamp":"now","discovery_surface":"activity_root"}]}`),
+		json.RawMessage(`{"records":[{"kind":"activity","id":"7482842673645584386","data_urn":"urn:li:activity:7482842673645584386","canonical_url":"/feed/update/urn:li:activity:7482842673645584386/","activity_id":"7482842673645584386","ugc_post_urn":"urn:li:ugcPost:457","timestamp":"now","discovery_surface":"activity_root"}]}`),
 		json.RawMessage(`{"records":[{"kind":"comment","id":"urn:li:comment:(activity:7482842673645584387,7482842673645584388)","canonical_url":"/feed/update/urn:li:activity:7482842673645584387/","activity_id":"7482842673645584387","body":"cross","discovery_surface":"activity_comment"}]}`),
 	} {
-		if _, err := DecodeThreadComments(request, bad); err == nil {
-			t.Fatalf("DecodeThreadComments(%s) succeeded", bad)
+		if _, err := DecodeExpandedThreadPage(request, bad, root); err == nil {
+			t.Fatalf("DecodeExpandedThreadPage(%s) succeeded", bad)
 		}
 	}
 }

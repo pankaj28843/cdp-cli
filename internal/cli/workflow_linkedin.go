@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -54,10 +55,11 @@ func (a *app) newWorkflowLinkedInCommand() *cobra.Command {
 		if err != nil {
 			return commandError("linkedin_identity_changed", "check_failed", err.Error(), ExitCheckFailed, nil)
 		}
-		records, err := collectVisibleLinkedInRecords(ctx, session, final, limit)
+		page, err := collectVisibleLinkedInRecords(ctx, session, final, limit, nil)
 		if err != nil {
 			return err
 		}
+		records, decodeRejections := page.Records, page.DecodeRejections
 		status, reason := "partial", "currently_visible_only"
 		interactions := 0
 		if final.Kind == linkedin.KindActivityThread {
@@ -66,12 +68,24 @@ func (a *app) newWorkflowLinkedInCommand() *cobra.Command {
 				return expansionErr
 			}
 			interactions = expansion.Interactions
-			if next, nextErr := collectVisibleLinkedInThreadComments(ctx, session, final, limit); nextErr == nil {
-				records = mergeLinkedInRecords(records, next, limit)
-			} else if expansion.Status == "exhausted" {
-				return nextErr
+			var verifiedRoot linkedin.Record
+			for _, record := range records {
+				if record.Kind == linkedin.RecordActivity {
+					verifiedRoot = record
+					break
+				}
 			}
-			if expansion.Status == "exhausted" {
+			next, err := collectVisibleLinkedInRecords(ctx, session, final, limit, &verifiedRoot)
+			var collectionError *CommandError
+			if err == nil {
+				records = mergeLinkedInRecords(records, next.Records, limit)
+				decodeRejections = max(decodeRejections, next.DecodeRejections)
+			} else if expansion.Status == "exhausted" || (errors.As(err, &collectionError) && collectionError.Code == "invalid_linkedin_collection") {
+				return err
+			}
+			if decodeRejections > 0 {
+				reason = "unverified_comment_identity"
+			} else if expansion.Status == "exhausted" {
 				status, reason = "exhausted", ""
 			} else {
 				reason = "discussion_" + expansion.Status
@@ -85,7 +99,7 @@ func (a *app) newWorkflowLinkedInCommand() *cobra.Command {
 			}
 		}
 		if len(records) >= limit {
-			if status != "exhausted" {
+			if status != "exhausted" && decodeRejections == 0 {
 				reason = "requested_limit_without_exhaustion_proof"
 			}
 		}
@@ -99,6 +113,7 @@ func (a *app) newWorkflowLinkedInCommand() *cobra.Command {
 			continuation = "discussion_" + status
 		}
 		coverage := dynamicSourceCoverage(observed, missing, status, reason, continuation, "", status != "exhausted" && status != "ceiling")
+		coverage.DecodeRejections = decodeRejections
 		workflow := map[string]any{"name": "linkedin-collect", "count": len(records), "limit": limit, "status": status, "partial_reason": reason, "interactions": interactions, "discussion_interactions": interactions, "created_page": true, "closed": closed, "close_error": closeError}
 		return a.render(ctx, linkedInCollectionMarkdown(final.URL, final.Kind, records, workflow, coverage), map[string]any{"ok": true, "request": final, "kind": final.Kind, "records": records, "coverage": coverage, "workflow": workflow})
 	}}
@@ -108,47 +123,31 @@ func (a *app) newWorkflowLinkedInCommand() *cobra.Command {
 	return cmd
 }
 
-func collectVisibleLinkedInRecords(ctx context.Context, session *cdp.PageSession, request linkedin.Request, limit int) ([]linkedin.Record, error) {
+func collectVisibleLinkedInRecords(ctx context.Context, session *cdp.PageSession, request linkedin.Request, limit int, root *linkedin.Record) (linkedin.RecordPage, error) {
 	var expression string
 	var decode func(linkedin.Request, json.RawMessage) (linkedin.RecordPage, error)
 	switch request.Kind {
 	case linkedin.KindActivityThread:
 		expression, decode = linkedin.ThreadExpression(request, limit), linkedin.DecodeThreadPage
+		if root != nil {
+			decode = func(request linkedin.Request, raw json.RawMessage) (linkedin.RecordPage, error) {
+				return linkedin.DecodeExpandedThreadPage(request, raw, *root)
+			}
+		}
 	case linkedin.KindCompanyPosts:
 		expression, decode = linkedin.CompanyExpression(request, limit), linkedin.DecodeCompanyPage
 	default:
-		return nil, commandError("unsupported_linkedin_kind", "internal", "unsupported LinkedIn collector kind", ExitInternal, nil)
+		return linkedin.RecordPage{}, commandError("unsupported_linkedin_kind", "internal", "unsupported LinkedIn collector kind", ExitInternal, nil)
 	}
 	result, err := session.Evaluate(ctx, expression, true)
 	if err != nil || result.Exception != nil {
-		return nil, commandError("linkedin_collection_failed", "runtime", "LinkedIn collection expression failed", ExitCheckFailed, nil)
+		return linkedin.RecordPage{}, commandError("linkedin_collection_failed", "runtime", "LinkedIn collection expression failed", ExitCheckFailed, nil)
 	}
 	page, err := decode(request, result.Object.Value)
 	if err != nil {
-		return nil, commandError("invalid_linkedin_collection", "check_failed", err.Error(), ExitCheckFailed, nil)
+		return linkedin.RecordPage{}, commandError("invalid_linkedin_collection", "check_failed", err.Error(), ExitCheckFailed, nil)
 	}
-	return page.Records, nil
-}
-
-func collectVisibleLinkedInThreadComments(ctx context.Context, session *cdp.PageSession, request linkedin.Request, limit int) ([]linkedin.Record, error) {
-	result, err := session.Evaluate(ctx, linkedin.ThreadExpression(request, limit), true)
-	if err != nil || result.Exception != nil {
-		return nil, commandError("linkedin_collection_failed", "runtime", "LinkedIn collection expression failed", ExitCheckFailed, nil)
-	}
-	if page, fullErr := linkedin.DecodeThreadPage(request, result.Object.Value); fullErr == nil {
-		comments := make([]linkedin.Record, 0, len(page.Records))
-		for _, record := range page.Records {
-			if record.Kind == linkedin.RecordComment {
-				comments = append(comments, record)
-			}
-		}
-		return comments, nil
-	}
-	page, err := linkedin.DecodeThreadComments(request, result.Object.Value)
-	if err != nil {
-		return nil, commandError("invalid_linkedin_collection", "check_failed", err.Error(), ExitCheckFailed, nil)
-	}
-	return page.Records, nil
+	return page, nil
 }
 
 func mergeLinkedInRecords(first, later []linkedin.Record, limit int) []linkedin.Record {
@@ -201,11 +200,11 @@ func collectLinkedInCompanyFeed(ctx context.Context, session *cdp.PageSession, r
 			return records, "partial", "timeout", commandError("timeout", "timeout", ctx.Err().Error(), ExitTimeout, nil)
 		case <-time.After(500 * time.Millisecond):
 		}
-		next, err := collectVisibleLinkedInRecords(ctx, session, request, limit)
+		next, err := collectVisibleLinkedInRecords(ctx, session, request, limit, nil)
 		if err != nil {
 			return records, "partial", "collection_failed", err
 		}
-		records = mergeLinkedInRecords(records, next, limit)
+		records = mergeLinkedInRecords(records, next.Records, limit)
 	}
 	return records, "partial", "pagination_round_limit", nil
 }

@@ -2395,7 +2395,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the source-native collector completed."},
 				{Name: "request", Type: "object", Required: true, Description: "Validated LinkedIn URL and normalized final identity."},
 				{Name: "kind", Type: "string", Required: true, Description: "Observed source kind: activity_thread or company_posts; command choice cannot alter it."},
-				{Name: "records", Type: "array<linkedin_record>", Required: true, Description: "Identity-qualified activity and comment records with canonical activity linkage and discovery surface."},
+				{Name: "records", Type: "array<linkedin_record>", Required: true, Description: "Identity-qualified activity and comment records with canonical activity linkage and discovery surface. On the activity root, ugc_post_urn records the article-local alternate root used to verify ugcPost comments."},
 				{Name: "coverage", Type: "source_collection_coverage", Required: true, Description: "Observed and possibly missing record kinds, discussion or company-feed continuation state, decode rejections, and termination evidence."},
 				{Name: "workflow", Type: "object", Required: true, Description: "Count, requested limit capped by the hard 500 ceiling, truthful terminal status, partial reason, standardized interactions plus compatibility discussion interactions, and owned-page cleanup outcome."},
 			},

@@ -1446,10 +1446,17 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 	}
 	if strings.Contains(req.Expression, "__cdp_cli_linkedin_records__") {
 		if strings.Contains(req.Expression, "isThread = true") {
-			return map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{"records": []map[string]any{
+			records := []map[string]any{
 				{"kind": "activity", "id": "7482842673645584386", "data_urn": "urn:li:activity:7482842673645584386", "canonical_url": "/posts/example-activity-7482842673645584386-9aSD/", "activity_id": "7482842673645584386", "timestamp": "2026-07-24T00:00:00Z", "discovery_surface": "activity_root"},
 				{"kind": "comment", "id": "urn:li:comment:(activity:7482842673645584386,7482842673645584387)", "canonical_url": "/posts/example-activity-7482842673645584386-9aSD/", "activity_id": "7482842673645584386", "body": "Synthetic reply", "discovery_surface": "activity_comment"},
-			}}}}
+			}
+			rejections := 0
+			if navigated, _ := navigatedURLs.Load(sessionID); strings.Contains(fmt.Sprint(navigated), "/posts/example-ugc-activity-") {
+				records[0]["ugc_post_urn"] = "urn:li:ugcPost:456"
+				records[1]["id"] = "urn:li:comment:(ugcPost:456,7482842673645584387)"
+				rejections = 1
+			}
+			return map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{"records": records, "decode_rejections": rejections}}}
 		}
 		return map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{"records": []map[string]any{
 			{"kind": "activity", "id": "7482842673645584386", "data_urn": "urn:li:activity:7482842673645584386", "canonical_url": "/posts/example-activity-7482842673645584386-9aSD/", "activity_id": "7482842673645584386", "company": "the-pragmatic-engineer", "timestamp": "2026-07-24T00:00:00Z", "discovery_surface": "company_posts"},
