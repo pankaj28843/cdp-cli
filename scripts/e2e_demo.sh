@@ -1008,6 +1008,15 @@ frame_eval 'document.querySelector("#owned-upload").files.length' | jq -e '.resu
 "$binary" file chooser "$frame_chooser_node" "$state_dir/frame-upload.txt" --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .file_chooser.files_set' >/dev/null
 frame_eval 'document.querySelector("#owned-upload").files[0]?.name' | jq -e '.result.result.value == "frame-upload.txt"' >/dev/null
+"$binary" eval 'const upload = document.createElement("input"); upload.type = "file"; upload.id = "owned-upload"; document.body.prepend(upload); true' --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
+printf '%s\n' 'synthetic direct upload' >"$state_dir/frame-direct.txt"
+"$binary" file '#owned-upload' "$state_dir/frame-direct.txt" --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .file.accepted and .file.trial and (.file.file_set | not)' >/dev/null
+frame_eval 'document.querySelector("#owned-upload").files[0]?.name == "frame-upload.txt"' | jq -e '.result.result.value' >/dev/null
+"$binary" file '#owned-upload' "$state_dir/frame-direct.txt" --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .file.file_set and .file.content_omitted' >/dev/null
+frame_eval 'document.querySelector("#owned-upload").files[0]?.name == "frame-direct.txt"' | jq -e '.result.result.value' >/dev/null
+"$binary" eval 'document.querySelector("#owned-upload").files.length' --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value == 0' >/dev/null
 frame_chooser_listener='const input = document.createElement("input"); input.type = "file"; document.body.append(input); window.addEventListener("message", event => { if (event.data === "frame-chooser") input.click(); }); true'
 "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$frame_chooser_listener" '{expression:$expression,returnByValue:true}')" --state-dir "$frame_state" --json \
   | jq -e '.result.result.value == true' >/dev/null

@@ -603,17 +603,21 @@ func (a *app) newSelectCommand() *cobra.Command {
 }
 
 func (a *app) newFileCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
+	var targetID, urlContains, titleContains, frameID string
 	var locatorOpts locatorActionOptions
 	var trial bool
 	cmd := &cobra.Command{
-		Use:   "file <selector-or-locator> <path>",
-		Short: "Set a file input by CSS selector or strict locator without printing file contents",
-		Args:  cobra.ExactArgs(2),
+		Use:     "file <selector-or-locator> <path>",
+		Short:   "Set a file input by CSS selector or strict locator without printing file contents",
+		Args:    cobra.ExactArgs(2),
+		Example: "  cdp file 'input[type=file]' tmp/upload.txt --target <page-id> --frame <frame-id> --json",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 			if err != nil {
 				return err
+			}
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, nil)
 			}
 			if _, err := os.Stat(args[1]); err != nil {
 				return commandError("usage", "usage", fmt.Sprintf("file path is not readable: %v", err), ExitUsage, []string{"cdp file input[type=file] tmp/upload.txt --json"})
@@ -627,89 +631,102 @@ func (a *app) newFileCommand() *cobra.Command {
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
+			defer root.Close(ctx)
+			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "file")
-			if err != nil {
-				return err
-			}
-			actionability, err := evaluateActionability(ctx, session, selector, "file")
-			if err != nil {
-				return err
-			}
-			if actionability.Error != nil {
-				return invalidSelectorError(selector, actionability.Error, "cdp file input[type=file] tmp/upload.txt --trial --json")
-			}
-			prepareActionability(&actionability, "file", trial, false)
-			result := fileResult{
-				URL:            actionability.URL,
-				Title:          actionability.Title,
-				Selector:       selector,
-				Count:          actionability.Count,
-				Trial:          trial,
-				Path:           args[1],
-				FileName:       filepath.Base(args[1]),
-				ContentOmitted: true,
-			}
-			if !actionability.Actionable {
-				report := map[string]any{
-					"ok":            false,
-					"action":        map[bool]string{true: "trial", false: "blocked"}[trial],
-					"target":        pageRow(target),
-					"file":          result,
-					"actionability": actionability,
+				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "file")
+				if err != nil {
+					return err
 				}
+				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "file", "")
+				if err != nil {
+					return err
+				}
+				if actionability.Error != nil {
+					return invalidSelectorError(selector, actionability.Error, "cdp file input[type=file] tmp/upload.txt --trial --json")
+				}
+				prepareActionability(&actionability, "file", trial, false)
+				result := fileResult{
+					URL:            actionability.URL,
+					Title:          actionability.Title,
+					Selector:       selector,
+					Count:          actionability.Count,
+					Trial:          trial,
+					Path:           args[1],
+					FileName:       filepath.Base(args[1]),
+					ContentOmitted: true,
+				}
+				report := map[string]any{"target": pageRow(target), "actionability": actionability}
 				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
+					report["locator"], report["resolved_selector"] = locator, selector
+				}
+				if frameID != "" {
+					report["frame_id"] = frameID
 				}
 				addInputTargetIndexEvidence(report, targetIndex)
-				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("file", selector, actionability), ExitCheckFailed, actionabilityRemediations("file", args[0], selector, locatorOpts), report)
+				if !actionability.Actionable {
+					action := "blocked"
+					if trial {
+						action = "trial"
+					}
+					report["ok"], report["action"], report["file"] = false, action, result
+					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("file", selector, actionability), ExitCheckFailed, actionabilityRemediations("file", args[0], selector, locatorOpts), report)
+				}
+				if err := evaluateJSONValueInContext(ctx, session, contextID, fileInputExpression(selector, filepath.Base(args[1])), "file", &result); err != nil {
+					return err
+				}
+				result.Trial = trial
+				result.Path = args[1]
+				result.FileName = filepath.Base(args[1])
+				result.ContentOmitted = true
+				if result.Error != nil {
+					return fileCommandResultError(selector, result.Error)
+				}
+				if !result.Accepted {
+					return commandError("invalid_target", "usage", fmt.Sprintf("file %q did not resolve to an input[type=file]", selector), ExitUsage, []string{"cdp locator find 'Upload file' --by label --json", "cdp file input[type=file] tmp/upload.txt --json"})
+				}
+				report["ok"], report["action"], report["file"] = true, "file_set", result
+				if trial {
+					report["action"] = "trial"
+					return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
+				}
+				if contextID != 0 {
+					expression := fmt.Sprintf(`(() => {
+					  const input = document.querySelector(%s);
+					  return input?.localName === "input" && input.type === "file" ? input : null;
+					})()`, jsStringLiteral(selector))
+					objectID, err := frameActionObject(ctx, session, contextID, expression)
+					if err != nil {
+						return frameInspectionError(target.TargetID, frameID, "file_node", err)
+					}
+					defer execSessionJSON(ctx, session, "Runtime.releaseObject", map[string]any{"objectId": objectID}, nil)
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+					if err := assignFileInput(ctx, session, selector, absPath, "objectId", objectID); err != nil {
+						return err
+					}
+				} else if err := setFileInputFiles(ctx, session, selector, absPath); err != nil {
+					return err
+				}
+				result.FileSet = true
+				report["file"] = result
+				return a.render(ctx, fmt.Sprintf("file\t%s\t%s", selector, filepath.Base(args[1])), report)
 			}
-			if err := evaluateJSONValue(ctx, session, fileInputExpression(selector, filepath.Base(args[1])), "file", &result); err != nil {
-				return err
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, run)
 			}
-			result.Trial = trial
-			result.Path = args[1]
-			result.FileName = filepath.Base(args[1])
-			result.ContentOmitted = true
-			if result.Error != nil {
-				return fileCommandResultError(selector, result.Error)
-			}
-			if !result.Accepted {
-				return commandError("invalid_target", "usage", fmt.Sprintf("file %q did not resolve to an input[type=file]", selector), ExitUsage, []string{"cdp locator find 'Upload file' --by label --json", "cdp file input[type=file] tmp/upload.txt --json"})
-			}
-			report := map[string]any{
-				"ok":            true,
-				"action":        "file_set",
-				"target":        pageRow(target),
-				"file":          result,
-				"actionability": actionability,
-			}
-			if locator != nil {
-				report["locator"] = locator
-				report["resolved_selector"] = selector
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			if trial {
-				report["action"] = "trial"
-				return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
-			}
-			if err := setFileInputFiles(ctx, session, selector, absPath); err != nil {
-				return err
-			}
-			result.FileSet = true
-			report["file"] = result
-			return a.render(ctx, fmt.Sprintf("file\t%s\t%s", selector, filepath.Base(args[1])), report)
+			return run(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	cmd.Flags().BoolVar(&trial, "trial", false, "resolve and validate the file input without assigning the local file")
@@ -951,7 +968,11 @@ func setFileInputFiles(ctx context.Context, session *cdp.PageSession, selector, 
 	if query.NodeID == 0 {
 		return commandError("invalid_selector", "usage", fmt.Sprintf("selector %q matched no DOM node for file assignment", selector), ExitUsage, []string{"cdp dom query " + shellQuote(selector) + " --json"})
 	}
-	if err := execSessionJSON(ctx, session, "DOM.setFileInputFiles", map[string]any{"nodeId": query.NodeID, "files": []string{path}}, nil); err != nil {
+	return assignFileInput(ctx, session, selector, path, "nodeId", query.NodeID)
+}
+
+func assignFileInput(ctx context.Context, session *cdp.PageSession, selector, path, nodeKey string, node any) error {
+	if err := execSessionJSON(ctx, session, "DOM.setFileInputFiles", map[string]any{nodeKey: node, "files": []string{path}}, nil); err != nil {
 		return commandError("file_set_failed", "connection", fmt.Sprintf("set file input %q: %v", selector, err), ExitConnection, []string{"cdp protocol describe DOM.setFileInputFiles --json"})
 	}
 	return nil

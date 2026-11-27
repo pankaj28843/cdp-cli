@@ -286,17 +286,10 @@ func actionBackendNodeID(ctx context.Context, session *cdp.PageSession, contextI
 		return queryBackendNodeID(ctx, session, selector)
 	}
 	quoted, _ := json.Marshal(selector)
-	var result struct {
-		Result struct {
-			ObjectID string `json:"objectId"`
-		} `json:"result"`
+	objectID, err := frameActionObject(ctx, session, contextID, "document.querySelector("+string(quoted)+")")
+	if err != nil {
+		return 0, err
 	}
-	if err := execSessionJSON(ctx, session, "Runtime.evaluate", map[string]any{
-		"contextId": contextID, "expression": "document.querySelector(" + string(quoted) + ")",
-	}, &result); err != nil || result.Result.ObjectID == "" {
-		return 0, fmt.Errorf("could not resolve a node in the requested execution context")
-	}
-	objectID := result.Result.ObjectID
 	defer execSessionJSON(ctx, session, "Runtime.releaseObject", map[string]any{"objectId": objectID}, nil)
 	var description struct {
 		Node struct {
@@ -307,6 +300,20 @@ func actionBackendNodeID(ctx context.Context, session *cdp.PageSession, contextI
 		return 0, fmt.Errorf("could not resolve the browser identity of the frame element")
 	}
 	return description.Node.BackendID, nil
+}
+
+func frameActionObject(ctx context.Context, session *cdp.PageSession, contextID int, expression string) (string, error) {
+	var result struct {
+		Result struct {
+			ObjectID string `json:"objectId"`
+		} `json:"result"`
+	}
+	if err := execSessionJSON(ctx, session, "Runtime.evaluate", map[string]any{
+		"contextId": contextID, "expression": expression,
+	}, &result); err != nil || result.Result.ObjectID == "" {
+		return "", fmt.Errorf("could not resolve a node in the requested execution context")
+	}
+	return result.Result.ObjectID, nil
 }
 
 func frameClickPoint(ctx context.Context, session *cdp.PageSession, frameID string, contextID, node int, boundaries []frameBoundary) (float64, float64, error) {

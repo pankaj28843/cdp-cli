@@ -1695,6 +1695,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when file assignment completed or --trial target checks passed."},
 				{Name: "action", Type: "string", Required: true, Description: "Action name: file_set for assignment or trial for non-mutating validation."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata, including a page selected by --target-index."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame ID supplied through --frame."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "file", Type: "file_result", Required: true, Description: "Selector, matched count, accepted input[type=file] state, file_set/trial flags, local path metadata, basename, and content omission marker."},
 				{Name: "actionability", Type: "actionability_result", Required: true, Description: "Attached-only target evidence for file inputs. Playwright set_input_files does not require visible/stable/receives-events/enabled/editable checks."},
