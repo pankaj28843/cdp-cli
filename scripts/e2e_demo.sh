@@ -838,7 +838,15 @@ jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/frame-error.js
 test ! -e "$state_dir/foreign-frame.txt"
 "$binary" locator find 'Popup target ready' --by role --role heading --exact --target "$frame_parent" --frame "$frame_id" --state-dir "$frame_state" --json \
   | jq -e --arg parent "$frame_parent" --arg id "$frame_id" '.ok and .parent_target_id == $parent and .frame_id == $id and .locator.count == 1 and .matches[0].name == "Popup target ready" and all(.next_commands[]; startswith("cdp frames "))' >/dev/null
-if "$binary" locator find 'Popup target ready' --by role --role heading --target "$collector_target_id" --frame "$frame_id" --state-dir "$frame_state" --json >"$state_dir/foreign-frame-locator.json"; then
+nested_url="$frame_url-nested"
+nested_source="$(jq -nc --arg url "$nested_url" '{expression:("new Promise(resolve => { const frame = document.createElement(\"iframe\"); frame.onload = () => resolve(true); frame.src = "+($url | tojson)+"; document.body.append(frame); })"),awaitPromise:true,returnByValue:true}')"
+"$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$nested_source" --state-dir "$frame_state" --json \
+  | jq -e '.result.result.value == true' >/dev/null
+nested_frame_id="$("$binary" protocol exec Page.getFrameTree --target "$frame_id" --target-type iframe --state-dir "$frame_state" --json \
+  | jq -er --arg url "$nested_url" '.result.frameTree.childFrames[] | select(.frame.url == $url) | .frame.id')"
+"$binary" locator find 'Popup target ready' --by role --role heading --exact --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg parent "$frame_parent" --arg id "$nested_frame_id" '.ok and .parent_target_id == $parent and .frame_id == $id and .locator.count == 1' >/dev/null
+if "$binary" locator find 'Popup target ready' --by role --role heading --target "$collector_target_id" --frame "$nested_frame_id" --state-dir "$frame_state" --json >"$state_dir/foreign-frame-locator.json"; then
   exit 1
 fi
 jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/foreign-frame-locator.json" >/dev/null

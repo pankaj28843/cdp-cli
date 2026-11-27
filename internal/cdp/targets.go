@@ -4,6 +4,7 @@ import "context"
 
 type TargetInfo struct {
 	TargetID         string `json:"targetId"`
+	ParentTargetID   string `json:"parentId,omitempty"`
 	Type             string `json:"type"`
 	Title            string `json:"title,omitempty"`
 	URL              string `json:"url,omitempty"`

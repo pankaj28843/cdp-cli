@@ -1417,7 +1417,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when locator discovery completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata, including a page selected by --target-index."},
 				{Name: "parent_target_id", Type: "string", Description: "Exact parent target ID when --frame is used."},
-				{Name: "frame_id", Type: "string", Description: "Verified child frame ID when --frame is used."},
+				{Name: "frame_id", Type: "string", Description: "Verified descendant frame ID when --frame is used."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "locator", Type: "locator_find_result", Required: true, Description: "Requested strategy, query, strictness, counts, and bounded matches."},
 				{Name: "matches", Type: "array<locator_match>", Required: true, Description: "Matches duplicated for jq convenience with selector hints, role/name/text, visibility, and geometry."},

@@ -97,14 +97,80 @@ func evaluateExactChildFrame(ctx context.Context, client cdp.CommandClient, pare
 		return targetNotFound("frame inspection requires the exact parent target ID")
 	}
 
+	inspect := func(session *cdp.PageSession, owner int64) error {
+		return evaluateOwnedFrame(ctx, client, session, parentID, frameID, owner, expression, label, out)
+	}
+	owner, err := frameOwner(ctx, parent, frameID)
+	if owner != 0 {
+		return inspect(parent, owner)
+	}
+	if ctx.Err() != nil {
+		return frameInspectionError(parentID, frameID, "frame_owner", ctx.Err())
+	}
+
+	// A page can inspect owners in its own renderer. Cross renderer
+	// boundaries only through iframe targets verified by their parent.
+	targets, listErr := cdp.ListTargetsWithClient(ctx, client)
+	if listErr != nil {
+		return frameInspectionError(parentID, frameID, "frame_owner", listErr)
+	}
+	children := make(map[string][]string)
+	for _, target := range targets {
+		if target.Type == "iframe" && target.ParentTargetID != "" {
+			children[target.ParentTargetID] = append(children[target.ParentTargetID], target.TargetID)
+		}
+	}
+	found, searchErr := inspectNestedFrame(ctx, client, parent, parentID, frameID, children, inspect)
+	if found || searchErr != nil {
+		return searchErr
+	}
+	return frameInspectionError(parentID, frameID, "frame_owner", err)
+}
+
+func inspectNestedFrame(ctx context.Context, client cdp.CommandClient, parent *cdp.PageSession, parentID, frameID string, children map[string][]string, inspect func(*cdp.PageSession, int64) error) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, frameInspectionError(parentID, frameID, "frame_owner", err)
+	}
+	if owner, _ := frameOwner(ctx, parent, frameID); owner != 0 {
+		return true, inspect(parent, owner)
+	}
+	branches := children[parent.TargetID]
+	delete(children, parent.TargetID)
+	for _, childID := range branches {
+		owner, _ := frameOwner(ctx, parent, childID)
+		if owner == 0 {
+			continue
+		}
+		child, err := cdp.AttachToTargetWithClient(ctx, client, childID, nil)
+		if err != nil {
+			continue
+		}
+		found, err := inspectNestedFrame(ctx, client, child, parentID, frameID, children, inspect)
+		child.Close(ctx)
+		if err != nil {
+			return found, err
+		}
+		if found {
+			if current, err := frameOwner(ctx, parent, childID); current != owner {
+				return true, frameInspectionError(parentID, frameID, "frame_owner", err)
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func frameOwner(ctx context.Context, session *cdp.PageSession, frameID string) (int64, error) {
 	var owner struct {
 		BackendNodeID int64 `json:"backendNodeId"`
 	}
-	params := map[string]any{"frameId": frameID}
-	if err := execSessionJSON(ctx, parent, "DOM.getFrameOwner", params, &owner); err != nil || owner.BackendNodeID == 0 {
-		return frameInspectionError(parentID, frameID, "frame_owner", err)
+	if err := execSessionJSON(ctx, session, "DOM.getFrameOwner", map[string]any{"frameId": frameID}, &owner); err != nil {
+		return 0, err
 	}
+	return owner.BackendNodeID, nil
+}
 
+func evaluateOwnedFrame(ctx context.Context, client cdp.CommandClient, parent *cdp.PageSession, parentID, frameID string, owner int64, expression, label string, out any) error {
 	session := parent
 	contextID, err := createIsolatedWorld(ctx, session, frameID)
 	if err != nil && ctx.Err() == nil {
@@ -127,9 +193,7 @@ func evaluateExactChildFrame(ctx context.Context, client cdp.CommandClient, pare
 		return err
 	}
 
-	backendNodeID := owner.BackendNodeID
-	owner.BackendNodeID = 0
-	if err := execSessionJSON(ctx, parent, "DOM.getFrameOwner", params, &owner); err != nil || owner.BackendNodeID != backendNodeID {
+	if current, err := frameOwner(ctx, parent, frameID); current != owner {
 		return frameInspectionError(parentID, frameID, "frame_owner", err)
 	}
 	return nil
