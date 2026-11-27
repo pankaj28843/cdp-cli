@@ -1631,7 +1631,7 @@ func (a *app) newFillCommand() *cobra.Command {
 }
 
 func (a *app) newTypeCommand() *cobra.Command {
-	var targetID string
+	var targetID, frameID string
 	var urlContains string
 	var titleContains string
 	var strategy string
@@ -1662,6 +1662,10 @@ func (a *app) newTypeCommand() *cobra.Command {
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
 			}
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp type --help"})
+			}
+			criteria := actionWaitCriteria{Text: waitText, Selector: waitSelector, URL: waitURL, URLContains: waitURLContains}
 			stateWaitCount := 0
 			if strings.TrimSpace(waitText) != "" {
 				stateWaitCount++
@@ -1687,133 +1691,121 @@ func (a *app) newTypeCommand() *cobra.Command {
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
 
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
+			defer root.Close(ctx)
 
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "type")
-			if err != nil {
-				return err
-			}
-
-			actionability, err := evaluateActionability(ctx, session, selector, "type")
-			if err != nil {
-				return err
-			}
-			if actionability.Error != nil {
-				return invalidSelectorError(selector, actionability.Error, "cdp type input[name='email'] user@example.com --trial --json")
-			}
-			prepareActionability(&actionability, "type", trial, force)
-			if trial {
-				result := typeResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Typing: false, Trial: true, Force: force, Typed: args[1], Previous: "", Strategy: strategy}
-				report := map[string]any{
-					"ok":            actionability.Actionable,
-					"action":        "trial",
-					"target":        pageRow(target),
-					"type":          result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				if !actionability.Actionable {
-					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("type", selector, actionability), ExitCheckFailed, actionabilityRemediations("type", args[0], selector, locatorOpts), report)
-				}
-				return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
-			}
-			if !actionability.Actionable {
-				result := typeResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Typing: false, Force: force, Typed: args[1], Previous: "", Strategy: strategy}
-				report := map[string]any{
-					"ok":            false,
-					"action":        "blocked",
-					"target":        pageRow(target),
-					"type":          result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("type", selector, actionability), ExitCheckFailed, actionabilityRemediations("type", args[0], selector, locatorOpts), report)
-			}
-
-			result, err := performTextInput(ctx, session, selector, args[1], strategy)
-			if err != nil {
-				return err
-			}
-			result.Force = force
-			if result.Error != nil {
-				return commandError(
-					"invalid_selector",
-					"usage",
-					fmt.Sprintf("type %q: %s", selector, result.Error.Message),
-					ExitUsage,
-					[]string{"cdp type input[name='email'] user@example.com --json"},
-				)
-			}
-			if !result.Typing {
-				return commandError(
-					"invalid_selector",
-					"usage",
-					fmt.Sprintf("no editable element found for selector %q", selector),
-					ExitUsage,
-					[]string{"cdp type #name Alice --json"},
-				)
-			}
-			verified := true
-			var verification *waitResult
-			if stateWaitCount > 0 {
-				wait, err := waitForActionVerification(ctx, session, poll, actionWaitCriteria{
-					Text:        waitText,
-					Selector:    waitSelector,
-					URL:         waitURL,
-					URLContains: waitURLContains,
-				})
+			typeInFrame := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "type")
 				if err != nil {
 					return err
 				}
-				verified = wait.Matched
-				result.Verified = &verified
-				verification = &wait
-				if wait.Kind == "url" && strings.TrimSpace(wait.URL) != "" {
-					result.URL = wait.URL
-					result.Title = wait.Title
-					target.URL = wait.URL
-					if strings.TrimSpace(wait.Title) != "" {
-						target.Title = wait.Title
+
+				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "type", "")
+				if err != nil {
+					return err
+				}
+				if actionability.Error != nil {
+					return invalidSelectorError(selector, actionability.Error, "cdp type input.email example@example.com --trial --json")
+				}
+				prepareActionability(&actionability, "type", trial, force)
+				report := map[string]any{"target": pageRow(target), "actionability": actionability}
+				if frameID != "" {
+					report["parent_target_id"], report["frame_id"] = target.TargetID, frameID
+				}
+				if locator != nil {
+					report["locator"], report["resolved_selector"] = locator, selector
+				}
+				addInputTargetIndexEvidence(report, targetIndex)
+				if trial || !actionability.Actionable {
+					action := "blocked"
+					if trial {
+						action = "trial"
+					}
+					report["ok"], report["action"] = actionability.Actionable, action
+					report["type"] = typeResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Trial: trial, Force: force, Typed: args[1], Strategy: strategy}
+					if !actionability.Actionable {
+						return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("type", selector, actionability), ExitCheckFailed, actionabilityRemediations("type", args[0], selector, locatorOpts), report)
+					}
+					return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
+				}
+				checkFrame := func() error {
+					return verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries)
+				}
+				if frameID != "" {
+					if err := checkFrame(); err != nil {
+						return err
 					}
 				}
+				result, err := performTextInputInContext(ctx, root, session, contextID, selector, args[1], strategy, checkFrame)
+				if err != nil {
+					return err
+				}
+				result.Force = force
+				if result.Error != nil {
+					return commandError(
+						"invalid_selector",
+						"usage",
+						fmt.Sprintf("type %q: %s", selector, result.Error.Message),
+						ExitUsage,
+						[]string{"cdp type input.email example@example.com --json"},
+					)
+				}
+				if !result.Typing {
+					return commandError(
+						"invalid_selector",
+						"usage",
+						fmt.Sprintf("no editable element found for selector %q", selector),
+						ExitUsage,
+						[]string{"cdp type #name Alice --json"},
+					)
+				}
+				verified := true
+				if criteria.Has() {
+					var wait waitResult
+					var err error
+					if frameID == "" {
+						wait, err = waitForActionVerification(ctx, root, poll, criteria)
+					} else {
+						wait, err = waitForFrameActionVerification(ctx, client, root, target.TargetID, frameID, poll, criteria)
+					}
+					if err != nil {
+						return err
+					}
+					verified = wait.Matched
+					result.Verified = &verified
+					report["verification"] = wait
+					if wait.Kind == "url" && strings.TrimSpace(wait.URL) != "" {
+						result.URL = wait.URL
+						result.Title = wait.Title
+						if frameID == "" {
+							target.URL = wait.URL
+							if strings.TrimSpace(wait.Title) != "" {
+								target.Title = wait.Title
+							}
+							report["target"] = pageRow(target)
+						}
+					}
+				}
+				report["ok"], report["action"], report["type"] = verified, "typed", result
+				human := fmt.Sprintf("typed\t%s\t%s", target.TargetID, result.Selector)
+				if !verified {
+					human = fmt.Sprintf("type-unverified\t%s\t%s", target.TargetID, result.Selector)
+				}
+				return a.render(ctx, human, report)
 			}
-			report := map[string]any{
-				"ok":            verified,
-				"action":        "typed",
-				"target":        pageRow(target),
-				"type":          result,
-				"actionability": actionability,
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, typeInFrame)
 			}
-			if verification != nil {
-				report["verification"] = verification
-			}
-			if locator != nil {
-				report["locator"] = locator
-				report["resolved_selector"] = selector
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			human := fmt.Sprintf("typed\t%s\t%s", target.TargetID, result.Selector)
-			if !verified {
-				human = fmt.Sprintf("type-unverified\t%s\t%s", target.TargetID, result.Selector)
-			}
-			return a.render(ctx, human, report)
+			return typeInFrame(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target, also scopes verification waits")
 	addInputTargetIndexFlag(cmd)
 	cmd.Flags().StringVar(&strategy, "strategy", "auto", "text input strategy: auto, dom, or insert-text")
 	addLocatorActionFlags(cmd, &locatorOpts)
@@ -1877,18 +1869,35 @@ func (a *app) newInsertTextCommand() *cobra.Command {
 }
 
 func performTextInput(ctx context.Context, session *cdp.PageSession, selector, text, strategy string) (typeResult, error) {
+	return performTextInputInContext(ctx, session, session, 0, selector, text, strategy, nil)
+}
+
+func performTextInputInContext(ctx context.Context, root, session *cdp.PageSession, contextID int, selector, text, strategy string, checkFrame func() error) (typeResult, error) {
 	var result typeResult
-	if err := evaluateJSONValue(ctx, session, typeExpression(selector, text, strategy), "type", &result); err != nil {
+	if err := evaluateJSONValueInContext(ctx, session, contextID, typeExpression(selector, text, strategy), "type", &result); err != nil {
 		return typeResult{}, err
 	}
 	if result.Error != nil || !result.Typing || result.Strategy != "insert-text" {
 		return result, nil
 	}
-	params, _ := json.Marshal(map[string]any{"text": text})
-	if _, err := session.Exec(ctx, "Input.insertText", params); err != nil {
-		return typeResult{}, commandError("connection_failed", "connection", fmt.Sprintf("insert text target %s: %v", session.TargetID, err), ExitConnection, []string{"cdp protocol exec Input.insertText --params '{\"text\":\"hello\"}' --json"})
+	if contextID != 0 {
+		if err := checkFrame(); err != nil {
+			return typeResult{}, err
+		}
+		var focused bool
+		expression := fmt.Sprintf("document.hasFocus() && document.activeElement === document.querySelector(%s)", jsStringLiteral(selector))
+		if err := evaluateJSONValueInContext(ctx, session, contextID, expression, "verify text input focus", &focused); err != nil {
+			return typeResult{}, err
+		}
+		if !focused {
+			return typeResult{}, commandError("actionability_failed", "check_failed", "the frame element lost focus before text insertion", ExitCheckFailed, nil)
+		}
 	}
-	if err := evaluateJSONValue(ctx, session, insertedTextResultExpression(selector, text, result.Previous, result.Kind, result.Count), "insert-text", &result); err != nil {
+	params, _ := json.Marshal(map[string]any{"text": text})
+	if _, err := root.Exec(ctx, "Input.insertText", params); err != nil {
+		return typeResult{}, commandError("connection_failed", "connection", fmt.Sprintf("insert text target %s: %v", root.TargetID, err), ExitConnection, []string{"cdp protocol exec Input.insertText --params '{\"text\":\"hello\"}' --json"})
+	}
+	if err := evaluateJSONValueInContext(ctx, session, contextID, insertedTextResultExpression(selector, text, result.Previous, result.Kind, result.Count), "insert-text", &result); err != nil {
 		return typeResult{}, err
 	}
 	return result, nil

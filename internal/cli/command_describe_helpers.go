@@ -418,6 +418,7 @@ func commandExamples(path string) []string {
 			"cdp fill textarea#notes \"first line\\nsecond line\" --url-contains localhost --json",
 		},
 		"cdp type": {
+			"cdp type 'Message' hello --by label --target PAGE_ID --frame FRAME_ID --strategy insert-text --json",
 			"cdp type input[name='email'] user@example.com --json",
 			"cdp type input[name='email'] user@example.com --target-index 2 --json",
 			"cdp type 'Search Wikipedia' Aarhus --by label --json",

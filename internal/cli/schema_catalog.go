@@ -1594,6 +1594,8 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when type completed and any requested verification matched, or when --trial actionability checks passed."},
 				{Name: "action", Type: "string", Required: true, Description: "Action name: typed for updates, trial for --trial checks, or blocked inside actionability_failed error data."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
+				{Name: "parent_target_id", Type: "string", Required: false, Description: "Exact owning page target ID for frame-scoped typing."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame ID used for typing and verification."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "type", Type: "type_result", Required: true, Description: "Selector, matched count, typed string, previous value, strategy, trial/force flags, optional verification boolean, and success flag."},
 				{Name: "actionability", Type: "actionability_result", Required: true, Description: "Effective type actionability evidence for attached, visible, enabled, editable, force, and skipped-check state. Stable and receives-events are reported but not required."},

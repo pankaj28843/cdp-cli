@@ -865,6 +865,11 @@ frame_eval "$frame_field" | jq -e '.result.result.value' >/dev/null
 frame_eval 'document.querySelector("#owned-fill").value' | jq -e '.result.result.value == "synthetic"' >/dev/null
 "$binary" eval 'document.querySelector("#owned-fill").value' --target "$frame_parent" --state-dir "$frame_state" --json \
   | jq -e '.result.value == "untouched"' >/dev/null
+frame_eval '(() => { const field = document.querySelector("#owned-fill"); field.oninput = event => field.dataset.trusted = String(event.isTrusted); return true; })()' | jq -e '.result.result.value' >/dev/null
+"$binary" type 'Owned field' ' typed' --by label --strategy insert-text --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '[data-trusted=true]' --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .type.strategy == "insert-text" and .type.previous == "synthetic" and .type.verified and .verification.matched' >/dev/null
+"$binary" eval 'document.querySelector("#owned-fill").value' --target "$frame_parent" --state-dir "$frame_state" --json \
+  | jq -e '.result.value == "untouched"' >/dev/null
 frame_eval "$frame_button" | jq -e '.result.result.value == true' >/dev/null
 "$binary" click 'Owned click' --by role --role button --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
   | jq -e '.ok and .click.trial and (.click.clicked | not)' >/dev/null
