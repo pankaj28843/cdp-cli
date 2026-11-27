@@ -63,8 +63,12 @@ func evaluateActionability(ctx context.Context, session *cdp.PageSession, select
 }
 
 func evaluateActionabilityWithStrategy(ctx context.Context, session *cdp.PageSession, selector, action, strategy string) (actionabilityResult, error) {
+	return evaluateActionabilityInContext(ctx, session, 0, selector, action, strategy)
+}
+
+func evaluateActionabilityInContext(ctx context.Context, session *cdp.PageSession, contextID int, selector, action, strategy string) (actionabilityResult, error) {
 	var result actionabilityResult
-	if err := evaluateJSONValue(ctx, session, actionabilityExpressionWithStrategy(selector, action, strategy), "actionability", &result); err != nil {
+	if err := evaluateJSONValueInContext(ctx, session, contextID, actionabilityExpressionWithStrategy(selector, action, strategy), "actionability", &result); err != nil {
 		return actionabilityResult{}, err
 	}
 	result.Action = action

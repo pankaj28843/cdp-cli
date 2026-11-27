@@ -1,0 +1,258 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+
+	"github.com/pankaj28843/cdp-cli/internal/cdp"
+)
+
+// projectFramePoint maps normalized iframe viewport coordinates through the
+// owner's content quad, using the perspective implied by all four corners.
+func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
+	if !(u >= 0 && u < 1 && v >= 0 && v < 1) {
+		return 0, 0, false
+	}
+	var turn float64
+	for i := 0; i < len(quad); i += 2 {
+		j, k := (i+2)%len(quad), (i+4)%len(quad)
+		cross := (quad[j]-quad[i])*(quad[k+1]-quad[j+1]) - (quad[j+1]-quad[i+1])*(quad[k]-quad[j])
+		if cross == 0 || math.IsNaN(cross) || math.IsInf(cross, 0) || (i > 0 && (turn > 0) != (cross > 0)) {
+			return 0, 0, false
+		}
+		turn = cross
+	}
+
+	x0, y0, x1, y1 := quad[0], quad[1], quad[2], quad[3]
+	x2, y2, x3, y3 := quad[4], quad[5], quad[6], quad[7]
+	dx1, dx2, dx3 := x1-x2, x3-x2, (x0-x1)+(x2-x3)
+	dy1, dy2, dy3 := y1-y2, y3-y2, (y0-y1)+(y2-y3)
+	det := dx1*dy2 - dx2*dy1
+	g, h := (dx3*dy2-dx2*dy3)/det, (dx1*dy3-dx3*dy1)/det
+	w := 1 + g*u + h*v
+	if !(w > 0) {
+		return 0, 0, false
+	}
+	x := x0 + ((1+g)*(x1-x0)*u+(1+h)*(x3-x0)*v)/w
+	y := y0 + ((1+g)*(y1-y0)*u+(1+h)*(y3-y0)*v)/w
+	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
+}
+
+func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool) error {
+	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
+		if err != nil {
+			return err
+		}
+		actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "click", "raw-input")
+		if err != nil {
+			return err
+		}
+		if actionability.Error != nil {
+			return invalidSelectorError(selector, actionability.Error, "cdp click --help")
+		}
+		prepareActionability(&actionability, "click", trial, force)
+		bindSemanticLocatorIdentity(&actionability, locator)
+		if !trial && shouldAutoScrollBeforePointerAction("click", actionability) {
+			var scroll scrollResult
+			if err := evaluateJSONValueInContext(ctx, session, contextID, scrollExpression(selector, "center", "nearest", true), "auto-scroll", &scroll); err != nil {
+				return err
+			}
+			actionability, err = evaluateActionabilityInContext(ctx, session, contextID, selector, "click", "raw-input")
+			if err != nil {
+				return err
+			}
+			prepareActionability(&actionability, "click", trial, force)
+			bindSemanticLocatorIdentity(&actionability, locator)
+		}
+		evidenceSelector := publicActionSelector(query, selector, locator)
+		actionability.Selector = evidenceSelector
+		report := map[string]any{
+			"ok": false, "action": "blocked", "target": pageRow(target), "parent_target_id": parentID, "frame_id": frameID,
+			"actionability": actionability,
+		}
+		if locator != nil {
+			report["locator"] = locator
+			if !semanticLocatorNeedsIdentityBinding(locator) {
+				report["resolved_selector"] = selector
+			}
+		}
+		blocked := func(message string) error {
+			return commandErrorWithData("actionability_failed", "check_failed", message, ExitCheckFailed,
+				actionabilityRemediations("click", query, evidenceSelector, opts), report)
+		}
+		if !actionability.Actionable {
+			return blocked(actionabilityFailureMessage("click", evidenceSelector, actionability))
+		}
+
+		node, err := actionBackendNodeID(ctx, session, contextID, selector)
+		if err != nil {
+			return blocked("could not bind the element in the requested frame")
+		}
+		if locator != nil && locator.Matches[0].ResolvedBackendNodeID != node {
+			return blocked("the locator resolved to a different element before click dispatch")
+		}
+		x, y, err := frameClickPoint(ctx, session, frameID, contextID, node, boundaries)
+		if err != nil {
+			return blocked(err.Error())
+		}
+		if err := verifyFrameBoundaries(ctx, parentID, frameID, boundaries); err != nil {
+			return err
+		}
+		// A reload can preserve the frame owner but invalidate the isolated
+		// world. Recheck the exact node in that world before sending input.
+		if current, err := actionBackendNodeID(ctx, session, contextID, selector); err != nil || current != node {
+			return blocked("the document or element changed before click dispatch")
+		}
+		action := "trial"
+		if !trial {
+			if err := dispatchMouseClick(ctx, root, x, y, false); err != nil {
+				return err
+			}
+			action = "clicked"
+		}
+		after := target
+		if !trial {
+			after, _ = refreshedClickTarget(ctx, client, target)
+		}
+		report["ok"], report["action"] = true, action
+		report["target"], report["before_target"] = pageRow(after), pageRow(target)
+		report["after_target"], report["final_target"] = pageRow(after), pageRow(after)
+		report["page_state"] = clickPageState(target, after)
+		report["click"] = clickResult{
+			URL: actionability.URL, Title: actionability.Title, Selector: evidenceSelector,
+			Count: actionability.Count, Clicked: !trial, Trial: trial, Force: force,
+			Strategy: "raw-input", X: x, Y: y, Rect: actionability.Rect,
+		}
+		return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", action, frameID, evidenceSelector), report)
+	})
+}
+
+func actionBackendNodeID(ctx context.Context, session *cdp.PageSession, contextID int, selector string) (int, error) {
+	if contextID == 0 {
+		return queryBackendNodeID(ctx, session, selector)
+	}
+	quoted, _ := json.Marshal(selector)
+	var result struct {
+		Result struct {
+			ObjectID string `json:"objectId"`
+		} `json:"result"`
+	}
+	if err := execSessionJSON(ctx, session, "Runtime.evaluate", map[string]any{
+		"contextId": contextID, "expression": "document.querySelector(" + string(quoted) + ")",
+	}, &result); err != nil || result.Result.ObjectID == "" {
+		return 0, fmt.Errorf("could not resolve a node in the requested execution context")
+	}
+	objectID := result.Result.ObjectID
+	defer execSessionJSON(ctx, session, "Runtime.releaseObject", map[string]any{"objectId": objectID}, nil)
+	var description struct {
+		Node struct {
+			BackendID int `json:"backendNodeId"`
+		} `json:"node"`
+	}
+	if err := execSessionJSON(ctx, session, "DOM.describeNode", map[string]any{"objectId": objectID}, &description); err != nil || description.Node.BackendID == 0 {
+		return 0, fmt.Errorf("could not resolve the browser identity of the frame element")
+	}
+	return description.Node.BackendID, nil
+}
+
+func frameClickPoint(ctx context.Context, session *cdp.PageSession, frameID string, contextID, node int, boundaries []frameBoundary) (float64, float64, error) {
+	quad, err := frameNodeQuad(ctx, session, int64(node), false)
+	if err != nil {
+		return 0, 0, err
+	}
+	x, y, ok := projectFramePoint(quad, .5, .5)
+	if !ok {
+		return 0, 0, fmt.Errorf("the frame element has no usable click geometry")
+	}
+	hit, hitFrame := frameHit(ctx, session, x, y)
+	if hitFrame != frameID || hit == 0 || (hit != int64(node) && !frameHitIsDescendant(ctx, session, contextID, int64(node), hit)) {
+		return 0, 0, fmt.Errorf("the frame element is obscured at the click point")
+	}
+	for i := len(boundaries) - 1; i >= 0; i-- {
+		boundary := boundaries[i]
+		if boundary.parent == session {
+			continue
+		}
+		var viewport struct{ Width, Height float64 }
+		if err := evaluateJSONValue(ctx, session, "({width:innerWidth,height:innerHeight})", "iframe viewport", &viewport); err != nil {
+			return 0, 0, err
+		}
+		quad, err := frameNodeQuad(ctx, boundary.parent, boundary.owner, true)
+		if err != nil {
+			return 0, 0, err
+		}
+		x, y, ok = projectFramePoint(quad, x/viewport.Width, y/viewport.Height)
+		if !ok {
+			return 0, 0, fmt.Errorf("the frame click point is outside the visible viewport")
+		}
+		if hit, _ := frameHit(ctx, boundary.parent, x, y); hit != boundary.owner {
+			return 0, 0, fmt.Errorf("an ancestor iframe is obscured at the click point")
+		}
+		session = boundary.parent
+	}
+	return x, y, nil
+}
+
+func frameNodeQuad(ctx context.Context, session *cdp.PageSession, node int64, content bool) ([8]float64, error) {
+	var box struct {
+		Model struct {
+			Border, Content []float64
+		} `json:"model"`
+	}
+	if err := execSessionJSON(ctx, session, "DOM.getBoxModel", map[string]any{"backendNodeId": node}, &box); err != nil {
+		return [8]float64{}, err
+	}
+	quad := box.Model.Border
+	if content {
+		quad = box.Model.Content
+	}
+	if len(quad) != 8 {
+		return [8]float64{}, fmt.Errorf("the browser did not return the frame quad")
+	}
+	return [8]float64(quad), nil
+}
+
+func frameHit(ctx context.Context, session *cdp.PageSession, x, y float64) (int64, string) {
+	var hit struct {
+		BackendID int64  `json:"backendNodeId"`
+		FrameID   string `json:"frameId"`
+	}
+	if err := execSessionJSON(ctx, session, "DOM.getNodeForLocation", map[string]any{"x": math.Floor(x), "y": math.Floor(y)}, &hit); err != nil {
+		return 0, ""
+	}
+	return hit.BackendID, hit.FrameID
+}
+
+func frameHitIsDescendant(ctx context.Context, session *cdp.PageSession, contextID int, node, hit int64) bool {
+	resolve := func(backendID int64) string {
+		var result struct {
+			Object struct {
+				ID string `json:"objectId"`
+			} `json:"object"`
+		}
+		if err := execSessionJSON(ctx, session, "DOM.resolveNode", map[string]any{
+			"backendNodeId": backendID, "executionContextId": contextID, "objectGroup": "cdp-frame-hit",
+		}, &result); err != nil {
+			return ""
+		}
+		return result.Object.ID
+	}
+	defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "cdp-frame-hit"}, nil)
+	nodeObject, hitObject := resolve(node), resolve(hit)
+	if nodeObject == "" || hitObject == "" {
+		return false
+	}
+	var result struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	err := execSessionJSON(ctx, session, "Runtime.callFunctionOn", map[string]any{
+		"objectId": nodeObject, "functionDeclaration": "function(hit){return this.contains(hit)}",
+		"arguments": []map[string]string{{"objectId": hitObject}}, "returnByValue": true,
+	}, &result)
+	return err == nil && result.Result.Value
+}

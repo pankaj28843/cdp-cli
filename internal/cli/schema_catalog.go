@@ -1432,6 +1432,8 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "action", Type: "string", Required: true, Description: "Action name: clicked for dispatched clicks, trial for --trial checks, or blocked inside actionability_failed error data."},
 				{Name: "target", Type: "page", Required: true, Description: "Final selected page target metadata after the click and any requested wait."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
+				{Name: "frame_id", Type: "string", Description: "Verified descendant frame when --frame is used."},
+				{Name: "parent_target_id", Type: "string", Description: "Exact page target that owns the frame when --frame is used."},
 				{Name: "before_target", Type: "page", Required: true, Description: "Selected page target metadata before dispatching the click."},
 				{Name: "after_target", Type: "page", Required: true, Description: "Selected page target metadata refreshed after the click and any requested wait."},
 				{Name: "final_target", Type: "page", Required: true, Description: "Alias of after_target for jq-friendly final URL/title extraction."},

@@ -839,7 +839,7 @@ test ! -e "$state_dir/foreign-frame.txt"
 "$binary" locator find 'Popup target ready' --by role --role heading --exact --target "$frame_parent" --frame "$frame_id" --state-dir "$frame_state" --json \
   | jq -e --arg parent "$frame_parent" --arg id "$frame_id" '.ok and .parent_target_id == $parent and .frame_id == $id and .locator.count == 1 and .matches[0].name == "Popup target ready" and all(.next_commands[]; startswith("cdp frames "))' >/dev/null
 nested_url="$frame_url-nested"
-nested_source="$(jq -nc --arg url "$nested_url" '{expression:("new Promise(resolve => { const frame = document.createElement(\"iframe\"); frame.onload = () => resolve(true); frame.src = "+($url | tojson)+"; document.body.append(frame); })"),awaitPromise:true,returnByValue:true}')"
+nested_source="$(jq -nc --arg url "$nested_url" '{expression:("new Promise(resolve => { const frame = document.createElement(\"iframe\"); frame.style = \"position:fixed;top:4px;left:4px;z-index:10000\"; frame.onload = () => resolve(true); frame.src = "+($url | tojson)+"; document.body.append(frame); })"),awaitPromise:true,returnByValue:true}')"
 "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$nested_source" --state-dir "$frame_state" --json \
   | jq -e '.result.result.value == true' >/dev/null
 nested_frame_id="$("$binary" protocol exec Page.getFrameTree --target "$frame_id" --target-type iframe --state-dir "$frame_state" --json \
@@ -850,6 +850,18 @@ if "$binary" locator find 'Popup target ready' --by role --role heading --target
   exit 1
 fi
 jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/foreign-frame-locator.json" >/dev/null
+frame_button='(() => { const button = document.createElement("button"); button.id = "owned-click"; button.innerHTML = "<span>Owned click</span>"; button.onclick = event => { window.ownedClicks = (window.ownedClicks || 0) + 1; window.ownedClickTrusted = event.isTrusted; }; document.body.prepend(button); return true; })()'
+frame_world="$("$binary" protocol exec Page.createIsolatedWorld --target "$frame_id" --target-type iframe --params "$(jq -nc --arg id "$nested_frame_id" '{frameId:$id}')" --state-dir "$frame_state" --json | jq -er '.result.executionContextId')"
+frame_eval() {
+  "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$1" --argjson contextId "$frame_world" '{expression:$expression,contextId:$contextId,returnByValue:true}')" --state-dir "$frame_state" --json
+}
+frame_eval "$frame_button" | jq -e '.result.result.value == true' >/dev/null
+"$binary" click 'Owned click' --by role --role button --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e '.ok and .click.trial and (.click.clicked | not)' >/dev/null
+frame_eval 'window.ownedClicks === undefined' | jq -e '.result.result.value == true' >/dev/null
+"$binary" click 'Owned click' --by role --role button --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .click.clicked and .click.strategy == "raw-input"' >/dev/null
+frame_eval 'window.ownedClicks === 1 && window.ownedClickTrusted === true' | jq -e '.result.result.value == true' >/dev/null
 "$binary" page close --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.target_gone' >/dev/null
 "$binary" dom query button --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and (.nodes | length >= 1)' >/dev/null

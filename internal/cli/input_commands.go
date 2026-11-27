@@ -155,7 +155,7 @@ type frameSummary struct {
 }
 
 func (a *app) newClickCommand() *cobra.Command {
-	var targetID string
+	var targetID, frameID string
 	var targetIndex int
 	var urlContains string
 	var titleContains string
@@ -302,6 +302,15 @@ func (a *app) newClickCommand() *cobra.Command {
 				return err
 			}
 
+			if frameID != "" {
+				if targetID == "" {
+					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
+				}
+				if strategy == "dom" || waitModeCount != 0 || diagnosticsOut != "" || formTokenName != "" {
+					return commandError("usage", "usage", "--frame requires browser mouse events and supports click or --trial", ExitUsage, []string{"cdp click --help"})
+				}
+			}
+
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
 
@@ -311,10 +320,18 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 			defer session.Close(ctx)
 
+			if frameID != "" && target.TargetID != targetID {
+				return targetNotFound("--frame requires an exact page --target")
+			}
+
 			if activate {
 				if err := cdp.ActivateTargetWithClient(ctx, client, target.TargetID); err != nil {
 					return commandError("connection_failed", "connection", fmt.Sprintf("activate target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp page activate --json"})
 				}
+			}
+
+			if frameID != "" {
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -824,6 +841,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			return a.render(ctx, human, report)
 		},
 	}
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -955,10 +973,17 @@ func blockedClickActionabilityError(
 }
 
 func dispatchRawMouseClick(ctx context.Context, session *cdp.PageSession, x, y float64) error {
+	return dispatchMouseClick(ctx, session, x, y, true)
+}
+
+func dispatchMouseClick(ctx context.Context, session *cdp.PageSession, x, y float64, move bool) error {
 	events := []map[string]any{
 		{"type": "mouseMoved", "x": x, "y": y, "button": "none"},
 		{"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1},
 		{"type": "mouseReleased", "x": x, "y": y, "button": "left", "buttons": 0, "clickCount": 1},
+	}
+	if !move {
+		events = events[1:]
 	}
 	for _, event := range events {
 		params, _ := json.Marshal(event)
@@ -986,12 +1011,16 @@ func normalizeLocatorActionOptions(opts *locatorActionOptions) error {
 }
 
 func resolveActionSelector(ctx context.Context, session *cdp.PageSession, query string, opts locatorActionOptions, action string) (string, *locatorFindResult, error) {
+	return resolveActionSelectorInContext(ctx, session, 0, query, opts, action)
+}
+
+func resolveActionSelectorInContext(ctx context.Context, session *cdp.PageSession, contextID int, query string, opts locatorActionOptions, action string) (string, *locatorFindResult, error) {
 	if opts.By == "css" {
 		return query, nil, nil
 	}
 
 	var result locatorFindResult
-	if err := evaluateJSONValue(ctx, session, locatorFindExpression(opts.By, query, opts.Role, opts.Exact, opts.IncludeHidden, opts.TestIDAttr, opts.Limit), "locator action", &result); err != nil {
+	if err := evaluateJSONValueInContext(ctx, session, contextID, locatorFindExpression(opts.By, query, opts.Role, opts.Exact, opts.IncludeHidden, opts.TestIDAttr, opts.Limit), "locator action", &result); err != nil {
 		return "", nil, err
 	}
 	if result.Error != nil {
@@ -1036,8 +1065,8 @@ func resolveActionSelector(ctx context.Context, session *cdp.PageSession, query 
 			[]string{locatorActionFindCommand(query, opts), "cdp snapshot --selector body --json"},
 		)
 	}
-	if semanticLocatorNeedsIdentityBinding(&result) {
-		backendNodeID, backendErr := queryBackendNodeID(ctx, session, selector)
+	if contextID != 0 || semanticLocatorNeedsIdentityBinding(&result) {
+		backendNodeID, backendErr := actionBackendNodeID(ctx, session, contextID, selector)
 		if backendErr != nil || backendNodeID == 0 {
 			return "", &result, commandError(
 				"locator_identity_unavailable",
