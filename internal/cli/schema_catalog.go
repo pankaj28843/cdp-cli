@@ -2782,7 +2782,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "artifact_list", Type: "array<artifact>", Required: true, Description: "Typed artifact metadata with byte counts."},
 				{Name: "quality", Type: "rendered_extract_quality", Required: true, Description: "Snapshot, visible text, HTML, Markdown, and external link quality counts."},
 				{Name: "links", Type: "object", Required: true, Description: "SERP mode plus query, time filter, and external link count."},
-				{Name: "warnings", Type: "array<string>", Required: true, Description: "Quality and consent/bot/blank-page warnings; empty when artifacts passed gates."},
+				{Name: "warnings", Type: "array<string>", Required: true, Description: "Quality, access, and recoverable page ownership recording warnings."},
 				{Name: "diagnostics", Type: "object", Required: false, Description: "Readiness, warnings, collector errors, and suggested commands when extraction is suspicious."},
 				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "Trigger, requested/navigation/final URLs, content_extractor mode, created/reused/reloaded/closed ownership, bounded exact-target cleanup status and recovery command, selected formats, and collector metadata."},
 			},

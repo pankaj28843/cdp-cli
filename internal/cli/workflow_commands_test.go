@@ -2253,7 +2253,10 @@ func fakePagesCount(t *testing.T) int {
 func TestWorkflowWebResearchSERPPaginates(t *testing.T) {
 	server := newFakeCDPServer(t, nil)
 	defer server.Close()
-	startFakeDaemon(t, server, "browser_url")
+	stateDir := startFakeDaemon(t, server, "browser_url")
+	if err := os.WriteFile(filepath.Join(stateDir, "page-cleanup.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	tmpDir := t.TempDir()
 	queryFile := filepath.Join(tmpDir, "queries.txt")
@@ -2273,6 +2276,10 @@ func TestWorkflowWebResearchSERPPaginates(t *testing.T) {
 			Query    string `json:"query"`
 			SerpPage int    `json:"serp_page"`
 			Report   struct {
+				Warnings []string `json:"warnings"`
+				Workflow struct {
+					Partial bool `json:"partial"`
+				} `json:"workflow"`
 				Artifacts struct {
 					Markdown string `json:"markdown"`
 				} `json:"artifacts"`
@@ -2307,6 +2314,15 @@ func TestWorkflowWebResearchSERPPaginates(t *testing.T) {
 	}
 	if len(got.SERPs) != 2 || got.SERPs[0].SerpPage != 1 || got.SERPs[1].SerpPage != 2 {
 		t.Fatalf("workflow web-research serp pages = %+v", got.SERPs)
+	}
+	recovered := 0
+	for _, serp := range got.SERPs {
+		if serp.Report.Workflow.Partial && strings.Contains(strings.Join(serp.Report.Warnings, "\n"), "page cleanup state was empty") {
+			recovered++
+		}
+	}
+	if recovered != 1 {
+		t.Fatalf("expected one recovered ownership warning in parallel SERP reports: %+v", got.SERPs)
 	}
 	if len(got.Candidates) != 1 || got.Candidates[0].Serp != "google" || got.Candidates[0].SerpPage != 1 || got.Candidates[0].RankOnPage != 1 || got.Candidates[0].GlobalRank != 1 || got.Candidates[0].TimeFilter != "qdr:m" {
 		t.Fatalf("workflow web-research candidates = %+v", got.Candidates)

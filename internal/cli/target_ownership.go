@@ -7,12 +7,13 @@ import (
 )
 
 type targetOwnershipMetadata struct {
-	RunID        string
-	TaskID       string
-	RootTaskID   string
-	ParentTaskID string
-	CreatedBy    string
-	Workflow     string
+	RunID          string
+	TaskID         string
+	RootTaskID     string
+	ParentTaskID   string
+	CreatedBy      string
+	Workflow       string
+	recordWarnings *[]string
 }
 
 type targetOwnershipFilter struct {

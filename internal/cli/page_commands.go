@@ -2122,8 +2122,12 @@ func (a *app) createWorkflowPageTarget(ctx context.Context, client cdp.CommandCl
 	return a.createPageTargetWithOwnership(ctx, client, rawURL, targetOwnershipMetadata{CreatedBy: "cdp", Workflow: workflow})
 }
 
-func (a *app) createWorkflowPageTargetWithKeepOpen(ctx context.Context, client cdp.CommandClient, rawURL, workflow string, keepOpen bool) (string, error) {
-	targetID, err := a.createWorkflowPageTarget(ctx, client, rawURL, workflow)
+func (a *app) createWorkflowPageTargetWithKeepOpen(ctx context.Context, client cdp.CommandClient, rawURL, workflow string, keepOpen bool, recordWarnings ...*[]string) (string, error) {
+	ownership := targetOwnershipMetadata{CreatedBy: "cdp", Workflow: workflow}
+	if len(recordWarnings) > 0 {
+		ownership.recordWarnings = recordWarnings[0]
+	}
+	targetID, err := a.createPageTargetWithOwnership(ctx, client, rawURL, ownership)
 	if err != nil || !keepOpen {
 		return targetID, err
 	}
@@ -2256,7 +2260,7 @@ func (a *app) recordPageTargetOwnership(ctx context.Context, targetID, rawURL st
 	}
 	pageCleanupRecordsMu.Lock()
 	defer pageCleanupRecordsMu.Unlock()
-	records, _, err := loadPageCleanupRecords(ctx, store.Dir)
+	records, warnings, err := loadPageCleanupRecords(ctx, store.Dir)
 	if err != nil {
 		return err
 	}
@@ -2278,7 +2282,15 @@ func (a *app) recordPageTargetOwnership(ctx context.Context, targetID, rawURL st
 		FirstSeen:    now,
 		LastSeen:     now,
 	}
-	return savePageCleanupRecords(ctx, store.Dir, records)
+	if err := savePageCleanupRecords(ctx, store.Dir, records); err != nil {
+		return err
+	}
+	if report := ownership.recordWarnings; report != nil {
+		for _, warning := range warnings {
+			*report = append(*report, fmt.Sprintf("record workflow-created page %s: %s", targetID, warning))
+		}
+	}
+	return nil
 }
 
 func resolvePageTarget(targets []cdp.TargetInfo, targetID, urlContains, titleContains string) (cdp.TargetInfo, error) {

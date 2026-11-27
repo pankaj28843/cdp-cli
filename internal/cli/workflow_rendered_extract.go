@@ -198,11 +198,12 @@ type renderedExtractResult struct {
 }
 
 type renderedExtractReusablePage struct {
-	Client      browserEventClient
-	CloseClient func(context.Context) error
-	Session     *cdp.PageSession
-	TargetID    string
-	KeepOpen    bool
+	Client         browserEventClient
+	CloseClient    func(context.Context) error
+	Session        *cdp.PageSession
+	TargetID       string
+	KeepOpen       bool
+	RecordWarnings []string
 }
 
 type renderedExtractNavigateFunc func(context.Context, string) (string, error)
@@ -322,7 +323,8 @@ func (a *app) openRenderedExtractReusablePage(ctx context.Context, rawURL, workf
 	if err != nil {
 		return nil, commandError("connection_not_configured", "connection", err.Error(), ExitConnection, a.connectionRemediationCommands())
 	}
-	targetID, err := a.createWorkflowPageTargetWithKeepOpen(ctx, client, rawURL, workflow, keepOpen)
+	var recordWarnings []string
+	targetID, err := a.createWorkflowPageTargetWithKeepOpen(ctx, client, rawURL, workflow, keepOpen, &recordWarnings)
 	if err != nil {
 		_ = closeClient(ctx)
 		return nil, err
@@ -346,7 +348,7 @@ func (a *app) openRenderedExtractReusablePage(ctx context.Context, rawURL, workf
 		}
 		return nil, commandError("connection_failed", "connection", fmt.Sprintf("attach target %s: %v", targetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
 	}
-	return &renderedExtractReusablePage{Client: client, CloseClient: closeClient, Session: session, TargetID: targetID, KeepOpen: keepOpen}, nil
+	return &renderedExtractReusablePage{Client: client, CloseClient: closeClient, Session: session, TargetID: targetID, KeepOpen: keepOpen, RecordWarnings: recordWarnings}, nil
 }
 
 func (p *renderedExtractReusablePage) Close(_ context.Context) (bool, string) {
@@ -569,6 +571,7 @@ func (a *app) runRenderedExtractWorkflow(cmd *cobra.Command, options renderedExt
 	var session *cdp.PageSession
 	var createdID string
 	var selectedTarget cdp.TargetInfo
+	var recordWarnings []string
 	createdPage := false
 	reusedPage := false
 	if options.ReusePage != nil {
@@ -578,6 +581,7 @@ func (a *app) runRenderedExtractWorkflow(cmd *cobra.Command, options renderedExt
 		client = options.ReusePage.Client
 		session = options.ReusePage.Session
 		createdID = options.ReusePage.TargetID
+		recordWarnings = options.ReusePage.RecordWarnings
 		createdPage = false
 		reusedPage = true
 		selectedTarget = cdp.TargetInfo{TargetID: createdID, Type: "page", URL: rawURL}
@@ -601,6 +605,7 @@ func (a *app) runRenderedExtractWorkflow(cmd *cobra.Command, options renderedExt
 		session = reusablePage.Session
 		createdID = reusablePage.TargetID
 		selectedTarget = cdp.TargetInfo{TargetID: createdID, Type: "page", URL: rawURL}
+		recordWarnings = reusablePage.RecordWarnings
 		createdPage = true
 		defer closeRenderedExtractSession(session, nil)
 	}
@@ -818,7 +823,7 @@ func (a *app) runRenderedExtractWorkflow(cmd *cobra.Command, options renderedExt
 	readinessPassed := renderedExtractReadinessQualityPassed(readiness)
 	qualityPassed := renderedExtractPostCaptureQualityPassed(thresholdsPassed, readiness)
 	warnings := renderedExtractWarnings(readiness, visibleText, snapshot.Count, visibleWordCount, htmlLength, markdownWordCount, len(links.Results), options.MinVisibleWords, options.MinHTMLChars, options.MinMarkdownWords, serpMode)
-	warnings = append(warnings, contentWarnings...)
+	warnings = append(append(warnings, recordWarnings...), contentWarnings...)
 	artifactPaths := map[string]string{}
 	artifactList := []map[string]any{}
 	writeArtifact := func(key, artifactType, path string, payload []byte) error {
@@ -977,7 +982,7 @@ func (a *app) runRenderedExtractWorkflow(cmd *cobra.Command, options renderedExt
 			"cleanup":           renderedExtractCleanupResult{TargetID: createdID},
 			"cleanup_command":   "",
 			"collector_errors":  collectorErrors,
-			"partial":           renderedExtractWorkflowPartial(qualityPassed, collectorErrors),
+			"partial":           len(recordWarnings) > 0 || renderedExtractWorkflowPartial(qualityPassed, collectorErrors),
 		},
 	}
 	addWorkflowTargetIndex(report, options.TargetIndex)
