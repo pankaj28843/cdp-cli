@@ -28,7 +28,8 @@ func TestAskRefusesRestoredDraftBeforeSelectionOrInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := Ask(context.Background(), AskConfig{BrowserConfig: BrowserConfig{Client: client, Engine: engine, Journal: journal}, Store: store, ComposerTimeout: time.Second, Timeout: time.Second}, "new storyboard request")
-	if result.Error == nil || result.Error.Code != "chatgpt_restored_draft_detected" {
+	if result.Error == nil || result.Error.Code != "chatgpt_restored_draft_detected" ||
+		result.Error.ErrClass != "human_required" || !strings.Contains(result.Error.Message, "Review the restored draft") {
 		t.Fatalf("result=%+v", result)
 	}
 	data := result.Data.(AskData)

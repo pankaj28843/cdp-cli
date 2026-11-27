@@ -395,3 +395,33 @@ func TestClassifyWorkflowExtractFailureKeepsQualityRetryBoundaryDistinct(t *test
 		})
 	}
 }
+
+func TestRetryRenderedCollectorChecksExactTargetAfterDeadline(t *testing.T) {
+	for _, healthErr := range []error{nil, errors.New("daemon runtime socket closed")} {
+		calls, checks := 0, 0
+		collect := retryRenderedCollector(func(context.Context) error {
+			checks++
+			return healthErr
+		}, func(ctx context.Context, input string) (string, error) {
+			calls++
+			if calls == 1 {
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("first collector attempt has no deadline")
+				}
+				return "", context.DeadlineExceeded
+			}
+			return input, nil
+		})
+		got, err := collect(context.Background(), "same target")
+		if checks != 1 {
+			t.Fatalf("target health checks = %d, want 1", checks)
+		}
+		if healthErr != nil {
+			if calls != 1 || classifyWorkflowExtractFailure(err) != "daemon_disconnected" {
+				t.Fatalf("after disconnect: calls=%d, err=%v", calls, err)
+			}
+		} else if calls != 2 || err != nil || got != "same target" {
+			t.Fatalf("after healthy check: calls=%d, result=%q, err=%v", calls, got, err)
+		}
+	}
+}

@@ -254,7 +254,7 @@ if [[ "$eval_timeout_code" -ne 5 ]]; then
   printf '%s\n' "$eval_timeout_output" >&2
   exit 1
 fi
-jq -e '.ok == false and .code == "timeout" and .err_class == "timeout"' <<<"$eval_timeout_output" >/dev/null
+jq -e '.ok == false and .code == "timeout" and .err_class == "timeout" and .data.stage == "execution_context" and (.data.target_id | length > 0)' <<<"$eval_timeout_output" >/dev/null
 "$binary" eval 'document.title' --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .result.value == "cdp-cli demo app"' >/dev/null
 "$binary" pages --state-dir "$state_dir/cdp-state" --json \
@@ -473,6 +473,17 @@ if [[ "$semantic_timeout_code" -ne 5 ]]; then
   exit 1
 fi
 jq -e '.ok == false and .code == "timeout" and .data.wait.kind == "eval" and .data.wait.ready == false and .data.wait.matched == false and .data.wait.last_value.terminalCondition == "loading" and .data.wait.attempt_count >= 1 and .data.wait.evidence.ready == false' <<<"$semantic_timeout_output" >/dev/null
+form_smoke_path="$state_dir/form-smoke.json"
+"$binary" workflow form-smoke --url "$app_url/form-smoke" --out "$form_smoke_path" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e --arg path "$form_smoke_path" '.ok == true and .dry_run == false and .actionability.trial == true and .actionability.actionable == true and .actionability.count == 1 and .cleanup.target_gone == true and .cleanup.target_id == .target.id and .artifact.path == $path' >/dev/null
+jq -e '(. | tostring | contains("synthetic-secret") | not) and .cleanup.target_gone == true' "$form_smoke_path" >/dev/null
+set +e
+form_smoke_ambiguous="$("$binary" workflow form-smoke --url "$app_url/form-smoke" --submit-selector 'form input, form button' --out "$form_smoke_path" --state-dir "$state_dir/cdp-state" --json)"
+form_smoke_status=$?
+set -e
+test "$form_smoke_status" -eq 1
+jq -e '.ok == false and .code == "ambiguous_submit_control" and .data.cleanup.target_gone == true' <<<"$form_smoke_ambiguous" >/dev/null
+jq -e '.ok == false and .actionability.count > 1 and .cleanup.target_gone == true' "$form_smoke_path" >/dev/null
 stop_url="$app_url/stop-login"
 "$binary" open "$stop_url" --reuse --url-contains "$app_url" --state-dir "$state_dir/cdp-state" --json \
   | jq -e --arg url "$stop_url" '.ok == true and .reused == true and .created == false and (.page.url | contains($url))' >/dev/null
@@ -487,6 +498,9 @@ if [[ "$stop_state_wait_code" -ne 1 ]]; then
 fi
 jq -e '.ok == false and .code == "stop_state" and .stop_state == "login_required" and .stop_state_class == "auth" and .agent_should_stop == true and .human_required == true and .data.wait.kind == "eval" and .data.wait.matched == false and .data.stop_state_result.stop_state == "login_required" and (.next_commands | any(contains("daemon status"))) and (.remediation_commands | any(contains("daemon status")))' <<<"$stop_state_wait_output" >/dev/null
 stop_state_target_id="$("$binary" pages --state-dir "$state_dir/cdp-state" --json | jq -er --arg url "$stop_url" '([.pages[] | select(.url == $url)][0].id) | select(type == "string" and length > 0)')"
+submit_blocked_output="$state_dir/submit-blocked.json"
+"$binary" workflow submit-search "Missing search field" synthetic --by label --target "$stop_state_target_id" --state-dir "$state_dir/cdp-state" --json >"$submit_blocked_output" || test "$?" -eq 1
+jq -e --arg id "$stop_state_target_id" '.ok == false and .code == "stop_state" and .stop_state == "login_required" and .agent_should_stop == true and .data.stage == "input_actionability" and .data.target.id == $id' "$submit_blocked_output" >/dev/null
 stop_state_target_index="$("$binary" pages --state-dir "$state_dir/cdp-state" --json | jq -er --arg id "$stop_state_target_id" '([.pages[].id] | index($id)) as $index | if $index == null then empty else $index + 1 end')"
 stop_state_index_report="$state_dir/stop-state-target-index.json"
 "$binary" stop-state classify --target-index "$stop_state_target_index" --state-dir "$state_dir/cdp-state" --json >"$stop_state_index_report"
@@ -526,7 +540,9 @@ require_artifact "$state_dir/page-load.local.json"
 "$binary" locator find "Agent input" --by label --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .locator.strict == true and .locator.matches[0].selector_hint == "input#agent-input" and any(.next_commands[]; contains("cdp fill"))' >/dev/null
 "$binary" locator find "Click target" --by role --role button --state-dir "$state_dir/cdp-state" --json \
-  | jq -e '.ok == true and .locator.strict == true and .locator.matches[0].role == "button" and .locator.matches[0].selector_hint == "button#action"' >/dev/null
+  | jq -e '.ok == true and .locator.strict == true and .locator.matches[0].role == "button" and .locator.matches[0].name == "Click target" and .locator.matches[0].selector_hint == "button#action"' >/dev/null
+"$binary" locator find "#unnamed-password" --by css --include-hidden --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok == true and .locator.strict == true and (.locator.matches[0] | has("name") | not)' >/dev/null
 "$binary" assert count "Click target" 1 --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.expected == 1 and .assertion.actual == 1 and .assertion.count == 1 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.count == 1 and .locator.strict == true' >/dev/null
 "$binary" assert attribute "Click target" id action --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
@@ -1078,6 +1094,9 @@ protocol_index_open_output="$("$binary" open "$app_url?protocol-index=1" --new-t
 protocol_index_target_id="$(jq -er '.page.id | select(length > 0)' <<<"$protocol_index_open_output")"
 duplicate_selection_open_output="$("$binary" open "$app_url?protocol-index=2" --new-tab --run-id demo-run --task-id duplicate-selection --root-task-id duplicate-selection --state-dir "$state_dir/cdp-state" --json)"
 duplicate_selection_target_id="$(jq -er '.page.id | select(length > 0)' <<<"$duplicate_selection_open_output")"
+for duplicate_target_id in "$protocol_index_target_id" "$duplicate_selection_target_id"; do
+  "$binary" assert title 'cdp-cli demo app' --target "$duplicate_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
+done
 selection_pages_json="$("$binary" pages --state-dir "$state_dir/cdp-state" --json)"
 protocol_index_short_id="$(jq -er --arg id "$protocol_index_target_id" '.pages[] | select(.id == $id) | .short_id' <<<"$selection_pages_json")"
 duplicate_selection_short_id="$(jq -er --arg id "$duplicate_selection_target_id" '.pages[] | select(.id == $id) | .short_id' <<<"$selection_pages_json")"

@@ -1790,7 +1790,8 @@ func stableAttachmentID(value string) string {
 
 func stableAttachmentName(value string) string {
 	value = strings.ReplaceAll(value, "\\", "/")
-	if parsed, err := url.Parse(value); err == nil && parsed.Scheme != "" {
+	// A colon followed by a space can separate a generated image title.
+	if parsed, err := url.Parse(value); err == nil && parsed.Scheme != "" && !strings.HasPrefix(parsed.Opaque, " ") {
 		value = parsed.Path
 	}
 	value = path.Base(value)

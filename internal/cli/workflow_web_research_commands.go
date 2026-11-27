@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -907,6 +908,7 @@ func (a *app) newWorkflowWebResearchExtractCommand() *cobra.Command {
 				Result renderedExtractResult
 				Err    error
 			}
+			headless := a.browserModeName() == string(config.BrowserModeHeadless)
 			results := make(chan pageResult, len(urls))
 			launch := func(idx int) {
 				rawURL := urls[idx]
@@ -928,6 +930,7 @@ func (a *app) newWorkflowWebResearchExtractCommand() *cobra.Command {
 						MinVisibleWords:    minVisibleWords,
 						MinMarkdownWords:   minMarkdownWords,
 						MinHTMLChars:       minHTMLChars,
+						RetryCollector:     headless,
 					})
 					results <- pageResult{Index: idx, URL: rawURL, Result: result, Err: err}
 				}()
@@ -937,6 +940,7 @@ func (a *app) newWorkflowWebResearchExtractCommand() *cobra.Command {
 			active := 0
 			currentParallel := effectiveParallel
 			pageFailureCount := 0
+			timeoutsByDomain := map[string]int{}
 			infrastructureFailureCount := 0
 			retriedAfterReconnect := false
 			stopScheduling := false
@@ -972,7 +976,12 @@ func (a *app) newWorkflowWebResearchExtractCommand() *cobra.Command {
 					continue
 				}
 				pageFailureCount++
-				if pageFailureCount >= 3 {
+				if failureClass == "page_timeout" {
+					if parsed, err := url.Parse(result.URL); err == nil && parsed.Hostname() != "" {
+						timeoutsByDomain[strings.ToLower(parsed.Hostname())]++
+					}
+				}
+				if pageFailureCount >= 3 || (headless && failureClass == "page_timeout") {
 					currentParallel = 1
 					backpressureApplied = true
 				}
@@ -1071,6 +1080,7 @@ func (a *app) newWorkflowWebResearchExtractCommand() *cobra.Command {
 					"page_count":              len(pages),
 					"failure_count":           len(failures),
 					"page_failures":           pageFailureCount,
+					"timeouts_by_domain":      timeoutsByDomain,
 					"quality_failure_count":   qualityFailureCount,
 					"infrastructure_failures": infrastructureFailureCount,
 					"warning_count":           len(warnings),

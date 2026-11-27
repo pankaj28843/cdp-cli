@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "submit-search <input-selector-or-locator> <query>",
 		Short: "Fill or type into a search input, optionally submit with Enter, and verify the resulting page state",
-		Long:  "Fill or type into a search input and optionally submit with native Enter. With --suggestion, wait up to three seconds for candidates and select only a unique actionable match.",
+		Long:  "Fill or type into a search input and optionally submit with native Enter. With --suggestion, wait up to three seconds for candidates and select only a unique actionable match. A recognized interstitial that prevents input returns stop-state evidence.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
@@ -148,6 +149,12 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "submit-search")
 			if err != nil {
+				var commandErr *CommandError
+				if errors.As(err, &commandErr) && commandErr.Code == "locator_not_found" {
+					if blocked := submitSearchStopState(ctx, session, beforeTarget, nil); blocked != nil {
+						return blocked
+					}
+				}
 				return err
 			}
 
@@ -166,6 +173,9 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 				if locator != nil {
 					report["locator"] = locator
 					report["resolved_selector"] = selector
+				}
+				if blocked := submitSearchStopState(ctx, session, beforeTarget, report); blocked != nil {
+					return blocked
 				}
 				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage(actionName, selector, actionability), ExitCheckFailed, actionabilityRemediations(actionName, args[0], selector, locatorOpts), report)
 			}
@@ -488,6 +498,22 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 	cmd.Flags().StringVar(&waitResponseRedact, "wait-response-redact", "safe", "redaction preset for returned response URL: safe or none; implies --wait-response")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while waiting for verification")
 	return cmd
+}
+
+func submitSearchStopState(ctx context.Context, session *cdp.PageSession, target cdp.TargetInfo, report map[string]any) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	state, err := classifyStopStateForSession(ctx, session, nil)
+	if err != nil || !state.AgentShouldStop {
+		return nil
+	}
+	if report == nil {
+		report = map[string]any{"target": pageRow(target)}
+	}
+	report["stage"] = "input_actionability"
+	state.Evidence.Snippet = ""
+	attachStopStateResultToReport(report, state)
+	return commandErrorWithData("stop_state", state.StopStateClass, "classified stop state "+state.StopState, ExitCheckFailed, state.Remediation, report)
 }
 
 func submitSearchBlockedReport(target cdp.TargetInfo, selector, query, inputMode, inputStrategy, submit, submitKey string, force bool, actionability actionabilityResult) map[string]any {

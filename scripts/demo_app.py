@@ -60,6 +60,11 @@ class DemoHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/stop-login"):
             self.wfile.write(STOP_LOGIN_HTML.encode())
             return
+        if self.path.startswith("/form-smoke"):
+            self.wfile.write(b"""<!doctype html><title>Form smoke</title>
+              <form action="/unexpected-submit"><input type="password" value="synthetic-secret">
+              <button type="submit">Sign in</button></form>""")
+            return
         self.wfile.write(DEMO_HTML.encode())
 
     def log_message(self, format, *args):
@@ -95,7 +100,9 @@ DEMO_HTML = """<!doctype html>
     <article class="card">
       <h2>Agent-visible post</h2>
       <p>Stable text for snapshot, text extraction, and workflow checks.</p>
-      <button id="action">Click target</button>
+      <span id="action-name" hidden>Click target</span>
+      <button id="action" aria-labelledby="action-name" aria-label="Fallback action">Click target</button>
+      <input id="unnamed-password" type="password" value="synthetic-password" hidden>
       <span class="covered-wrap">
         <button id="covered-action">Covered target</button>
         <span id="covered-overlay" class="cover-overlay" aria-hidden="true"></span>

@@ -187,6 +187,7 @@ type renderedExtractOptions struct {
 	IgnoreCache        bool
 	ReusePage          *renderedExtractReusablePage
 	BeforeNavigate     func(context.Context) error
+	RetryCollector     bool
 }
 
 type renderedExtractResult struct {
@@ -693,7 +694,19 @@ func (a *app) runRenderedExtractWorkflow(cmd *cobra.Command, options renderedExt
 		}
 	}
 
-	readiness, err := waitForRenderedExtractReadiness(ctx, session, captureSelector, options.Wait, options.Settle, options.WaitUntil, options.MinVisibleWords, options.MinHTMLChars, readinessHook)
+	var checkTarget func(context.Context) error
+	if options.RetryCollector {
+		checkTarget = func(ctx context.Context) error {
+			target, err := cdp.TargetInfoWithClient(ctx, client, session.TargetID)
+			if err == nil && target.TargetID != session.TargetID {
+				return fmt.Errorf("collector target %s is unavailable", session.TargetID)
+			}
+			return err
+		}
+	}
+	readiness, err := waitForRenderedExtractReadinessFunc(ctx, retryRenderedCollector(checkTarget, func(ctx context.Context, selector string) (renderedExtractReadiness, error) {
+		return collectRenderedExtractReadiness(ctx, session, selector)
+	}), captureSelector, options.Wait, options.Settle, options.WaitUntil, options.MinVisibleWords, options.MinHTMLChars, 0, readinessHook)
 	if err != nil {
 		return renderedExtractResult{}, err
 	}
@@ -788,7 +801,9 @@ func (a *app) runRenderedExtractWorkflow(cmd *cobra.Command, options renderedExt
 			contentWarnings = append(contentWarnings, "native "+string(contentPlan.Profile)+" content extraction fell back to generic HTML conversion: "+contentProvenance.FallbackReason)
 		}
 	}
-	links, err := collectRenderedExtractLinks(ctx, session, rawURL, finalURL, serpMode)
+	links, err := retryRenderedCollector(checkTarget, func(ctx context.Context, sourceURL string) (renderedExtractLinks, error) {
+		return collectRenderedExtractLinks(ctx, session, rawURL, sourceURL, serpMode)
+	})(ctx, finalURL)
 	if err != nil {
 		return renderedExtractResult{}, err
 	}
@@ -1030,6 +1045,38 @@ func renderedExtractSERPMode(rawURL, mode string) string {
 		return "kagi"
 	default:
 		return "generic"
+	}
+}
+
+func retryRenderedCollector[Input, Result any](checkTarget func(context.Context) error, collect func(context.Context, Input) (Result, error)) func(context.Context, Input) (Result, error) {
+	if checkTarget == nil {
+		return collect
+	}
+	retried := false
+	return func(ctx context.Context, input Input) (Result, error) {
+		if retried {
+			return collect(ctx, input)
+		}
+		budget := 5 * time.Second
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(deadline)/2)
+		}
+		attempt, cancel := context.WithTimeout(ctx, budget)
+		result, err := collect(attempt, input)
+		cancel()
+		if ctx.Err() == nil && classifyWorkflowExtractFailure(err) == "page_timeout" {
+			retried = true
+			health, cancel := context.WithTimeout(ctx, time.Second)
+			healthErr := checkTarget(health)
+			cancel()
+			if healthErr == nil {
+				return collect(ctx, input)
+			}
+			if isInfrastructureFailureClass(classifyWorkflowExtractFailure(healthErr)) {
+				return result, healthErr
+			}
+		}
+		return result, err
 	}
 }
 

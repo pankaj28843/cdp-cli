@@ -428,5 +428,7 @@ func accessibleNameHelpersJS() string {
     return node ? node.innerText || node.textContent || "" : "";
   }).join(" "));
   const labelText = (el) => norm(el.labels && el.labels.length ? Array.from(el.labels).map((label) => label.innerText || label.textContent || "").join(" ") : "");
-  const accessibleName = (el) => norm(el.getAttribute("aria-label") || labelledBy(el) || el.getAttribute("alt") || el.getAttribute("title") || labelText(el) || el.getAttribute("placeholder") || el.getAttribute("value") || el.innerText || el.textContent || "");`
+  const accessibleName = (el) => norm(labelledBy(el) || norm(el.getAttribute("aria-label")) || labelText(el) ||
+    el.getAttribute("alt") || (el.matches('input:is([type=button], [type=submit], [type=reset])') ? el.getAttribute("value") : "") ||
+    el.getAttribute("title") || el.getAttribute("placeholder") || el.innerText || el.textContent || "");`
 }

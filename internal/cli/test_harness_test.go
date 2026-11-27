@@ -939,7 +939,12 @@ func newFakeCDPServer(t *testing.T, targets []map[string]any) *httptest.Server {
 					"cssContentSize":    map[string]any{"x": 0, "y": 0, "width": 800, "height": 1201},
 				}
 			} else if req.Method == "Runtime.evaluate" {
-				if strings.Contains(string(req.Params), "document.visibilityState") {
+				navigatedURL, _ := navigatedURLs.Load(req.SessionID)
+				if strings.Contains(string(req.Params), "__cdp_cli_rendered_extract_links__") && strings.HasSuffix(fmt.Sprint(navigatedURL), "/batch-collector-timeout") {
+					resp["error"] = map[string]any{"code": -32000, "message": "context deadline exceeded"}
+				} else if strings.Contains(string(req.Params), "__cdp_cli_rendered_extract_links__") && strings.HasSuffix(fmt.Sprint(navigatedURL), "/batch-daemon-disconnected") {
+					resp["error"] = map[string]any{"code": -32000, "message": "daemon runtime socket closed"}
+				} else if strings.Contains(string(req.Params), "document.visibilityState") {
 					hidden := strings.Contains(req.SessionID, "hidden")
 					state := "visible"
 					if hidden {

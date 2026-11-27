@@ -1014,6 +1014,32 @@ func TestDirectAttachmentResolverGetsMetadataThenOriginalBytes(t *testing.T) {
 	}
 }
 
+func TestGeneratedPNGMetadataAllowsNativeFilenameNormalization(t *testing.T) {
+	candidate, ok := conversationAttachmentFromRaw(map[string]any{
+		"content_type": "image_asset_pointer",
+		"file_id":      "file_synthetic_image",
+		"mime_type":    "image/png",
+		"file_name":    "Study: Draft to Review",
+	}, "")
+	if !ok || candidate.FileName != "Study: Draft to Review" {
+		t.Fatalf("decoded attachment filename = %q, ok = %t", candidate.FileName, ok)
+	}
+	payload := map[string]any{
+		"download_url": Origin + "/backend-api/estuary/content?cid=synthetic&id=file_synthetic_image&sig=private&ts=1&v=1",
+		"mime_type":    "image/png",
+		"file_name":    "Study_ Draft to Review.png",
+	}
+	metadata, failure := validateAttachmentDownloadMetadata(payload, candidate)
+	if failure != nil || metadata.FileName != payload["file_name"] {
+		t.Fatalf("metadata filename = %q, failure = %v", metadata.FileName, failure)
+	}
+	payload["file_name"] = "Different_ Draft to Review.png"
+	_, failure = validateAttachmentDownloadMetadata(payload, candidate)
+	if failure == nil || failure.Code != "chatgpt_attachment_metadata_name_mismatch" {
+		t.Fatalf("unrelated filename failure = %v", failure)
+	}
+}
+
 func TestDirectAttachmentResolverRejectsRedirectAndMetadataMismatch(
 	t *testing.T,
 ) {

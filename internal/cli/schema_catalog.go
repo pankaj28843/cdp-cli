@@ -82,7 +82,7 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"chatgpt-ask": {
 			Name:        "chatgpt-ask",
-			Description: "ChatGPT ask result data inside the webagent-operation envelope. Repeated --file flags assign all inputs in one batch before one Send.",
+			Description: "ChatGPT ask result data inside the webagent-operation envelope. Repeated --file flags assign all inputs in one batch before one Send. A preserved unrelated draft returns chatgpt_restored_draft_detected with error class human_required.",
 			Fields: []schemaField{
 				{Name: "text", Type: "string", Required: false, Description: "Assistant answer read from the exact owned conversation target."},
 				{Name: "input_attachments", Type: "array<chatgpt_input_attachment>", Required: false, Description: "Every submitted file with assignment_attempts, assignment_outcome, attachment_observed, processing_complete, and send_ready_after_upload. One batch assignment; ambiguous dispatch must never be repeated."},
@@ -2716,6 +2716,21 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "Trigger, created_page ownership, requested URL, wait, truncation, collector status, and next commands."},
 			},
 		},
+		"workflow-form-smoke": {
+			Name:        "workflow-form-smoke",
+			Description: "Checks submit-control actionability on a disposable page without entering values or submitting the form.",
+			Fields: []schemaField{
+				{Name: "ok", Type: "boolean", Required: true, Description: "True for a dry run or one actionable matching submit control."},
+				{Name: "workflow", Type: "string", Required: true, Description: "Workflow name form-smoke."},
+				{Name: "dry_run", Type: "boolean", Required: true, Description: "True when only the command sequence was planned."},
+				{Name: "source_commands", Type: "array<string>", Required: true, Description: "Equivalent command sequence, using a placeholder for the owned target ID."},
+				{Name: "target", Type: "page", Required: false, Description: "Exact disposable target inspected."},
+				{Name: "actionability", Type: "actionability_result", Required: false, Description: "Read-only submit-control checks and count."},
+				{Name: "cleanup", Type: "object", Required: false, Description: "Exact owned page close and absence proof."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Owner-only JSON evidence file when --out is supplied."},
+				{Name: "next_commands", Type: "array<string>", Required: false, Description: "Follow-up commands for collecting page diagnostics."},
+			},
+		},
 		"workflow-submit-search": {
 			Name:        "workflow-submit-search",
 			Description: "Locator-driven search input workflow that fills or types a query, optionally selects a strict suggestion candidate, submits with Enter, and verifies text, selector, URL, load-state, or network response state while preserving target evidence.",
@@ -2737,6 +2752,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "suggestion_selector", Type: "string", Required: false, Description: "Unique CSS selector selected from the strict suggestion locator before clicking."},
 				{Name: "suggestion_actionability", Type: "actionability_result", Required: false, Description: "Click actionability evidence for the selected suggestion candidate."},
 				{Name: "suggestion_click", Type: "click_result", Required: false, Description: "Suggestion click result when --suggestion is used, including strategy, verification status, and final URL/title evidence."},
+				{Name: "stop_state", Type: "string", Required: false, Description: "Recognized browser interstitial returned as a stop_state error when input cannot proceed."},
 				{Name: "actionability", Type: "actionability_result", Required: true, Description: "Effective fill/type actionability evidence, including --force skipped-check state."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before input."},
@@ -3029,7 +3045,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "warnings", Type: "array<string>", Required: true, Description: "Flattened low-signal extraction warnings."},
 				{Name: "failures", Type: "array<object>", Required: true, Description: "Per-URL extraction failures with err_class classification, including retryable quality_gate_failed entries that retain captured artifact paths."},
 				{Name: "artifacts", Type: "object", Required: true, Description: "page-quality, failures, failed-urls, remaining-urls, and retry-command artifact paths."},
-				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "URL count, extracted page count, failure counts, content_extractor mode, requested/effective parallelism, backpressure, retry artifacts, and next commands."},
+				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "URL and failure counts (including timeouts_by_domain), content_extractor mode, parallelism, backpressure, retry artifacts, and next commands."},
 			},
 		},
 		"protocol-metadata": {

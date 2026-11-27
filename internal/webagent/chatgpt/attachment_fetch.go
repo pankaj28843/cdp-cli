@@ -627,19 +627,29 @@ func validateAttachmentDownloadMetadata(
 		return fail(classifyAttachmentMetadataURLFailure(downloadURL))
 	}
 	metadata := attachmentDownloadMetadata{DownloadURL: downloadURL}
+	metadata.MIMEType, _ = payload["mime_type"].(string)
 	responseName, _ := payload["file_name"].(string)
 	if responseName == "" {
 		responseName, _ = payload["filename"].(string)
 	}
 	if responseName != "" {
 		responseName = stableAttachmentName(responseName)
-		if responseName == "" ||
-			(candidate.FileName != "" && responseName != candidate.FileName) {
+		if responseName == "" {
 			return fail("chatgpt_attachment_metadata_name_mismatch")
+		}
+		if candidate.FileName != "" && responseName != candidate.FileName {
+			// Native PNG downloads replace colons in the generated title and add the extension.
+			nativeName := strings.ReplaceAll(candidate.FileName, ":", "_")
+			if !strings.HasSuffix(nativeName, ".png") {
+				nativeName += ".png"
+			}
+			if candidate.Kind != "image" || normalizedAttachmentMIME(metadata.MIMEType) != "image/png" ||
+				!strings.Contains(candidate.FileName, ":") || responseName != nativeName || !safeAttachmentBatchFileName(responseName) {
+				return fail("chatgpt_attachment_metadata_name_mismatch")
+			}
 		}
 		metadata.FileName = responseName
 	}
-	metadata.MIMEType, _ = payload["mime_type"].(string)
 	if metadata.MIMEType != "" &&
 		normalizedAttachmentMIME(metadata.MIMEType) == "" {
 		return fail("chatgpt_attachment_metadata_mime_invalid")

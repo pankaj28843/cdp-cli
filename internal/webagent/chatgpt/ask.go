@@ -562,8 +562,8 @@ func Ask(
 					return askFailure(
 						runID, config, webagent.StageAttached, target, pending,
 						notPerformed, nil,
-						"chatgpt_restored_draft_detected", "provider",
-						"ChatGPT restored a nonempty draft on the fresh target; no prompt input or Send was attempted",
+						"chatgpt_restored_draft_detected", "human_required",
+						"ChatGPT preserved a restored draft without entering the new prompt or attempting Send. Review the restored draft in ChatGPT and resume only when the account opens a blank composer.",
 						"", data, cleanupCommands(runID, pending),
 					)
 				}

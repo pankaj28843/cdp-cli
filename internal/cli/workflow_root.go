@@ -8,6 +8,7 @@ func (a *app) newWorkflowCommand() *cobra.Command {
 		Short: "Run high-level browser debugging workflows",
 	}
 	cmd.AddCommand(a.newWorkflowVerifyCommand())
+	cmd.AddCommand(a.newWorkflowFormSmokeCommand())
 	cmd.AddCommand(a.newWorkflowPerfCommand())
 	cmd.AddCommand(a.newWorkflowA11yCommand())
 	cmd.AddCommand(a.newWorkflowDebugBundleCommand())

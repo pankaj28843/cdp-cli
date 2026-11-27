@@ -2984,6 +2984,42 @@ func TestWorkflowWebResearchExtractJSON(t *testing.T) {
 	}
 }
 
+func TestWorkflowWebResearchExtractTimeoutThenDisconnect(t *testing.T) {
+	server := newFakeCDPServer(t, nil)
+	defer server.Close()
+	startHeadlessFakeDaemon(t, server)
+
+	dir := t.TempDir()
+	urlFile := filepath.Join(dir, "urls.txt")
+	if err := os.WriteFile(urlFile, []byte("https://example.test/batch-collector-timeout\nhttps://example.test/batch-daemon-disconnected\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"--browser-mode", "headless", "workflow", "web-research", "extract", "--url-file", urlFile, "--parallel", "1", "--out-dir", dir, "--wait", "0", "--settle", "0", "--timeout", "5s", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitOK {
+		t.Fatalf("extract exit=%d, stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var got struct {
+		Failures []struct {
+			Class string `json:"err_class"`
+		} `json:"failures"`
+		Workflow struct {
+			Timeouts      map[string]int `json:"timeouts_by_domain"`
+			Backpressure  bool           `json:"backpressure_applied"`
+			InfraFailures int            `json:"infrastructure_failures"`
+		} `json:"workflow"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Failures) != 2 || got.Failures[0].Class != "page_timeout" || got.Failures[1].Class != "daemon_disconnected" {
+		t.Fatalf("failure classes = %+v", got.Failures)
+	}
+	if !got.Workflow.Backpressure || got.Workflow.Timeouts["example.test"] != 1 || got.Workflow.InfraFailures != 1 {
+		t.Fatalf("workflow = %+v", got.Workflow)
+	}
+}
+
 func TestWorkflowWebResearchExtractPropagatesContentExtractor(t *testing.T) {
 	server := newFakeCDPServer(t, nil)
 	defer server.Close()
