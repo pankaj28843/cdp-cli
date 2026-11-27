@@ -627,8 +627,14 @@ fi
   | jq -e '.ok == true' >/dev/null
 "$binary" assert text "Click target" "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.actual == "Click target"' >/dev/null
-"$binary" assert visible "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert visible "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/visible-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.visible == true and .assertion.visible_count == 1' >/dev/null
+jq -e '.assertion == "visible" and .matched and .visible_count == 1 and (has("selector") or has("items") | not)' "$state_dir/visible-evidence.json" >/dev/null
+hidden_status=0
+"$binary" assert hidden "Click target" --by role --role button --timeout 500ms --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/hidden-evidence.json" --json >"$state_dir/hidden-result.json" || hidden_status=$?
+test "$hidden_status" -eq 5
+jq -e '.code == "timeout" and .data.artifact.type == "assert-hidden"' "$state_dir/hidden-result.json" >/dev/null
+jq -e '.assertion == "hidden" and (.matched | not) and .visible_count == 1 and .attempts > 0 and (has("selector") or has("items") | not)' "$state_dir/hidden-evidence.json" >/dev/null
 "$binary" assert hidden "Dismiss" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#dismiss" and .assertion.selector == "button#dismiss" and .assertion.hidden == true and .assertion.visible_count == 0 and .assertion.hidden_count == 1' >/dev/null
 "$binary" assert attached "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
