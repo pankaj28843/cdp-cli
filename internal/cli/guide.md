@@ -513,6 +513,26 @@ attached/stable checks and non-mutating `--trial` mode. Invalid or
 selector-conflicting indexes fail before page attachment or pointer/scroll
 mutation; worker targets do not change page order.
 
+## Browser contexts and state
+
+Choose `--browser-mode headed` for the approved default Chrome profile or
+`--browser-mode headless` for the daemon-managed profile. Tabs within each
+browser can share profile state. Use exact target IDs for per-page emulation and
+sessionStorage operations.
+
+| Capability | cdp support | Scope |
+| --- | --- | --- |
+| Isolated contexts | Raw CDP `Target.createBrowserContext` and `Target.disposeBrowserContext` on supported browsers | Dispose only contexts you created. The daemon can reclaim raw `Target.createTarget` pages at invocation end. |
+| Playwright-style context and page lifecycle | `not_implemented` | cdp commands select pages through the daemon. Browser mode selects a browser and profile for the whole command. |
+| Reuse signed-in state | Approved headed profile or explicit headless `browser profile seed --strategy copy-default` | Seeding replaces the managed profile and restarts its browser if running. Copied credentials can depend on platform encryption. Profile status reports metadata. |
+| Capture and compare storage | `storage snapshot` and `storage diff` | Unredacted snapshots can include credentials in files and command output. Use `--redact safe` for a shareable snapshot. |
+| Restore Web Storage | `storage restore localStorage` or `storage restore sessionStorage` | Exact target and matching origin. Preview by default, merge with `--apply`. |
+| Portable storage state | `not_implemented` | Multi-backend restore and Playwright storage-state import remain open. |
+| Permissions | `permissions set`, `permissions grant`, `permissions reset` | Origin-specific overrides in the connected browser's default context. Reset affects all origins in that context. |
+| Viewport and viewport presets | `emulate viewport`, including `--preset` | Target device metrics. Set user agent separately for device testing. |
+| Locale, timezone, color scheme, user agent, geolocation | Matching `emulate` subcommands | Target emulation. See the cleanup command in the result. |
+| Offline, network and CPU throttling | `emulate network` and `emulate cpu` | Target emulation. See the cleanup command in the result. |
+
 ## Target-scoped emulation
 
 All direct emulation commands use the same mutually exclusive, page-only
