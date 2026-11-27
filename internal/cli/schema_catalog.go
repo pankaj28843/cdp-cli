@@ -2623,10 +2623,11 @@ func schemaCatalog() map[string]schemaInfo {
 
 		"workflow-action-capture": {
 			Name:        "workflow-action-capture",
-			Description: "Unified evidence capture around one declared browser action.",
+			Description: "Unified evidence capture around one declared browser action. Page text, DOM, accessibility, and screenshots require explicit selection.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the action-capture workflow completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
+				{Name: "final_target", Type: "page", Required: false, Description: "Refreshed metadata for the same target after the action window."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "Workflow timings, included collectors, opt-in response-body kinds, byte limit, optional URL substring filter, and collector errors."},
 				{Name: "action", Type: "object", Required: true, Description: "Declared action and nested click/type/insert-text/press result."},
@@ -2634,7 +2635,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "websockets", Type: "array<network_capture_request>", Required: false, Description: "WebSocket records observed during the action window."},
 				{Name: "messages", Type: "array<console_message>", Required: false, Description: "Console/log messages observed during the action window."},
 				{Name: "local_capture_warning", Type: "string", Required: false, Description: "Local/private-data warning emitted when response body capture is explicitly enabled."},
-				{Name: "evidence", Type: "object", Required: false, Description: "Before/after text, DOM, accessibility, screenshot, action-window event, and manifest evidence summaries with artifact references when --evidence-out-dir is used."},
+				{Name: "evidence", Type: "object", Required: false, Description: "References to before/after text, DOM, accessibility, screenshot, action-window event, and manifest artifacts when --evidence-out-dir is used. Explicit text and DOM collectors return inline results when this directory is omitted."},
 				{Name: "artifacts", Type: "array<artifact>", Required: false, Description: "Manual screenshots, before/after evidence, accessibility evidence, screenshot evidence, action event evidence, manifest, and JSON artifact references."},
 			},
 		},

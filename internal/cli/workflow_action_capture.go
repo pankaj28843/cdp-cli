@@ -57,7 +57,10 @@ func (a *app) newWorkflowActionCaptureCommand() *cobra.Command {
 			}
 			evidenceOutDir = strings.TrimSpace(evidenceOutDir)
 			includeSet := parseCSVSet(include)
-			if len(includeSet) == 0 || includeSet["all"] {
+			if len(includeSet) == 0 {
+				includeSet = parseCSVSet("network,websocket,console")
+			}
+			if includeSet["all"] {
 				includeSet = parseCSVSet("network,websocket,console,dom,text")
 			}
 			if storageDiff {
@@ -210,6 +213,11 @@ func (a *app) newWorkflowActionCaptureCommand() *cobra.Command {
 				report["local_artifact_warning"] = actionCaptureArtifactWarning(len(bodyKinds) > 0)
 			}
 			addWorkflowTargetIndex(report, targetIndex)
+			if finalTarget, err := cdp.TargetInfoWithClient(ctx, client, target.TargetID); err != nil {
+				collectorErrors = append(collectorErrors, collectorError("final_target", err))
+			} else {
+				report["final_target"] = pageRow(finalTarget)
+			}
 			if len(artifacts) > 0 {
 				report["artifacts"] = artifacts
 			}
@@ -245,7 +253,7 @@ func (a *app) newWorkflowActionCaptureCommand() *cobra.Command {
 			if len(bodyKinds) > 0 {
 				report["local_capture_warning"] = "action capture response bodies may include tokens and private message data; keep this output local"
 			}
-			if includeSet["text"] {
+			if includeSet["text"] && evidenceOutDir == "" {
 				var text textResult
 				if err := evaluateJSONValue(ctx, session, textExpression("body", 1, 0), "action-capture text", &text); err != nil {
 					collectorErrors = append(collectorErrors, collectorError("text", err))
@@ -253,7 +261,7 @@ func (a *app) newWorkflowActionCaptureCommand() *cobra.Command {
 					report["text"] = text
 				}
 			}
-			if includeSet["dom"] {
+			if includeSet["dom"] && evidenceOutDir == "" {
 				var html htmlResult
 				if err := evaluateJSONValue(ctx, session, htmlExpression("body", 1, 20000), "action-capture dom", &html); err != nil {
 					collectorErrors = append(collectorErrors, collectorError("dom", err))
@@ -311,7 +319,7 @@ func (a *app) newWorkflowActionCaptureCommand() *cobra.Command {
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
-	cmd.Flags().StringVar(&include, "include", "network,websocket,console,dom,text", "comma-separated collectors: network,websocket,console,dom,text,a11y,screenshot,all")
+	cmd.Flags().StringVar(&include, "include", "network,websocket,console", "comma-separated collectors: network,websocket,console,dom,text,a11y,screenshot,all; page text, DOM, accessibility, and screenshots require opt-in")
 	cmd.Flags().StringVar(&action, "action", "", "action shorthand: click:<selector>, type:<text>, insert-text:<text>, or press:<key>")
 	cmd.Flags().StringVar(&actionJSON, "action-json", "", "JSON action object with type, selector, text/value, or key")
 	cmd.Flags().StringVar(&selector, "selector", "", "selector for click/type/insert-text or optional press focus target")
@@ -573,6 +581,7 @@ func writeActionCaptureManifestArtifact(outDir string, action actionCaptureActio
 		"captured_at":      time.Now().UTC().Format(time.RFC3339Nano),
 		"workflow":         report["workflow"],
 		"target":           report["target"],
+		"final_target":     report["final_target"],
 		"action":           actionCaptureManifestAction(action),
 		"evidence":         report["evidence"],
 		"artifacts":        artifacts,
