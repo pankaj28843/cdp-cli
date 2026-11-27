@@ -2752,6 +2752,11 @@ func TestEvalTimeoutIsClassifiedAndSharedDaemonRemainsUsable(t *testing.T) {
 		Code    string `json:"code"`
 		Class   string `json:"err_class"`
 		Message string `json:"message"`
+		Data    struct {
+			Partial  bool   `json:"partial"`
+			Stage    string `json:"stage"`
+			TargetID string `json:"target_id"`
+		} `json:"data"`
 	}
 	if err := json.Unmarshal(timeoutOut.Bytes(), &timeoutResult); err != nil {
 		t.Fatalf("timed eval output is invalid JSON: %v", err)
@@ -2760,6 +2765,9 @@ func TestEvalTimeoutIsClassifiedAndSharedDaemonRemainsUsable(t *testing.T) {
 		t.Fatalf("timed eval result = %+v, want a classified timeout", timeoutResult)
 	}
 
+	if !timeoutResult.Data.Partial || timeoutResult.Data.Stage != "execution_context" || timeoutResult.Data.TargetID != "page-1" {
+		t.Fatalf("timed eval has no target-stage evidence: %+v", timeoutResult.Data)
+	}
 	var followupOut, followupErrOut bytes.Buffer
 	code = cli.Execute(context.Background(), []string{"eval", "document.title", "--json"}, &followupOut, &followupErrOut, cli.BuildInfo{})
 	if code != cli.ExitOK {

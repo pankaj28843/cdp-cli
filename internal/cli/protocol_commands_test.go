@@ -157,8 +157,9 @@ func TestProtocolDescribeJSON(t *testing.T) {
 	}
 
 	var got struct {
-		OK     bool `json:"ok"`
-		Entity struct {
+		OK              bool  `json:"ok"`
+		RuntimeVerified *bool `json:"runtime_verified"`
+		Entity          struct {
 			Kind   string `json:"kind"`
 			Path   string `json:"path"`
 			Schema struct {
@@ -168,6 +169,9 @@ func TestProtocolDescribeJSON(t *testing.T) {
 	}
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("protocol describe output is invalid JSON: %v", err)
+	}
+	if got.RuntimeVerified == nil || *got.RuntimeVerified {
+		t.Fatalf("protocol describe did not identify unverified runtime support: %s", out.String())
 	}
 	if !got.OK || got.Entity.Kind != "command" || got.Entity.Path != "Page.captureScreenshot" || got.Entity.Schema.Name != "captureScreenshot" {
 		t.Fatalf("protocol describe = %+v, want captureScreenshot schema", got)

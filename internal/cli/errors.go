@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"unicode"
@@ -208,4 +209,14 @@ func exitCode(err error) int {
 	}
 
 	return ExitInternal
+}
+
+func targetStageError(ctx context.Context, targetID, stage, operation string, err error, remediation []string) error {
+	code, class, exit := "connection_failed", "connection", ExitConnection
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		code, class, exit = "timeout", "timeout", ExitTimeout
+		err = context.DeadlineExceeded
+	}
+	return commandErrorWithData(code, class, fmt.Sprintf("%s target %s: %v", operation, targetID, err), exit,
+		remediation, map[string]any{"partial": true, "target_id": targetID, "stage": stage})
 }

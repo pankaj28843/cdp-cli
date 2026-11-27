@@ -250,16 +250,21 @@ func (a *app) newTextCommand() *cobra.Command {
 	var urlContains string
 	var titleContains string
 	var targetIndex int
+	var frameID, outPath string
 	var limit int
 	var minChars int
 	var retryOpts commandRetryOptions
 	cmd := &cobra.Command{
-		Use:   "text <selector>",
-		Short: "Extract compact visible text for a CSS selector",
-		Args:  cobra.ExactArgs(1),
+		Use:     "text <selector>",
+		Short:   "Extract compact visible text for a CSS selector",
+		Args:    cobra.ExactArgs(1),
+		Example: "  cdp text body --target <parent-id> --frame <frame-id> --out frame.txt --json",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
 				return err
+			}
+			if (frameID == "") != (outPath == "") || (frameID != "" && (targetID == "" || urlContains != "" || titleContains != "" || targetIndex != 0)) {
+				return commandError("usage", "usage", "Frame text requires --frame, an exact parent --target, and --out together", ExitUsage, []string{"cdp text --help"})
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -268,7 +273,7 @@ func (a *app) newTextCommand() *cobra.Command {
 				return commandError("usage", "usage", "--limit and --min-chars must be non-negative", ExitUsage, []string{"cdp text main --limit 20 --json"})
 			}
 			result, retryReport, err := runCommandWithRetry(ctx, retryOpts, func(attemptCtx context.Context) (commandRetryResult, error) {
-				session, target, err := a.attachPageSessionWithIndex(attemptCtx, targetID, urlContains, titleContains, targetIndex)
+				client, session, target, err := a.attachPageEventSessionWithIndex(attemptCtx, targetID, urlContains, titleContains, targetIndex)
 				if err != nil {
 					if target.TargetID != "" {
 						return commandRetryResult{Target: &target}, err
@@ -277,6 +282,9 @@ func (a *app) newTextCommand() *cobra.Command {
 				}
 				defer session.Close(attemptCtx)
 
+				if frameID != "" {
+					return extractFrameText(attemptCtx, client, session, target, targetID, frameID, outPath, args[0], limit, minChars)
+				}
 				var text textResult
 				if err := evaluateJSONValue(attemptCtx, session, textExpression(args[0], limit, minChars), "text", &text); err != nil {
 					return commandRetryResult{Target: &target}, err
@@ -310,6 +318,8 @@ func (a *app) newTextCommand() *cobra.Command {
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact iframe ID owned by the exact parent --target")
+	cmd.Flags().StringVar(&outPath, "out", "", "write frame text to this local file")
 	cmd.Flags().IntVar(&limit, "limit", 20, "maximum number of text elements to return; use 0 for no limit")
 	cmd.Flags().IntVar(&minChars, "min-chars", 1, "minimum normalized text length per item")
 	addCommandRetryFlags(cmd, &retryOpts)
@@ -1607,24 +1617,14 @@ func waitAttachTimeoutError(ctx context.Context, kind string, target cdp.TargetI
 }
 
 func evaluateJSONValue(ctx context.Context, session *cdp.PageSession, expression, label string, out any) error {
-	result, err := session.Evaluate(ctx, expression, true)
+	return evaluateJSONValueInContext(ctx, session, 0, expression, label, out)
+}
+
+func evaluateJSONValueInContext(ctx context.Context, session *cdp.PageSession, contextID int, expression, label string, out any) error {
+	result, err := session.EvaluateInContext(ctx, expression, true, contextID)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return commandError(
-				"timeout",
-				"timeout",
-				fmt.Sprintf("%s target %s: %v", label, session.TargetID, context.DeadlineExceeded),
-				ExitTimeout,
-				[]string{"cdp wait eval 'window.__rendered === true' --timeout 15s --json"},
-			)
-		}
-		return commandError(
-			"connection_failed",
-			"connection",
-			fmt.Sprintf("%s target %s: %v", label, session.TargetID, err),
-			ExitConnection,
-			[]string{"cdp pages --json", "cdp doctor --json"},
-		)
+		return targetStageError(ctx, session.TargetID, "execution_context", label, err,
+			[]string{"cdp wait eval 'window.__rendered === true' --timeout 15s --json", "cdp pages --json"})
 	}
 	if result.Exception != nil {
 		return commandError(

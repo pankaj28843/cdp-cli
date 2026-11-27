@@ -1128,7 +1128,6 @@ func classifyWorkflowExtractFailure(err error) string {
 			if looksLikeDaemonDisconnect(cmdErr.Error()) {
 				return "daemon_disconnected"
 			}
-			return "collector_error"
 		default:
 			if cmdErr.Class == "connection" && looksLikeDaemonDisconnect(cmdErr.Error()) {
 				return "daemon_disconnected"

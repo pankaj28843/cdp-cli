@@ -238,6 +238,29 @@ official browser+JavaScript tip-of-tree schema. `protocol exec --validate
 daemon. Plain `protocol describe` includes an actionable typed parameter and
 return signature. Omit `--validate` for intentionally permissive raw CDP.
 
+`protocol describe` reports `runtime_verified: false` for every schema source.
+To check the running Chrome PWA handler, execute the read-only
+`PWA.getOsAppState` with the exact manifest ID in browser scope.
+
+```sh
+cdp --browser-mode headed protocol exec PWA.getOsAppState \
+  --params '{"manifestId":"https://example.com/"}' --json
+```
+
+Protocol code `-32601` means the handler is unavailable in that scope. In
+headed Chrome, an operator can use **Install page as app** on the owned page
+for an eligible site, then launch the matching app through `chrome://apps`.
+Confirm its exact manifest ID in `chrome://web-app-internals`. Run the following
+command for the exact launched target and confirm `.result.value == true`.
+
+```sh
+cdp --browser-mode headed eval 'matchMedia("(display-mode: standalone)").matches' \
+  --target '<launched-app-target-id>' --json
+```
+
+See [Chromium Web Apps](https://chromium.googlesource.com/chromium/src/+/main/docs/webapps/)
+for Chrome's native entry points.
+
 The source-compatible discovery spelling is also available: `cdp help` lists
 domains, `cdp help Page` lists Page commands and events, and `cdp help
 Page.navigate` prints a typed parameter/return signature. Add `--official` for

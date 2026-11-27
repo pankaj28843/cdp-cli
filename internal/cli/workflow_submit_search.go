@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "submit-search <input-selector-or-locator> <query>",
 		Short: "Fill or type into a search input, optionally submit with Enter, and verify the resulting page state",
+		Long:  "Fill or type into a search input and optionally submit with native Enter. With --suggestion, wait up to three seconds for candidates and select only a unique actionable match.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
@@ -234,11 +236,18 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 			var suggestionActionability *actionabilityResult
 			var suggestionClick *clickResult
 			if suggestionOpts.Requested() {
-				var result locatorFindResult
-				if err := evaluateJSONValue(ctx, session, locatorFindExpression(suggestionOpts.By, suggestionOpts.Query, suggestionOpts.Role, suggestionOpts.Exact, suggestionOpts.IncludeHidden, suggestionOpts.TestIDAttr, suggestionOpts.Limit), "submit-search suggestion", &result); err != nil {
+				suggestionCtx, cancelSuggestion := context.WithTimeout(ctx, 3*time.Second)
+				_, observed, err := waitForLocatorCondition(suggestionCtx, session, poll, suggestionOpts.Query, locatorWaitOptions{
+					By: suggestionOpts.By, Role: suggestionOpts.Role, TestIDAttr: suggestionOpts.TestIDAttr,
+					Exact: suggestionOpts.Exact, IncludeHidden: suggestionOpts.IncludeHidden, Limit: suggestionOpts.Limit,
+				})
+				timedOut := suggestionCtx.Err() == context.DeadlineExceeded
+				cancelSuggestion()
+				if err != nil && (ctx.Err() != nil || !timedOut || observed == nil) {
 					return err
 				}
-				suggestion = &result
+				suggestion = observed
+				result := *suggestion
 				if result.Error != nil {
 					report := submitSearchSuggestionFailureReport(beforeTarget, selector, args[1], inputMode, inputStrategy, submit, submitKey, poll, actionability, fill, typed, locator, result, "suggestion_invalid")
 					addWorkflowTargetIndex(report, targetIndex)
@@ -294,7 +303,13 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 			var press *pressResult
 			if submit == "enter" {
 				var result pressResult
-				if err := evaluateJSONValue(ctx, session, pressExpression(submitKey, selector), "submit-search press", &result); err != nil {
+				if strings.EqualFold(submitKey, "Enter") {
+					var err error
+					result, err = nativePress(ctx, session, beforeTarget, selector, submitKey, "Enter", 13, 0)
+					if err != nil {
+						return err
+					}
+				} else if err := evaluateJSONValue(ctx, session, pressExpression(submitKey, selector), "submit-search press", &result); err != nil {
 					return err
 				}
 				if result.Error != nil {

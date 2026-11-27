@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 
+	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/spf13/cobra"
 )
 
@@ -65,4 +69,79 @@ type textResult struct {
 	Text     string     `json:"text"`
 	Items    []textItem `json:"items"`
 	Error    *evalError `json:"error,omitempty"`
+}
+
+func extractFrameText(ctx context.Context, client cdp.CommandClient, parent *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, outPath, selector string, limit, minChars int) (commandRetryResult, error) {
+	result := commandRetryResult{Target: &target}
+	if target.TargetID != parentID {
+		return result, targetNotFound("frame text requires the exact parent target ID")
+	}
+
+	var owner struct {
+		BackendNodeID int64 `json:"backendNodeId"`
+	}
+	params := map[string]any{"frameId": frameID}
+	if err := execSessionJSON(ctx, parent, "DOM.getFrameOwner", params, &owner); err != nil || owner.BackendNodeID == 0 {
+		return result, frameTextError(parentID, frameID, "frame_owner", err)
+	}
+
+	var world struct {
+		ContextID int `json:"executionContextId"`
+	}
+	session := parent
+	err := execSessionJSON(ctx, session, "Page.createIsolatedWorld", params, &world)
+	if err != nil && ctx.Err() == nil {
+		// A cross-process iframe runs in its own target. Confirm the type
+		// and exact identity before attaching to it.
+		info, lookupErr := cdp.TargetInfoWithClient(ctx, client, frameID)
+		if lookupErr == nil && info.TargetID == frameID && info.Type == "iframe" {
+			session, err = cdp.AttachToTargetWithClient(ctx, client, frameID, nil)
+			if err != nil {
+				return result, frameTextError(parentID, frameID, "attach", err)
+			}
+			defer session.Close(ctx)
+			err = execSessionJSON(ctx, session, "Page.createIsolatedWorld", params, &world)
+		}
+	}
+	if err != nil || world.ContextID == 0 {
+		return result, frameTextError(parentID, frameID, "execution_context", err)
+	}
+	var text textResult
+	if err := evaluateJSONValueInContext(ctx, session, world.ContextID, textExpression(selector, limit, minChars), "frame text", &text); err != nil {
+		return result, err
+	}
+	if text.Error != nil {
+		return result, invalidSelectorError(selector, text.Error, "cdp text --help")
+	}
+
+	backendNodeID := owner.BackendNodeID
+	owner.BackendNodeID = 0
+	if err := execSessionJSON(ctx, parent, "DOM.getFrameOwner", params, &owner); err != nil || owner.BackendNodeID != backendNodeID {
+		return result, frameTextError(parentID, frameID, "frame_owner", err)
+	}
+	writtenPath := filepath.Clean(outPath)
+	if err := writeLocalFileAtomic(writtenPath, []byte(text.Text), 0o600); err != nil {
+		return result, fmt.Errorf("write frame text: %w", err)
+	}
+	result.Human = writtenPath
+	result.Data = map[string]any{
+		"ok": true, "parent_target_id": parentID, "frame_id": frameID,
+		"path": writtenPath, "count": text.Count,
+	}
+	return result, nil
+}
+
+func frameTextError(parentID, frameID, stage string, cause error) error {
+	message := "could not verify the requested frame"
+	if cause != nil {
+		message = fmt.Sprintf("%s: %v", message, cause)
+	}
+	code, class, exit := "connection_failed", "connection", ExitConnection
+	if errors.Is(cause, context.DeadlineExceeded) {
+		code, class, exit = "timeout", "timeout", ExitTimeout
+	}
+	return commandErrorWithData(code, class, message, exit,
+		[]string{"cdp frames --json"}, map[string]any{
+			"partial": true, "parent_target_id": parentID, "frame_id": frameID, "stage": stage,
+		})
 }

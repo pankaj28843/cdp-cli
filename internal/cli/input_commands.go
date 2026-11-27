@@ -2069,26 +2069,10 @@ func (a *app) newPressCommand() *cobra.Command {
 				nativeKey, virtualKey = "Enter", 13
 			}
 			if nativeKey != "" {
-				outcome, err := browserflow.PressNativeKey(ctx, session, resolvedSelector, nativeKey, virtualKey, modifiers)
+				var err error
+				result, err = nativePress(ctx, session, target, resolvedSelector, args[0], nativeKey, virtualKey, modifiers)
 				if err != nil {
-					switch outcome.Dispatch {
-					case browserflow.DispatchPerformed:
-						return commandError("input_dispatch_performed", "completion", fmt.Sprintf("%s was sent to target %s, but key-up confirmation failed: %v; do not retry blindly", args[0], target.TargetID, err), ExitCheckFailed, []string{"inspect the target state before retrying"})
-					case browserflow.DispatchUnknown:
-						return commandError("input_dispatch_unknown", "completion", fmt.Sprintf("%s dispatch to target %s has an ambiguous outcome: %v; do not retry blindly", args[0], target.TargetID, err), ExitCheckFailed, []string{"inspect the target state before retrying"})
-					case browserflow.DispatchNotPerformed:
-						return commandError("input_target_not_focused", "check_failed", fmt.Sprintf("%s was not dispatched because the target could not be focused on %s: %v", args[0], target.TargetID, err), ExitCheckFailed, []string{"cdp assert focused " + shellQuote(resolvedSelector) + " --json", "inspect the target state before retrying"})
-					default:
-						return commandError("input_dispatch_failed", "connection", fmt.Sprintf("dispatch %s on target %s: %v", args[0], target.TargetID, err), ExitConnection, []string{"cdp pages --browser-mode headed --json"})
-					}
-				}
-				result = pressResult{
-					URL:        target.URL,
-					Title:      target.Title,
-					Selector:   resolvedSelector,
-					Key:        args[0],
-					Count:      1,
-					Dispatched: outcome.Dispatch == browserflow.DispatchPerformed,
+					return err
 				}
 			} else {
 				if err := evaluateJSONValue(ctx, session, pressExpression(args[0], resolvedSelector), "press", &result); err != nil {
@@ -2479,4 +2463,28 @@ func (a *app) newDragCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without dispatching drag events")
 	cmd.Flags().BoolVar(&force, "force", false, "skip non-essential drag actionability checks and record skipped checks in JSON")
 	return cmd
+}
+
+func nativePress(ctx context.Context, session *cdp.PageSession, target cdp.TargetInfo, selector, key, nativeKey string, virtualKey, modifiers int) (pressResult, error) {
+	outcome, err := browserflow.PressNativeKey(ctx, session, selector, nativeKey, virtualKey, modifiers)
+	if err != nil {
+		switch outcome.Dispatch {
+		case browserflow.DispatchPerformed:
+			return pressResult{}, commandError("input_dispatch_performed", "completion", fmt.Sprintf("%s was sent to target %s, but key-up confirmation failed: %v; do not retry blindly", key, target.TargetID, err), ExitCheckFailed, []string{"inspect the target state before retrying"})
+		case browserflow.DispatchUnknown:
+			return pressResult{}, commandError("input_dispatch_unknown", "completion", fmt.Sprintf("%s dispatch to target %s has an ambiguous outcome: %v; do not retry blindly", key, target.TargetID, err), ExitCheckFailed, []string{"inspect the target state before retrying"})
+		case browserflow.DispatchNotPerformed:
+			return pressResult{}, commandError("input_target_not_focused", "check_failed", fmt.Sprintf("%s was not dispatched because the target could not be focused on %s: %v", key, target.TargetID, err), ExitCheckFailed, []string{"cdp assert focused " + shellQuote(selector) + " --json", "inspect the target state before retrying"})
+		default:
+			return pressResult{}, commandError("input_dispatch_failed", "connection", fmt.Sprintf("dispatch %s on target %s: %v", key, target.TargetID, err), ExitConnection, []string{"cdp pages --browser-mode headed --json"})
+		}
+	}
+	return pressResult{
+		URL:        target.URL,
+		Title:      target.Title,
+		Selector:   selector,
+		Key:        key,
+		Count:      1,
+		Dispatched: outcome.Dispatch == browserflow.DispatchPerformed,
+	}, nil
 }

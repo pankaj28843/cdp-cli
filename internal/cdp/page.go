@@ -226,6 +226,10 @@ func (s *PageSession) NavigateToHistoryEntry(ctx context.Context, entryID int) e
 }
 
 func (s *PageSession) Evaluate(ctx context.Context, expression string, awaitPromise bool) (EvaluateResult, error) {
+	return s.EvaluateInContext(ctx, expression, awaitPromise, 0)
+}
+
+func (s *PageSession) EvaluateInContext(ctx context.Context, expression string, awaitPromise bool, contextID int) (EvaluateResult, error) {
 	expression = strings.TrimSpace(expression)
 	if expression == "" {
 		return EvaluateResult{}, fmt.Errorf("expression is required")
@@ -238,6 +242,9 @@ func (s *PageSession) Evaluate(ctx context.Context, expression string, awaitProm
 		"expression":    expression,
 		"returnByValue": true,
 		"awaitPromise":  awaitPromise,
+	}
+	if contextID != 0 {
+		params["contextId"] = contextID
 	}
 	if err := s.client.CallSession(ctx, s.SessionID, "Runtime.evaluate", params, &result); err != nil {
 		return EvaluateResult{}, err

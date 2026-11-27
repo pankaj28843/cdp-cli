@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -38,26 +37,8 @@ func (a *app) newEvalCommand() *cobra.Command {
 
 				result, err := session.Evaluate(attemptCtx, args[0], awaitPromise)
 				if err != nil {
-					if errors.Is(attemptCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-						timeoutErr := attemptCtx.Err()
-						if timeoutErr == nil {
-							timeoutErr = err
-						}
-						return commandRetryResult{Target: &target}, commandError(
-							"timeout",
-							"timeout",
-							fmt.Sprintf("evaluate target %s: %v", target.TargetID, timeoutErr),
-							ExitTimeout,
-							[]string{"cdp eval 'document.title' --timeout 15s --json", "cdp pages --json"},
-						)
-					}
-					return commandRetryResult{Target: &target}, commandError(
-						"connection_failed",
-						"connection",
-						fmt.Sprintf("evaluate target %s: %v", target.TargetID, err),
-						ExitConnection,
-						[]string{"cdp pages --json", "cdp doctor --json"},
-					)
+					return commandRetryResult{Target: &target}, targetStageError(attemptCtx, target.TargetID, "execution_context", "evaluate", err,
+						[]string{"cdp eval 'document.title' --timeout 15s --json", "cdp pages --json"})
 				}
 				if result.Exception != nil {
 					return commandRetryResult{Target: &target}, commandError(

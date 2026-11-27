@@ -377,6 +377,7 @@ func TestClassifyWorkflowExtractFailureKeepsQualityRetryBoundaryDistinct(t *test
 	}{
 		{name: "timeout command", err: commandError("timeout", "timeout", "page deadline", ExitTimeout, nil), want: "page_timeout"},
 		{name: "context deadline", err: context.DeadlineExceeded, want: "page_timeout"},
+		{name: "wrapped collector deadline", err: commandError("connection_failed", "connection", "rendered-extract links target test: context deadline exceeded", ExitConnection, nil), want: "page_timeout"},
 		{name: "ordinary connection failure", err: commandError("connection_failed", "connection", "dial refused", ExitConnection, nil), want: "collector_error"},
 		{name: "invalid input", err: commandError("invalid_selector", "usage", "bad selector", ExitUsage, nil), want: "collector_error"},
 		{name: "snapshot lease unavailable", err: snapshotEvaluationError("test-target", &daemon.RPCError{Code: "lease_touch_failed", Class: "lifecycle", Message: "lease is closing"}), want: "invocation_lease_unavailable"},

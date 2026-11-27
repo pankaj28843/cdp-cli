@@ -148,6 +148,7 @@ func (a *app) newProtocolDescribeCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "describe <Domain.entity>",
 		Short: "Describe a CDP domain, command, event, or type schema",
+		Long:  "Describe a CDP entity from the selected schema. Runtime support is verified by executing a suitable command against the selected scope.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := a.browserCommandContext(cmd)
@@ -169,9 +170,10 @@ func (a *app) newProtocolDescribeCommand() *cobra.Command {
 			}
 			human := formatProtocolDescription(desc)
 			return a.render(ctx, human, map[string]any{
-				"ok":     true,
-				"entity": desc,
-				"source": protocol.Source,
+				"ok":               true,
+				"entity":           desc,
+				"source":           protocol.Source,
+				"runtime_verified": false,
 			})
 		},
 	}

@@ -191,6 +191,16 @@ func TestWorkflowSubmitSearchFillEnterWaitURLJSON(t *testing.T) {
 		t.Fatalf("workflow submit-search exit code = %d, want %d; stdout=%s stderr=%s", code, cli.ExitOK, out.String(), errOut.String())
 	}
 
+	var keyEvents []string
+	for _, event := range fakeLifecycleEvents(t, server) {
+		if strings.HasPrefix(event, "key:") {
+			keyEvents = append(keyEvents, event)
+		}
+	}
+	if len(keyEvents) != 2 || !strings.Contains(keyEvents[0], `"type":"keyDown","key":"Enter"`) || !strings.Contains(keyEvents[1], `"type":"keyUp","key":"Enter"`) {
+		t.Fatalf("expected one native Enter press, got %v", keyEvents)
+	}
+
 	var got struct {
 		OK               bool   `json:"ok"`
 		Action           string `json:"action"`

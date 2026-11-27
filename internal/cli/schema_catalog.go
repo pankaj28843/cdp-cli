@@ -1390,13 +1390,17 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"text": {
 			Name:        "text",
-			Description: "Compact visible text extracted from a CSS selector; accepts a mutually exclusive 1-based page --target-index selector.",
+			Description: "Compact visible text from a page selected with --target-index or another page selector. With --frame and --out, writes a local text artifact from an exact frame owned by an exact parent target.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when text extraction completed."},
-				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata, including a page selected by --target-index."},
+				{Name: "target", Type: "page", Required: false, Description: "Selected page target metadata, including a page selected by --target-index."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
-				{Name: "text", Type: "text_result", Required: true, Description: "Selector, joined text, and per-element text items."},
-				{Name: "items", Type: "array<text_item>", Required: true, Description: "Text items duplicated for jq convenience."},
+				{Name: "text", Type: "text_result", Required: false, Description: "Selector, joined text, and per-element text items."},
+				{Name: "items", Type: "array<text_item>", Required: false, Description: "Text items duplicated for jq convenience."},
+				{Name: "path", Type: "string", Required: false, Description: "Local text artifact path in frame mode."},
+				{Name: "parent_target_id", Type: "string", Required: false, Description: "Exact parent page target ID in frame mode."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact verified iframe ID in frame mode."},
+				{Name: "count", Type: "integer", Required: false, Description: "Number of matching text elements in frame mode."},
 				{Name: "attempts", Type: "array<command_retry_attempt>", Required: false, Description: "Per-attempt transient retry evidence when --retry transient is enabled."},
 				{Name: "attempt_count", Type: "number", Required: false, Description: "Number of attempts made when retry is enabled."},
 				{Name: "max_attempts", Type: "number", Required: false, Description: "Configured maximum attempts when retry is enabled."},
@@ -3076,7 +3080,8 @@ func schemaCatalog() map[string]schemaInfo {
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the entity was found."},
 				{Name: "entity", Type: "protocol_entity", Required: true, Description: "Entity metadata and raw protocol schema."},
-				{Name: "source", Type: "string", Required: true, Description: "Selected live endpoint or official browser+JavaScript source URLs."},
+				{Name: "source", Type: "string", Required: true, Description: "Selected daemon or official schema source."},
+				{Name: "runtime_verified", Type: "boolean", Required: true, Description: "False because description reports schema metadata alone."},
 			},
 		},
 		"protocol-exec": {

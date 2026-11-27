@@ -383,13 +383,8 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 				Clip:     clip,
 			})
 			if err != nil {
-				return commandError(
-					"connection_failed",
-					"connection",
-					fmt.Sprintf("capture screenshot target %s: %v", target.TargetID, err),
-					ExitConnection,
-					[]string{"cdp pages --json", "cdp doctor --json"},
-				)
+				return targetStageError(ctx, target.TargetID, "screenshot", "capture screenshot", err,
+					[]string{"cdp pages --json", "cdp doctor --json"})
 			}
 			data := shot.Data
 			cropMeta := map[string]any(nil)
@@ -472,7 +467,7 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 func (a *app) captureTiledScreenshot(ctx context.Context, session *cdp.PageSession, target cdp.TargetInfo, targetIndex int, format string, quality int, outDir string, requestedTileHeight int, maxTiles int, viewportReport map[string]any, navigateURL string, wait time.Duration) error {
 	metrics, err := screenshotLayout(ctx, session)
 	if err != nil {
-		return commandError("connection_failed", "connection", fmt.Sprintf("get screenshot layout metrics target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp protocol describe Page.getLayoutMetrics --json"})
+		return targetStageError(ctx, target.TargetID, "screenshot_layout", "get screenshot layout metrics", err, []string{"cdp protocol describe Page.getLayoutMetrics --json"})
 	}
 	tileHeight := float64(requestedTileHeight)
 	if tileHeight == 0 {
@@ -493,7 +488,7 @@ func (a *app) captureTiledScreenshot(ctx context.Context, session *cdp.PageSessi
 			Clip:     &tile.Clip,
 		})
 		if err != nil {
-			return commandError("connection_failed", "connection", fmt.Sprintf("capture screenshot tile %d target %s: %v", tile.Index, target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
+			return targetStageError(ctx, target.TargetID, "screenshot", fmt.Sprintf("capture screenshot tile %d", tile.Index), err, []string{"cdp pages --json", "cdp doctor --json"})
 		}
 		tilePath := filepath.Join(outDir, fmt.Sprintf("tile-%03d.%s", tile.Index+1, screenshotExtension(format)))
 		writtenPath, err := writeArtifactFile(tilePath, shot.Data)

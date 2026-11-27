@@ -786,6 +786,29 @@ printf 'synthetic upload\n' >"$upload_file"
   | jq -e '.ok == true and .assertion.passed == true and .assertion.in_viewport == true and .assertion.in_viewport_count == 1 and .assertion.out_of_viewport_count == 0 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#scroll-target"' >/dev/null
 "$binary" frames --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and (.frames | length >= 1)' >/dev/null
+frame_state="$state_dir/cdp-state"
+frame_parent="$("$binary" open "$app_url/popup?frame-parent" --state-dir "$frame_state" --json | jq -er '.page.id')"
+frame_url="${app_url/127.0.0.1/localhost}/popup?frame-child"
+frame_src="$(jq -nc --arg url "$frame_url" '$url')"
+"$binary" eval "new Promise(resolve => { const frame = document.createElement('iframe'); frame.onload = resolve; frame.src = $frame_src; document.body.append(frame); }).then(() => true)" --target "$frame_parent" --state-dir "$frame_state" --json >/dev/null
+frame_id=""
+for _ in {1..20}; do
+  if frame_id="$("$binary" targets --type iframe --state-dir "$frame_state" --json | jq -er --arg url "$frame_url" '.targets[] | select(.url == $url) | .id')"; then
+    break
+  fi
+  sleep 0.1
+done
+test -n "$frame_id"
+frame_path="$state_dir/frame-text.txt"
+"$binary" text h1 --target "$frame_parent" --frame "$frame_id" --out "$frame_path" --state-dir "$frame_state" --json \
+  | jq -e --arg parent "$frame_parent" --arg id "$frame_id" --arg path "$frame_path" '.ok and .parent_target_id == $parent and .frame_id == $id and .path == $path and .count == 1 and (has("text") | not)' >/dev/null
+test "$(cat "$frame_path")" = 'Popup target ready'
+if "$binary" text h1 --target "$collector_target_id" --frame "$frame_id" --out "$state_dir/foreign-frame.txt" --state-dir "$frame_state" --json >"$state_dir/frame-error.json"; then
+  exit 1
+fi
+jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/frame-error.json" >/dev/null
+test ! -e "$state_dir/foreign-frame.txt"
+"$binary" page close --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.target_gone' >/dev/null
 "$binary" dom query button --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and (.nodes | length >= 1)' >/dev/null
 "$binary" css inspect main --state-dir "$state_dir/cdp-state" --json \
@@ -900,10 +923,10 @@ submit_search_probe="$(date +%s%N)"
 "$binary" workflow submit-search "Agent input" "workflow-query" --by label --wait-url-contains "$submit_search_probe" --target-index 1 --state-dir "$state_dir/cdp-state" --json \
   | jq -e --arg probe "$submit_search_probe" '.ok == true and .target_index == 1 and .action == "submit_search" and .workflow.name == "submit-search" and .workflow.input_mode == "fill" and .workflow.submit == "enter" and .workflow.verified == true and .input.selector == "input#agent-input" and .input.query == "workflow-query" and .fill.filled == true and .fill.verified == true and .press.dispatched == true and .press.verified == true and .verification.kind == "url" and .verification.condition == "contains" and .verification.needle == $probe and (.verification.url | contains($probe)) and .page_state.same_target == true and .page_state.url_changed == true and (.final_target.url | contains($probe))' >/dev/null
 suggestion_probe="$(date +%s%N)"
-"$binary" eval "window.__cdpSuggestionProbe = '$suggestion_probe'; document.querySelector('#action').addEventListener('click', () => { history.pushState({}, '', '/suggestion?selected=' + window.__cdpSuggestionProbe); }, { once: true })" --state-dir "$state_dir/cdp-state" --json \
+"$binary" eval "window.__cdpSuggestionProbe = '$suggestion_probe'; document.querySelector('#agent-input').addEventListener('input', () => setTimeout(() => { const option = document.createElement('button'); option.id = 'delayed-suggestion'; option.textContent = 'Delayed suggestion'; option.onclick = () => history.pushState({}, '', '/suggestion?selected=' + window.__cdpSuggestionProbe); document.querySelector('#agent-input').after(option); }, 450), { once: true })" --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true' >/dev/null
-"$binary" workflow submit-search "Agent input" "workflow-suggestion" --by label --suggestion "Click target" --suggestion-by role --suggestion-role button --submit none --wait-url-contains "$suggestion_probe" --state-dir "$state_dir/cdp-state" --json \
-  | jq -e --arg probe "$suggestion_probe" '.ok == true and .action == "submit_search" and .workflow.name == "submit-search" and .workflow.suggestion_requested == true and .workflow.suggestion_selected == true and .workflow.submit == "none" and .suggestion.strict == true and .suggestion.matches[0].selector_hint == "button#action" and .suggestion_selector == "button#action" and .suggestion_click.clicked == true and .suggestion_click.verified == true and .verification.kind == "url" and .verification.needle == $probe and (.final_target.url | contains($probe))' >/dev/null
+"$binary" workflow submit-search "Agent input" "workflow-suggestion" --by label --suggestion "Delayed suggestion" --suggestion-by role --suggestion-role button --submit none --wait-url-contains "$suggestion_probe" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e --arg probe "$suggestion_probe" '.ok == true and .action == "submit_search" and .workflow.name == "submit-search" and .workflow.suggestion_requested == true and .workflow.suggestion_selected == true and .workflow.submit == "none" and .suggestion.strict == true and .suggestion.matches[0].selector_hint == "button#delayed-suggestion" and .suggestion_selector == "button#delayed-suggestion" and .suggestion_click.clicked == true and .suggestion_click.verified == true and .verification.kind == "url" and .verification.needle == $probe and (.final_target.url | contains($probe))' >/dev/null
 "$binary" workflow submit-search "Agent input" "workflow-load-state" --by label --submit none --wait-load-state domcontentloaded --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .workflow.name == "submit-search" and .workflow.wait_requested == true and .workflow.verified == true and .fill.filled == true and .fill.verified == true and .verification.kind == "load-state" and .verification.state == "domcontentloaded" and (.verification.ready_state == "interactive" or .verification.ready_state == "complete") and .verification.matched == true' >/dev/null
 idle_probe="$(date +%s%N)"
