@@ -985,8 +985,8 @@ func commandExamples(path string) []string {
 	examples["cdp form get"] = []string{"cdp form get 'textarea[aria-label=Output]' --json", "cdp form get 'input[name=email]' --target-index 2 --json"}
 	examples["cdp assert value"] = []string{"cdp assert value 'textarea[aria-label=Output]' expected --mode exact --target-index 2 --timeout 5s --json", "cdp assert value 'Search' expected --by label --poll 100ms --json"}
 	examples["cdp assert text"] = []string{"cdp assert text 'Saved successfully' --mode contains --target-index 2 --timeout 5s --json", "cdp assert text 'Search' 'Search' --by role --role button --poll 100ms --json"}
-	examples["cdp assert url"] = []string{"cdp assert url example.com --mode contains --target-index 2 --timeout 5s --json", "cdp assert url '^https://example\\.com/' --mode regex --poll 100ms --json"}
-	examples["cdp assert title"] = []string{"cdp assert title 'Example Domain' --mode exact --target-index 2 --timeout 5s --json", "cdp assert title Checkout --mode contains --poll 100ms --json"}
+	examples["cdp assert url"] = []string{"cdp assert url example.com --mode contains --target-index 2 --timeout 5s --json", "cdp assert url '^https://example\\.com/' --mode regex --poll 100ms --out tmp/url-assertion.json --json"}
+	examples["cdp assert title"] = []string{"cdp assert title 'Example Domain' --mode exact --target-index 2 --timeout 5s --json", "cdp assert title Checkout --mode contains --poll 100ms --out tmp/title-assertion.json --json"}
 	examples["cdp assert count"] = []string{"cdp assert count '.result-item' 10 --target-index 2 --timeout 5s --json", "cdp assert count 'Search result' 3 --by role --role listitem --poll 100ms --json"}
 	examples["cdp assert attribute"] = []string{"cdp assert attribute 'button[type=submit]' data-state ready --mode exact --target-index 2 --timeout 5s --json", "cdp assert attribute Checkout aria-expanded true --by role --role button --poll 100ms --json"}
 	examples["cdp assert class"] = []string{"cdp assert class 'button[type=submit]' primary --target-index 2 --timeout 5s --json", "cdp assert class Checkout primary --by role --role button --poll 100ms --json"}

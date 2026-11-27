@@ -858,8 +858,8 @@ func (a *app) newAssertCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "assert", Short: "Assert browser state with JSON diagnostics"}
 	cmd.AddCommand(a.newAssertValueCommand())
 	cmd.AddCommand(a.newAssertTextCommand())
-	cmd.AddCommand(a.newAssertURLCommand())
-	cmd.AddCommand(a.newAssertTitleCommand())
+	cmd.AddCommand(a.newAssertPageCommand("url", "URL"))
+	cmd.AddCommand(a.newAssertPageCommand("title", "title"))
 	cmd.AddCommand(a.newAssertCountCommand())
 	cmd.AddCommand(a.newAssertAttributeCommand())
 	cmd.AddCommand(a.newAssertClassCommand())
@@ -1219,35 +1219,22 @@ func textAssertionPendingResult(query, expected, mode string, count, attempts in
 	}
 }
 
-func (a *app) newAssertURLCommand() *cobra.Command {
-	var targetID, urlContains, titleContains, mode string
+func (a *app) newAssertPageCommand(field, label string) *cobra.Command {
+	var targetID, urlContains, titleContains, mode, outPath string
 	var poll time.Duration
-	cmd := &cobra.Command{Use: "url <expected>", Short: "Assert the current page URL with auto-retry", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertPageCommand(cmd, "url", args[0], mode, targetID, urlContains, titleContains, poll)
+	cmd := &cobra.Command{Use: field + " <expected>", Short: "Assert the current page " + label + " with auto-retry", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		return a.runAssertPageCommand(cmd, field, args[0], mode, targetID, urlContains, titleContains, poll, outPath)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().StringVar(&mode, "mode", "contains", "match mode: exact, contains, or regex")
+	cmd.Flags().StringVar(&outPath, "out", "", "write local JSON evidence with timing and mismatch metadata")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	return cmd
 }
 
-func (a *app) newAssertTitleCommand() *cobra.Command {
-	var targetID, urlContains, titleContains, mode string
-	var poll time.Duration
-	cmd := &cobra.Command{Use: "title <expected>", Short: "Assert the current page title with auto-retry", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertPageCommand(cmd, "title", args[0], mode, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().StringVar(&mode, "mode", "contains", "match mode: exact, contains, or regex")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	return cmd
-}
-
-func (a *app) runAssertPageCommand(cmd *cobra.Command, field, expected, mode, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertPageCommand(cmd *cobra.Command, field, expected, mode, targetID, urlContains, titleContains string, poll time.Duration, outPath string) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -1270,8 +1257,23 @@ func (a *app) runAssertPageCommand(cmd *cobra.Command, field, expected, mode, ta
 	finalTarget := targetWithPageAssertion(target, got)
 	report := map[string]any{"ok": got.Passed, "target": pageRow(finalTarget), "assertion": got}
 	addAssertionTargetIndexEvidence(report, targetIndex)
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := map[string]any{
+			"assertion": field, "target_id": target.TargetID, "matched": got.Passed,
+			"mode": got.Mode, "attempts": got.Attempts, "elapsed_ms": got.ElapsedMS,
+		}
+		if got.Diff != nil {
+			diff := *got.Diff
+			diff.ExpectedSnippet, diff.ActualSnippet = "", ""
+			evidence["diff"] = diff
+		}
+		if writeErr := writeAssertionEvidence(outPath, field, evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("%s assertion for %q did not pass before timeout: %v", field, expected, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, pageAssertionRemediations(field, expected, mode), report)
 		}
 		return err
@@ -2398,11 +2400,9 @@ func (a *app) runAssertAriaSnapshotCommand(cmd *cobra.Command, expected, mode, t
 	addAssertionTargetIndexEvidence(report, targetIndex)
 	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
 	if outPath != "" && (err == nil || timedOut) {
-		path := filepath.Clean(outPath)
-		if writeErr := writeAriaAssertionEvidence(path, target.TargetID, got); writeErr != nil {
-			return commandErrorWithData("artifact_write_failed", "io", writeErr.Error(), ExitInternal, nil, report)
+		if writeErr := writeAssertionEvidence(outPath, "aria-snapshot", ariaAssertionEvidence(target.TargetID, got), report); writeErr != nil {
+			return writeErr
 		}
-		report["artifact"] = map[string]any{"path": path, "type": "assert-aria-snapshot"}
 	}
 	if err != nil {
 		if timedOut {
@@ -2413,7 +2413,7 @@ func (a *app) runAssertAriaSnapshotCommand(cmd *cobra.Command, expected, mode, t
 	return a.render(ctx, "assertion passed", report)
 }
 
-func writeAriaAssertionEvidence(path, targetID string, got assertAriaSnapshotResult) error {
+func ariaAssertionEvidence(targetID string, got assertAriaSnapshotResult) map[string]any {
 	evidence := map[string]any{
 		"assertion": "aria-snapshot", "target_id": targetID, "matched": got.Passed,
 		"mode": got.Mode, "attempts": got.Attempts, "elapsed_ms": got.ElapsedMS,
@@ -2425,13 +2425,19 @@ func writeAriaAssertionEvidence(path, targetID string, got assertAriaSnapshotRes
 		diff.ExpectedLine, diff.ActualLine = "", ""
 		evidence["diff"] = diff
 	}
+	return evidence
+}
+
+func writeAssertionEvidence(outPath, field string, evidence, report map[string]any) error {
+	path := filepath.Clean(outPath)
 	data, err := json.Marshal(evidence)
+	if err == nil {
+		err = writeLocalFileAtomic(path, append(data, '\n'), 0o600)
+	}
 	if err != nil {
-		return fmt.Errorf("encode ARIA assertion evidence: %w", err)
+		return commandErrorWithData("artifact_write_failed", "io", fmt.Sprintf("write %s assertion evidence: %v", field, err), ExitInternal, nil, report)
 	}
-	if err := writeLocalFileAtomic(path, append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write ARIA assertion evidence: %w", err)
-	}
+	report["artifact"] = map[string]any{"path": path, "type": "assert-" + field}
 	return nil
 }
 

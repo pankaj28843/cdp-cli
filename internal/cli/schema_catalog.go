@@ -1912,6 +1912,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the assertion passed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata updated with the final observed URL and title."},
 				{Name: "assertion", Type: "assert_page_result", Required: true, Description: "Field name, expected URL, actual URL, optional diff for failed string matches, match mode, pass/fail status, final URL/title evidence, attempts, elapsed_ms, and poll_interval."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Local evidence written with --out. Contains timing and mismatch metadata."},
 			},
 		},
 		"assert-title": {
@@ -1921,6 +1922,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the assertion passed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata updated with the final observed URL and title."},
 				{Name: "assertion", Type: "assert_page_result", Required: true, Description: "Field name, expected title, actual title, optional diff for failed string matches, match mode, pass/fail status, final URL/title evidence, attempts, elapsed_ms, and poll_interval."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Local evidence written with --out. Contains timing and mismatch metadata."},
 			},
 		},
 		"assert-count": {

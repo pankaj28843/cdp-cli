@@ -507,12 +507,18 @@ stop_state_index_report="$state_dir/stop-state-target-index.json"
 jq -e --arg id "$stop_state_target_id" --argjson index "$stop_state_target_index" '.ok == true and .status == "blocked" and .stop_state == "login_required" and .target.id == $id and .target_index == $index and .input.text_present == true and (.input.text_bytes > 0) and (.target | has("text") | not)' "$stop_state_index_report" >/dev/null
 "$binary" open "$app_url" --reuse --url-contains "$app_url" --state-dir "$state_dir/cdp-state" --json \
   | jq -e --arg url "$app_url" '.ok == true and .reused == true and .created == false and (.page.url | contains($url))' >/dev/null
-"$binary" assert url "$app_url" --mode contains --state-dir "$state_dir/cdp-state" --timeout 2s --poll 100ms --json \
+"$binary" assert url "$app_url" --mode contains --state-dir "$state_dir/cdp-state" --timeout 2s --poll 100ms --out "$state_dir/url-assertion.json" --json \
   | jq -e --arg url "$app_url" '.ok == true and .assertion.field == "url" and .assertion.passed == true and (.assertion.actual | contains($url)) and (.assertion.url | contains($url)) and .assertion.title == "cdp-cli demo app" and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and (.target.url | contains($url))' >/dev/null
+jq -e '.assertion == "url" and .matched and .attempts > 0 and (has("actual") or has("expected") or has("url") or has("title") | not)' "$state_dir/url-assertion.json" >/dev/null
 "$binary" wait url "$app_url" --mode contains --state-dir "$state_dir/cdp-state" --timeout 2s --poll 100ms --json \
   | jq -e --arg url "$app_url" '.ok == true and .wait.kind == "url" and .wait.condition == "contains" and .wait.matched == true and .wait.needle == $url and (.wait.url | contains($url)) and .wait.title == "cdp-cli demo app" and .wait.poll_interval == "100ms" and .wait.evidence.condition == "contains" and (.target.url | contains($url))' >/dev/null
 "$binary" assert title "cdp-cli demo app" --mode exact --state-dir "$state_dir/cdp-state" --timeout 2s --poll 100ms --json \
   | jq -e --arg url "$app_url" '.ok == true and .assertion.field == "title" and .assertion.passed == true and .assertion.actual == "cdp-cli demo app" and .assertion.title == "cdp-cli demo app" and (.assertion.url | contains($url)) and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .target.title == "cdp-cli demo app"' >/dev/null
+title_status=0
+"$binary" assert title 'Absent synthetic title' --mode exact --state-dir "$state_dir/cdp-state" --timeout 500ms --poll 100ms --out "$state_dir/title-assertion.json" --json >"$state_dir/title-assertion-result.json" || title_status=$?
+test "$title_status" -eq 5
+jq -e --arg path "$state_dir/title-assertion.json" '.code == "timeout" and .data.artifact.path == $path and .data.artifact.type == "assert-title"' "$state_dir/title-assertion-result.json" >/dev/null
+jq -e '.assertion == "title" and (.matched | not) and .attempts > 0 and (.diff | has("expected_length") and (has("expected_snippet") or has("actual_snippet") | not))' "$state_dir/title-assertion.json" >/dev/null
 "$binary" emulate timezone --timezone-id UTC --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .emulation.timezone.timezone_id == "UTC" and .emulation.timezone.observed_timezone == "UTC" and .emulation.timezone.verified == true and (.emulation.cleanup_command | contains("cdp emulate clear"))' >/dev/null
 "$binary" emulate locale --locale de-DE --state-dir "$state_dir/cdp-state" --json \
