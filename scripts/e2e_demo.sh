@@ -876,6 +876,22 @@ frame_eval '(() => { const field = document.querySelector("#owned-fill"); field.
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .clear.cleared' >/dev/null
 frame_eval 'document.activeElement.id === "owned-fill" && document.activeElement.value === ""' | jq -e '.result.result.value' >/dev/null
 "$binary" eval 'document.querySelector("#owned-fill").value === "untouched"' --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
+frame_keys='(() => { const field = document.querySelector("#owned-fill"); field.onkeydown = event => field.dataset.keys = (field.dataset.keys || "") + event.key + ":" + event.isTrusted + ";"; return true; })()'
+frame_eval "$frame_keys" | jq -e '.result.result.value' >/dev/null
+"$binary" eval "$frame_keys" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
+"$binary" focus '#owned-fill' --target "$frame_parent" --state-dir "$frame_state" --json >/dev/null
+if "$binary" press ArrowUp --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json >"$state_dir/frame-unfocused-press.json"; then
+  exit 1
+fi
+jq -e '.code == "input_target_not_focused"' "$state_dir/frame-unfocused-press.json" >/dev/null
+"$binary" press ArrowDown 'Owned field' --by label --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e '.ok and .press.trial and (.press.dispatched | not)' >/dev/null
+"$binary" press ArrowDown 'Owned field' --by label --wait-selector '[data-keys="ArrowDown:true;"]' --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .press.dispatched and .verification.matched' >/dev/null
+"$binary" press ArrowUp --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json | jq -e '.ok and .press.dispatched' >/dev/null
+"$binary" press k '#owned-fill' --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json | jq -e '.ok and .press.dispatched' >/dev/null
+frame_eval 'document.querySelector("#owned-fill").dataset.keys === "ArrowDown:true;ArrowUp:true;k:false;"' | jq -e '.result.result.value' >/dev/null
+"$binary" eval 'document.querySelector("#owned-fill").dataset.keys === undefined' --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
 frame_eval 'const control = document.createElement("button"); control.dataset.testid = "owned-scroll"; control.style.marginTop = "150vh"; document.body.append(control); true' | jq -e '.result.result.value' >/dev/null
 "$binary" scroll owned-scroll --by test-id --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
   | jq -e '.ok and .scroll.trial and (.scroll.after.in_viewport | not)' >/dev/null

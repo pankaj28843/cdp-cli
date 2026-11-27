@@ -1630,6 +1630,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when press command completed and any requested verification matched, or --trial target evidence passed."},
 				{Name: "action", Type: "string", Required: true, Description: "Action name: pressed, trial, or blocked inside actionability_failed error data."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame ID supplied through --frame."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "press", Type: "press_result", Required: true, Description: "Selector, key name, matched count, trial flag, dispatch status, and optional verification boolean."},
 				{Name: "actionability", Type: "actionability_result", Required: false, Description: "Locator/selector target evidence for press. Playwright locator.press does not require visible/stable/enabled/editable checks, so only attachment is required."},

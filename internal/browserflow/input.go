@@ -101,7 +101,7 @@ func pressKey(ctx context.Context, session *cdp.PageSession, selector, key, text
 		return DispatchOutcome{Dispatch: DispatchNotPerformed}, fmt.Errorf("page session is required")
 	}
 	if selector = strings.TrimSpace(selector); selector != "" {
-		if err := focusPressSelector(ctx, session, selector); err != nil {
+		if _, err := FocusKeyTarget(ctx, session, 0, selector); err != nil {
 			return DispatchOutcome{Dispatch: DispatchNotPerformed}, err
 		}
 	}
@@ -129,13 +129,25 @@ func pressKey(ctx context.Context, session *cdp.PageSession, selector, key, text
 	return DispatchOutcome{Dispatch: DispatchPerformed, RawInputAttempted: true}, nil
 }
 
-func focusPressSelector(ctx context.Context, session *cdp.PageSession, selector string) error {
+// FocusKeyTarget proves focus in the selected document before browser key input.
+func FocusKeyTarget(ctx context.Context, session *cdp.PageSession, contextID int, selector string) (KeyFocus, error) {
+	var result KeyFocus
 	encodedSelector, err := json.Marshal(selector)
 	if err != nil {
-		return fmt.Errorf("encode selector")
+		return result, fmt.Errorf("encode selector")
 	}
 	focusExpression := fmt.Sprintf(`(() => {
 	  const selector = %s;
+	  const inFrame = %t;
+	  const evidence = target => ({
+	    target_found: !!target,
+	    focused: !!target && document.activeElement === target &&
+	      (!inFrame || (document.hasFocus() && !target.matches("iframe, frame, object, embed"))),
+	    url: location.href, title: document.title,
+	  });
+	  if (!selector) {
+	    return evidence(document.activeElement);
+	  }
 	  let elements;
 	  try {
 	    elements = Array.from(document.querySelectorAll(selector));
@@ -147,23 +159,26 @@ func focusPressSelector(ctx context.Context, session *cdp.PageSession, selector 
 	  }
 	  const target = elements[0];
 	  target.focus();
-	  return {target_found: true, focused: document.activeElement === target};
-	})()`, encodedSelector)
-	evaluated, err := session.Evaluate(ctx, focusExpression, true)
+	  return evidence(target);
+	})()`, encodedSelector, contextID != 0)
+	evaluated, err := session.EvaluateInContext(ctx, focusExpression, true, contextID)
 	if err != nil || evaluated.Exception != nil || len(evaluated.Object.Value) == 0 {
-		return fmt.Errorf("exact selector could not be focused before key dispatch")
-	}
-	var result struct {
-		TargetFound bool `json:"target_found"`
-		Focused     bool `json:"focused"`
+		return result, fmt.Errorf("exact selector could not be focused before key dispatch")
 	}
 	if err := json.Unmarshal(evaluated.Object.Value, &result); err != nil {
-		return fmt.Errorf("exact selector focus could not be verified before key dispatch")
+		return result, fmt.Errorf("exact selector focus could not be verified before key dispatch")
 	}
 	if !result.TargetFound || !result.Focused {
-		return fmt.Errorf("exact selector was not focused before key dispatch")
+		return result, fmt.Errorf("exact selector was not focused before key dispatch")
 	}
-	return nil
+	return result, nil
+}
+
+type KeyFocus struct {
+	TargetFound bool   `json:"target_found"`
+	Focused     bool   `json:"focused"`
+	URL         string `json:"url"`
+	Title       string `json:"title"`
 }
 
 // ClickPoint dispatches one logical raw-input mouse click at an already

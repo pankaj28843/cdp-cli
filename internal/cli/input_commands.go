@@ -1937,7 +1937,7 @@ func parseNavigationKey(input string) (string, int, int, error) {
 }
 
 func (a *app) newPressCommand() *cobra.Command {
-	var targetID string
+	var targetID, frameID string
 	var urlContains string
 	var titleContains string
 	var selector string
@@ -1952,7 +1952,7 @@ func (a *app) newPressCommand() *cobra.Command {
 		Use:     "press <key> [selector-or-locator]",
 		Short:   "Press a key on the focused element or a resolved selector/locator",
 		Long:    "Press a key on the focused element or a resolved selector/locator. Arrow keys, Home, End, PageUp, PageDown, and Escape use browser input and support Alt, Control (Ctrl), Meta, and Shift.",
-		Example: "cdp press Control+Shift+End --selector '#editor' --json",
+		Example: "cdp press Control+Shift+End --selector '#editor' --json\n  cdp press Enter '#control' --target <page-id> --frame <frame-id> --json",
 		Args:    cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nativeKey, virtualKey, modifiers, err := parseNavigationKey(args[0])
@@ -2005,169 +2005,164 @@ func (a *app) newPressCommand() *cobra.Command {
 				return commandError("usage", "usage", "--trial does not dispatch key events, so it cannot use press wait flags", ExitUsage, []string{"cdp press Enter 'Search' --by label --wait-url-contains /results --json"})
 			}
 
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, nil)
+			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
 
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
+			defer root.Close(ctx)
+			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				resolvedSelector := query
+				var locator *locatorFindResult
+				if query != "" {
+					resolvedSelector, locator, err = resolveActionSelectorInContext(ctx, session, contextID, query, locatorOpts, "press")
+					if err != nil {
+						return err
+					}
+				}
 
-			resolvedSelector := query
-			var locator *locatorFindResult
-			if query != "" {
-				resolvedSelector, locator, err = resolveActionSelector(ctx, session, query, locatorOpts, "press")
-				if err != nil {
-					return err
+				report := map[string]any{"target": pageRow(target)}
+				if locator != nil {
+					report["locator"] = locator
 				}
-			}
+				if frameID != "" {
+					report["frame_id"] = frameID
+				}
+				addInputTargetIndexEvidence(report, targetIndex)
+				if resolvedSelector != "" {
+					checks, err := evaluateActionabilityInContext(ctx, session, contextID, resolvedSelector, "press", "")
+					if err != nil {
+						return err
+					}
+					prepareActionability(&checks, "press", trial, false)
+					report["actionability"], report["resolved_selector"] = checks, resolvedSelector
+					if trial || !checks.Actionable {
+						result := pressResult{
+							URL: checks.URL, Title: checks.Title, Selector: resolvedSelector,
+							Key: args[0], Count: checks.Count, Trial: trial,
+						}
+						action := "blocked"
+						if trial {
+							action = "trial"
+						}
+						report["ok"], report["action"], report["press"] = checks.Actionable, action, result
+						if !checks.Actionable {
+							return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("press", resolvedSelector, checks), ExitCheckFailed, actionabilityRemediations("press", query, resolvedSelector, locatorOpts), report)
+						}
+						return a.render(ctx, fmt.Sprintf("press-trial\t%s\t%q", target.TargetID, result.Key), report)
+					}
+				}
+				if frameID != "" {
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+				}
 
-			var actionability *actionabilityResult
-			if resolvedSelector != "" {
-				checks, err := evaluateActionability(ctx, session, resolvedSelector, "press")
-				if err != nil {
-					return err
+				var result pressResult
+				if strings.EqualFold(strings.TrimSpace(args[0]), "Enter") {
+					nativeKey, virtualKey = "Enter", 13
 				}
-				prepareActionability(&checks, "press", trial, false)
-				actionability = &checks
-				if !checks.Actionable {
-					result := pressResult{
-						URL:        checks.URL,
-						Title:      checks.Title,
-						Selector:   resolvedSelector,
-						Key:        args[0],
-						Count:      checks.Count,
-						Dispatched: false,
-						Trial:      trial,
+				if nativeKey != "" {
+					var err error
+					dispatchSelector := resolvedSelector
+					var focus browserflow.KeyFocus
+					if frameID != "" {
+						focus, err = browserflow.FocusKeyTarget(ctx, session, contextID, resolvedSelector)
+						if err != nil {
+							return commandErrorWithData("input_target_not_focused", "check_failed", err.Error(), ExitCheckFailed, nil, report)
+						}
+						dispatchSelector = ""
 					}
-					report := map[string]any{
-						"ok":                false,
-						"action":            "trial",
-						"target":            pageRow(target),
-						"press":             result,
-						"actionability":     checks,
-						"resolved_selector": resolvedSelector,
+					result, err = nativePress(ctx, root, target, dispatchSelector, args[0], nativeKey, virtualKey, modifiers)
+					if err != nil {
+						return err
 					}
-					if locator != nil {
-						report["locator"] = locator
+					result.Selector = resolvedSelector
+					if frameID != "" {
+						result.URL, result.Title = focus.URL, focus.Title
 					}
-					addInputTargetIndexEvidence(report, targetIndex)
-					if !trial {
-						report["action"] = "blocked"
+				} else {
+					if err := evaluateJSONValueInContext(ctx, session, contextID, pressExpression(args[0], resolvedSelector), "press", &result); err != nil {
+						return err
 					}
-					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("press", resolvedSelector, checks), ExitCheckFailed, actionabilityRemediations("press", query, resolvedSelector, locatorOpts), report)
-				}
-				if trial {
-					result := pressResult{
-						URL:        checks.URL,
-						Title:      checks.Title,
-						Selector:   resolvedSelector,
-						Key:        args[0],
-						Count:      checks.Count,
-						Dispatched: false,
-						Trial:      true,
+					if result.Error != nil {
+						return commandError(
+							"invalid_selector",
+							"usage",
+							fmt.Sprintf("press %q: %s", args[0], result.Error.Message),
+							ExitUsage,
+							[]string{"cdp press Enter --selector 'input[name=\"q\"]' --json"},
+						)
 					}
-					report := map[string]any{
-						"ok":                true,
-						"action":            "trial",
-						"target":            pageRow(target),
-						"press":             result,
-						"actionability":     checks,
-						"resolved_selector": resolvedSelector,
-					}
-					if locator != nil {
-						report["locator"] = locator
-					}
-					addInputTargetIndexEvidence(report, targetIndex)
-					return a.render(ctx, fmt.Sprintf("press-trial\t%s\t%q", target.TargetID, result.Key), report)
-				}
-			}
-
-			var result pressResult
-			if strings.EqualFold(strings.TrimSpace(args[0]), "Enter") {
-				nativeKey, virtualKey = "Enter", 13
-			}
-			if nativeKey != "" {
-				var err error
-				result, err = nativePress(ctx, session, target, resolvedSelector, args[0], nativeKey, virtualKey, modifiers)
-				if err != nil {
-					return err
-				}
-			} else {
-				if err := evaluateJSONValue(ctx, session, pressExpression(args[0], resolvedSelector), "press", &result); err != nil {
-					return err
-				}
-				if result.Error != nil {
-					return commandError(
-						"invalid_selector",
-						"usage",
-						fmt.Sprintf("press %q: %s", args[0], result.Error.Message),
-						ExitUsage,
-						[]string{"cdp press Enter --selector 'input[name=\"q\"]' --json"},
-					)
-				}
-				if !result.Dispatched {
-					return commandError(
-						"invalid_selector",
-						"usage",
-						fmt.Sprintf("no target found for keypress %q", args[0]),
-						ExitUsage,
-						[]string{"cdp press Enter --selector 'body' --json"},
-					)
-				}
-			}
-			verified := true
-			var verification *waitResult
-			if stateWaitCount > 0 {
-				wait, err := waitForActionVerification(ctx, session, poll, actionWaitCriteria{
-					Text:        waitText,
-					Selector:    waitSelector,
-					URL:         waitURL,
-					URLContains: waitURLContains,
-				})
-				if err != nil {
-					return err
-				}
-				verified = wait.Matched
-				result.Verified = &verified
-				verification = &wait
-				if wait.Kind == "url" && strings.TrimSpace(wait.URL) != "" {
-					result.URL = wait.URL
-					result.Title = wait.Title
-					target.URL = wait.URL
-					if strings.TrimSpace(wait.Title) != "" {
-						target.Title = wait.Title
+					if !result.Dispatched {
+						return commandError(
+							"invalid_selector",
+							"usage",
+							fmt.Sprintf("no target found for keypress %q", args[0]),
+							ExitUsage,
+							[]string{"cdp press Enter --selector 'body' --json"},
+						)
 					}
 				}
+				verified := true
+				var verification *waitResult
+				if stateWaitCount > 0 {
+					criteria := actionWaitCriteria{
+						Text:        waitText,
+						Selector:    waitSelector,
+						URL:         waitURL,
+						URLContains: waitURLContains,
+					}
+					var wait waitResult
+					var err error
+					if frameID == "" {
+						wait, err = waitForActionVerification(ctx, session, poll, criteria)
+					} else {
+						wait, err = waitForFrameActionVerification(ctx, client, root, target.TargetID, frameID, poll, criteria)
+					}
+					if err != nil {
+						return err
+					}
+					verified = wait.Matched
+					result.Verified = &verified
+					verification = &wait
+					if wait.Kind == "url" && strings.TrimSpace(wait.URL) != "" {
+						result.URL = wait.URL
+						result.Title = wait.Title
+						if frameID == "" {
+							target.URL = wait.URL
+							if strings.TrimSpace(wait.Title) != "" {
+								target.Title = wait.Title
+							}
+							report["target"] = pageRow(target)
+						}
+					}
+				}
+				report["ok"], report["action"], report["press"] = verified, "pressed", result
+				if verification != nil {
+					report["verification"] = verification
+				}
+				human := fmt.Sprintf("pressed\t%s\t%q", target.TargetID, result.Key)
+				if !verified {
+					human = fmt.Sprintf("press-unverified\t%s\t%q", target.TargetID, result.Key)
+				}
+				return a.render(ctx, human, report)
 			}
-			report := map[string]any{
-				"ok":     verified,
-				"action": "pressed",
-				"target": pageRow(target),
-				"press":  result,
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, run)
 			}
-			if verification != nil {
-				report["verification"] = verification
-			}
-			if actionability != nil {
-				report["actionability"] = actionability
-				report["resolved_selector"] = resolvedSelector
-			}
-			if locator != nil {
-				report["locator"] = locator
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			human := fmt.Sprintf("pressed\t%s\t%q", target.TargetID, result.Key)
-			if !verified {
-				human = fmt.Sprintf("press-unverified\t%s\t%q", target.TargetID, result.Key)
-			}
-			return a.render(ctx, human, report)
+			return run(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	cmd.Flags().StringVar(&selector, "selector", "", "optional selector to focus before pressing the key")
 	addLocatorActionFlags(cmd, &locatorOpts)
