@@ -347,15 +347,16 @@ func (a *app) runBrowserProfileSeed(ctx context.Context, opts browserProfileSeed
 }
 
 func prepareManagedProfileWithAgeGate(stateDir, strategy string, now time.Time, ifOlderThan time.Duration) (browser.ManagedMetadata, bool, int64, error) {
-	if ifOlderThan <= 0 {
-		metadata, err := browser.PrepareManagedProfileWithStrategy(stateDir, strategy, now)
-		return metadata, false, 0, err
-	}
-	if metadata, skipped, age, err := recentManagedProfileSeed(stateDir, strategy, now, ifOlderThan); err != nil || skipped {
-		return metadata, skipped, age, err
+	var age int64
+	if ifOlderThan > 0 {
+		existing, skipped, seedAge, err := recentManagedProfileSeed(stateDir, strategy, now, ifOlderThan)
+		if err != nil || skipped {
+			return existing, skipped, seedAge, err
+		}
+		age = seedAge
 	}
 	metadata, err := browser.PrepareManagedProfileWithStrategy(stateDir, strategy, now)
-	return metadata, false, 0, err
+	return metadata, false, age, err
 }
 
 func recentManagedProfileSeed(stateDir, strategy string, now time.Time, ifOlderThan time.Duration) (browser.ManagedMetadata, bool, int64, error) {
@@ -366,8 +367,8 @@ func recentManagedProfileSeed(stateDir, strategy string, now time.Time, ifOlderT
 	if ok && browser.NormalizeProfileSeedStrategy(metadata.ProfileSeedStrategy) == strategy {
 		if lastSeededAt, err := time.Parse(time.RFC3339, metadata.LastSeededAt); err == nil {
 			age := now.Sub(lastSeededAt)
-			if age >= 0 && age < ifOlderThan {
-				return metadata, true, int64(age.Seconds()), nil
+			if age >= 0 {
+				return metadata, age < ifOlderThan, int64(age.Seconds()), nil
 			}
 		}
 	}

@@ -844,7 +844,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "metadata_perm", Type: "string", Required: false, Description: "Octal permission bits for managed metadata when present."},
 				{Name: "seed_strategy", Type: "string", Required: true, Description: "Profile seed strategy: managed or explicit full-state copy-default."},
 				{Name: "seed_action", Type: "string", Required: false, Description: "Whether the seed command seeded, skipped because --if-older-than found a recent matching seed, or skipped because resource or managed-process preflight blocked heavy work."},
-				{Name: "seed_age_seconds", Type: "number", Required: false, Description: "Age of the existing matching seed when --if-older-than skipped reseeding."},
+				{Name: "seed_age_seconds", Type: "number", Required: false, Description: "Age of the existing matching seed when --if-older-than evaluated freshness."},
 				{Name: "seed_interval_seconds", Type: "number", Required: false, Description: "Configured minimum age from --if-older-than before reseeding."},
 				{Name: "last_seeded_at", Type: "string", Required: false, Description: "Last managed profile seed timestamp when recorded."},
 				{Name: "last_launch_at", Type: "string", Required: false, Description: "Last managed browser launch timestamp when recorded."},

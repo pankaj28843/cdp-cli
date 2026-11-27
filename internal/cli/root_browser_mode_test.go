@@ -766,6 +766,7 @@ func TestBrowserProfileSeedIfOlderThanReseedsStaleCopyDefault(t *testing.T) {
 		OK                  bool   `json:"ok"`
 		SeedAction          string `json:"seed_action"`
 		SeedStrategy        string `json:"seed_strategy"`
+		SeedAgeSeconds      int64  `json:"seed_age_seconds"`
 		SeedIntervalSeconds int64  `json:"seed_interval_seconds"`
 		ManagedBrowser      struct {
 			ProfileSeedStrategy  string `json:"profile_seed_strategy"`
@@ -775,7 +776,7 @@ func TestBrowserProfileSeedIfOlderThanReseedsStaleCopyDefault(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("stale age-gated seed output is invalid JSON: %v; output=%s", err, out.String())
 	}
-	if !got.OK || got.SeedAction != "seeded" || got.SeedStrategy != "copy-default" || got.SeedIntervalSeconds != int64((6*time.Hour).Seconds()) || got.ManagedBrowser.ProfileSeedStrategy != "copy-default" || !got.ManagedBrowser.DefaultProfileCopied {
+	if !got.OK || got.SeedAction != "seeded" || got.SeedStrategy != "copy-default" || got.SeedAgeSeconds < int64((7*time.Hour).Seconds()) || got.SeedIntervalSeconds != int64((6*time.Hour).Seconds()) || got.ManagedBrowser.ProfileSeedStrategy != "copy-default" || !got.ManagedBrowser.DefaultProfileCopied {
 		t.Fatalf("stale age-gated seed = %+v, want reseeded copy-default", got)
 	}
 	if content := readBrowserModeTestFile(t, filepath.Join(stateDir, "browser", "headless-profile", "Default", "Cookies")); content != "fresh-cookie-db" {

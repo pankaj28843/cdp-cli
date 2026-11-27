@@ -817,7 +817,7 @@ func headlessSecurityCommands() []string {
 	return []string{
 		"cdp --browser-mode headless browser profile status --json",
 		"cdp --browser-mode headless browser profile seed --strategy managed --json",
-		"cdp --browser-mode headless browser profile seed --strategy copy-default --json",
+		"cdp --browser-mode headless browser profile seed --strategy copy-default --if-older-than 6h --json",
 		"cdp --browser-mode headless daemon status --json",
 		"cdp --browser-mode headless daemon keepalive --repair --json",
 	}

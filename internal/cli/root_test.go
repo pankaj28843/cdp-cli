@@ -1500,6 +1500,9 @@ func TestDoctorHeadlessSecurityPendingJSON(t *testing.T) {
 	if got.Checks[0].Details.ProfileExists || got.Checks[0].Details.MetadataExists || len(got.Checks[0].Commands) == 0 {
 		t.Fatalf("headless security details = %+v commands=%+v, want missing profile with remediation", got.Checks[0].Details, got.Checks[0].Commands)
 	}
+	if !containsString(got.Checks[0].Commands, "cdp --browser-mode headless browser profile seed --strategy copy-default --if-older-than 6h --json") {
+		t.Fatalf("headless security remediation = %v, want age-gated copy-default seed", got.Checks[0].Commands)
+	}
 }
 
 func TestDoctorHeadlessSecurityPassesForManagedStateJSON(t *testing.T) {
