@@ -1074,7 +1074,11 @@ func (a *app) newEmulateViewportCommand() *cobra.Command {
 			if err := execSessionJSON(ctx, session, "Emulation.setDeviceMetricsOverride", params, nil); err != nil {
 				return commandError("connection_failed", "connection", fmt.Sprintf("emulate viewport: %v", err), ExitConnection, []string{"cdp protocol describe Emulation.setDeviceMetricsOverride --json"})
 			}
-			report := map[string]any{"ok": true, "target": pageRow(target), "emulation": map[string]any{"viewport": params, "preset": normalizedPreset, "cleanup_command": fmt.Sprintf("cdp emulate clear --target %s --json", target.TargetID)}}
+			observed, err := observeViewport(ctx, session)
+			if err != nil {
+				return err
+			}
+			report := map[string]any{"ok": true, "target": pageRow(target), "emulation": map[string]any{"viewport": params, "observed": observed, "preset": normalizedPreset, "cleanup_command": fmt.Sprintf("cdp emulate clear --target %s --json", target.TargetID)}}
 			addInputTargetIndexEvidence(report, targetIndex)
 			return a.render(ctx, fmt.Sprintf("viewport\t%dx%d", width, height), report)
 		},

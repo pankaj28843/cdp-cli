@@ -2155,7 +2155,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when screenshot capture completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata, including a page selected by --target-index."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
-				{Name: "screenshot", Type: "artifact", Required: true, Description: "Path, byte count, format, capture mode, optional viewport preset metadata, tile manifest metadata, element clip, crop, and navigation metadata."},
+				{Name: "screenshot", Type: "artifact", Required: true, Description: "Path, byte count, format, capture mode, optional requested and observed viewport metrics, decoded PNG or JPEG raster dimensions, tile manifest metadata, element clip, crop, and navigation metadata."},
 				{Name: "render", Type: "object", Required: false, Description: "HTML render source URL, viewport, serve mode, and wait metadata for screenshot render."},
 				{Name: "cleanup", Type: "object", Required: false, Description: "Metadata-only bounded cleanup evidence for the workflow-owned screenshot-render page; closed is reported only after target_gone, and cleanup failures preserve the primary error."},
 				{Name: "artifacts", Type: "array<artifact>", Required: true, Description: "Artifact references for agent workflows."},
@@ -3260,7 +3260,7 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 	}
 	for _, schema := range []schemaInfo{
-		emulationCommandSchema("emulate-viewport", "Viewport emulation result for a page target.", "Contains viewport width, height, device scale factor, mobile mode, preset, and cleanup command."),
+		emulationCommandSchema("emulate-viewport", "Viewport emulation result for a page target.", "Contains requested viewport dimensions and device scale factor, mobile mode, same-session observed dimensions, device pixel ratio and scroll position, preset, and cleanup command."),
 		emulationCommandSchema("emulate-clear", "Cleared emulation result for a page target.", "Contains cleared flag and the list of best-effort overrides cleared."),
 		emulationCommandSchema("emulate-media", "Media-feature emulation result for a page target.", "Contains the applied media feature rows."),
 		emulationCommandSchema("emulate-color-scheme", "Prefers-color-scheme emulation result for a page target.", "Contains color scheme, media features, optional observed scheme, verification, and cleanup command."),

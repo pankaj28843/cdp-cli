@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strings"
+
+	"github.com/pankaj28843/cdp-cli/internal/cdp"
 )
 
 type responsiveViewport struct {
@@ -11,6 +14,27 @@ type responsiveViewport struct {
 	Height            int
 	DeviceScaleFactor float64
 	Mobile            bool
+}
+
+type viewportObservation struct {
+	InnerWidth       int     `json:"inner_width"`
+	InnerHeight      int     `json:"inner_height"`
+	DevicePixelRatio float64 `json:"device_pixel_ratio"`
+	ScrollX          float64 `json:"scroll_x"`
+	ScrollY          float64 `json:"scroll_y"`
+}
+
+func observeViewport(ctx context.Context, session *cdp.PageSession) (viewportObservation, error) {
+	const expression = `({
+		inner_width: window.innerWidth,
+		inner_height: window.innerHeight,
+		device_pixel_ratio: window.devicePixelRatio,
+		scroll_x: window.scrollX,
+		scroll_y: window.scrollY
+	})`
+	var observed viewportObservation
+	err := evaluateJSONValue(ctx, session, expression, "observe viewport", &observed)
+	return observed, err
 }
 
 func knownViewportPreset(name string) (responsiveViewport, bool) {

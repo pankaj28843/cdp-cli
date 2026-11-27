@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	_ "image/jpeg"
 	"image/png"
 	"math"
 	"net"
@@ -228,6 +229,9 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 	var tileHeight int
 	var tileMax int
 	var preset string
+	var width, height int
+	var dpr float64
+	var mobile bool
 	var element string
 	var crop bool
 	var cropPadding int
@@ -296,10 +300,20 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 			if crop && normalizedFormat != "png" {
 				return commandError("usage", "usage", "--crop is currently supported only for png screenshots", ExitUsage, []string{"cdp screenshot --format png --out tmp/page.png --crop --json"})
 			}
-			var selectedPreset responsiveViewport
-			if strings.TrimSpace(preset) != "" {
+			var viewport responsiveViewport
+			customViewport := cmd.Flags().Changed("width") || cmd.Flags().Changed("height") ||
+				cmd.Flags().Changed("dpr") || cmd.Flags().Changed("mobile")
+			preset = strings.TrimSpace(preset)
+			hasViewport := customViewport || preset != ""
+			switch {
+			case customViewport:
+				if preset != "" || width <= 0 || height <= 0 || dpr <= 0 || math.IsNaN(dpr) || math.IsInf(dpr, 0) {
+					return commandError("invalid_viewport", "usage", "custom screenshot viewport requires positive --width, --height, and --dpr without --preset", ExitUsage, []string{"cdp screenshot --width 390 --height 650 --dpr 3 --out tmp/page.png --json"})
+				}
+				viewport = responsiveViewport{Width: width, Height: height, DeviceScaleFactor: dpr, Mobile: mobile}
+			case preset != "":
 				var ok bool
-				selectedPreset, ok = knownViewportPreset(preset)
+				viewport, ok = knownViewportPreset(preset)
 				if !ok {
 					return commandError("usage", "usage", "unknown screenshot preset", ExitUsage, []string{"cdp screenshot --preset mobile --out tmp/page.png --json"})
 				}
@@ -311,12 +325,16 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 			}
 			defer session.Close(ctx)
 
-			if strings.TrimSpace(preset) != "" {
-				params := viewportPresetParams(selectedPreset)
+			if hasViewport {
+				params := viewportPresetParams(viewport)
 				if err := execSessionJSON(ctx, session, "Emulation.setDeviceMetricsOverride", params, nil); err != nil {
 					return commandError("connection_failed", "connection", fmt.Sprintf("emulate screenshot viewport: %v", err), ExitConnection, []string{"cdp protocol describe Emulation.setDeviceMetricsOverride --json"})
 				}
-				defer execSessionJSON(context.Background(), session, "Emulation.clearDeviceMetricsOverride", map[string]any{}, nil)
+				defer func() {
+					cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+					defer cancel()
+					_ = execSessionJSON(cleanupCtx, session, "Emulation.clearDeviceMetricsOverride", map[string]any{}, nil)
+				}()
 			}
 
 			if strings.TrimSpace(navigateURL) != "" {
@@ -340,8 +358,23 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 					return err
 				}
 			}
+			var viewportReport map[string]any
+			if hasViewport {
+				observed, err := observeViewport(ctx, session)
+				if err != nil {
+					return err
+				}
+				viewportReport = map[string]any{
+					"width": viewport.Width, "height": viewport.Height,
+					"device_scale_factor": viewport.DeviceScaleFactor, "mobile": viewport.Mobile,
+					"observed": observed,
+				}
+				if preset != "" {
+					viewportReport["preset"] = viewport.Name
+				}
+			}
 			if tileFullPage {
-				return a.captureTiledScreenshot(ctx, session, target, targetIndex, normalizedFormat, quality, outDir, tileHeight, tileMax, selectedPreset, strings.TrimSpace(preset) != "", navigateURL, wait)
+				return a.captureTiledScreenshot(ctx, session, target, targetIndex, normalizedFormat, quality, outDir, tileHeight, tileMax, viewportReport, navigateURL, wait)
 			}
 			shot, err := session.CaptureScreenshot(ctx, cdp.ScreenshotOptions{
 				Format:   normalizedFormat,
@@ -379,13 +412,10 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 			if quality > 0 {
 				screenshot["quality"] = quality
 			}
-			if strings.TrimSpace(preset) != "" {
-				screenshot["viewport"] = map[string]any{
-					"preset":              selectedPreset.Name,
-					"width":               selectedPreset.Width,
-					"height":              selectedPreset.Height,
-					"device_scale_factor": selectedPreset.DeviceScaleFactor,
-					"mobile":              selectedPreset.Mobile,
+			if viewportReport != nil {
+				screenshot["viewport"] = viewportReport
+				if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+					screenshot["raster"] = map[string]int{"width": config.Width, "height": config.Height}
 				}
 			}
 			if strings.TrimSpace(element) != "" {
@@ -426,6 +456,10 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 	cmd.Flags().IntVar(&tileHeight, "tile-height", 0, "CSS pixel tile height for --tile-full-page; 0 uses the current viewport height")
 	cmd.Flags().IntVar(&tileMax, "tile-max", 50, "maximum number of tiles allowed for --tile-full-page")
 	cmd.Flags().StringVar(&preset, "preset", "", "viewport preset before capture: desktop, laptop, tablet, mobile, iphone-12")
+	cmd.Flags().IntVar(&width, "width", 0, "custom viewport width in CSS pixels")
+	cmd.Flags().IntVar(&height, "height", 0, "custom viewport height in CSS pixels")
+	cmd.Flags().Float64Var(&dpr, "dpr", 1, "custom viewport device pixel ratio")
+	cmd.Flags().BoolVar(&mobile, "mobile", false, "enable mobile metrics for a custom viewport")
 	cmd.Flags().StringVar(&element, "element", "", "CSS selector whose first element bounding box is used as the screenshot clip")
 	cmd.Flags().BoolVar(&crop, "crop", false, "auto-crop white transparent margins from png screenshots")
 	cmd.Flags().IntVar(&cropPadding, "crop-padding", 10, "padding in pixels to keep around --crop content")
@@ -435,7 +469,7 @@ func (a *app) newScreenshotCommand() *cobra.Command {
 	return cmd
 }
 
-func (a *app) captureTiledScreenshot(ctx context.Context, session *cdp.PageSession, target cdp.TargetInfo, targetIndex int, format string, quality int, outDir string, requestedTileHeight int, maxTiles int, selectedPreset responsiveViewport, hasPreset bool, navigateURL string, wait time.Duration) error {
+func (a *app) captureTiledScreenshot(ctx context.Context, session *cdp.PageSession, target cdp.TargetInfo, targetIndex int, format string, quality int, outDir string, requestedTileHeight int, maxTiles int, viewportReport map[string]any, navigateURL string, wait time.Duration) error {
 	metrics, err := screenshotLayout(ctx, session)
 	if err != nil {
 		return commandError("connection_failed", "connection", fmt.Sprintf("get screenshot layout metrics target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp protocol describe Page.getLayoutMetrics --json"})
@@ -517,14 +551,8 @@ func (a *app) captureTiledScreenshot(ctx context.Context, session *cdp.PageSessi
 	if quality > 0 {
 		screenshot["quality"] = quality
 	}
-	if hasPreset {
-		screenshot["viewport"] = map[string]any{
-			"preset":              selectedPreset.Name,
-			"width":               selectedPreset.Width,
-			"height":              selectedPreset.Height,
-			"device_scale_factor": selectedPreset.DeviceScaleFactor,
-			"mobile":              selectedPreset.Mobile,
-		}
+	if viewportReport != nil {
+		screenshot["viewport"] = viewportReport
 	}
 	if strings.TrimSpace(navigateURL) != "" {
 		screenshot["navigate"] = map[string]any{"url": navigateURL, "wait": durationString(wait)}

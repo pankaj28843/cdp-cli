@@ -1383,6 +1383,12 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 	if strings.Contains(req.Expression, "window.scrollTo(0, document.body.scrollHeight)") {
 		scrolledSelectors.Store(sessionID+":x-profile", true)
 	}
+	if strings.Contains(req.Expression, "device_pixel_ratio: window.devicePixelRatio") {
+		return map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{
+			"inner_width": 390, "inner_height": 650, "device_pixel_ratio": 3,
+			"scroll_x": 0, "scroll_y": 0,
+		}}}
+	}
 	if strings.Contains(req.Expression, "target_found") && strings.Contains(req.Expression, "document.activeElement") {
 		return map[string]any{
 			"result": map[string]any{

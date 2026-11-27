@@ -547,6 +547,7 @@ func commandExamples(path string) []string {
 		"cdp screenshot": {
 			"cdp screenshot --out tmp/page.png --json",
 			"cdp screenshot --preset mobile --out tmp/mobile.png --json",
+			"cdp screenshot --width 390 --height 650 --dpr 3 --mobile --out tmp/custom.png --json",
 			"cdp screenshot --target <target-id> --full-page --out tmp/page.png --json",
 			"cdp screenshot --target-index 2 --out tmp/page.png --json",
 			"cdp screenshot --tile-full-page --out-dir tmp/page-tiles --json",

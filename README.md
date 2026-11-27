@@ -207,6 +207,15 @@ cdp protocol exec Page.captureScreenshot --target <target-id> --params '{"format
 cdp Runtime.evaluate '{"expression":"document.title","returnByValue":true}' --target-index 2 --json
 ```
 
+Use `cdp screenshot --width 390 --height 650 --dpr 3 --out tmp/custom.png --json`
+to apply custom metrics during capture. Add `--mobile` when the page should use
+Chrome's mobile layout behavior. The screenshot reports requested metrics and
+same-session observations under `screenshot.viewport` and decoded PNG or JPEG
+dimensions under `screenshot.raster`. Use `--element` to capture a selected
+element and include its bounds. The metrics apply during the command and may
+revert when its session detaches. `cdp emulate viewport` also reports the
+measurements it made before detaching.
+
 For compatibility with chrome-agent one-shot commands, protocol exec also
 accepts one optional positional JSON object after Domain.method. The canonical
 --params flag and the positional form are mutually exclusive; both use the

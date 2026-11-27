@@ -1245,6 +1245,9 @@ jq -e --arg id "$protocol_index_target_id" --argjson index "$protocol_index" '.o
 emulation_index_report="$state_dir/emulation-target-index.json"
 "$binary" emulate viewport --preset mobile --target-index "$protocol_index" --state-dir "$state_dir/cdp-state" --json >"$emulation_index_report"
 jq -e --arg id "$protocol_index_target_id" --argjson index "$protocol_index" '.ok == true and .target.id == $id and .target_index == $index and .emulation.viewport.width == 390 and .emulation.viewport.height == 844' "$emulation_index_report" >/dev/null
+"$binary" screenshot --width 390 --height 650 --dpr 3 --target "$protocol_index_target_id" --out "$state_dir/custom-viewport.png" --state-dir "$state_dir/cdp-state" --json >"$state_dir/custom-viewport.json"
+jq -e '.ok == true and .screenshot.viewport.width == 390 and .screenshot.viewport.height == 650 and .screenshot.viewport.observed.inner_width == 390 and .screenshot.viewport.observed.inner_height == 650 and .screenshot.viewport.observed.device_pixel_ratio == 3 and .screenshot.raster == {width: 1170, height: 1950}' "$state_dir/custom-viewport.json" >/dev/null
+python3 -c 'import struct, sys; data = open(sys.argv[1], "rb").read(24); assert data[12:16] == b"IHDR" and struct.unpack(">II", data[16:24]) == (1170, 1950)' "$state_dir/custom-viewport.png"
 "$binary" emulate clear --target-index "$protocol_index" --state-dir "$state_dir/cdp-state" --json >"$emulation_index_report"
 jq -e --arg id "$protocol_index_target_id" --argjson index "$protocol_index" '.ok == true and .target.id == $id and .target_index == $index and .emulation.cleared == true and (.emulation.cleared_overrides | index("viewport"))' "$emulation_index_report" >/dev/null
 "$binary" emulate media --prefers-color-scheme dark --target-index "$protocol_index" --state-dir "$state_dir/cdp-state" --json >"$emulation_index_report"

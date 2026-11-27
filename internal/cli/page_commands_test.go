@@ -3092,6 +3092,42 @@ func TestScreenshotJSON(t *testing.T) {
 	}
 }
 
+func TestScreenshotCustomViewportJSON(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/feed"},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	outPath := filepath.Join(t.TempDir(), "custom.png")
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"screenshot", "--out", outPath, "--width", "390", "--height", "650", "--dpr", "3", "--mobile", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitOK {
+		t.Fatalf("screenshot exit = %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var got struct {
+		Screenshot struct {
+			Viewport struct {
+				Width    int  `json:"width"`
+				Height   int  `json:"height"`
+				Mobile   bool `json:"mobile"`
+				Observed struct {
+					InnerWidth       int     `json:"inner_width"`
+					InnerHeight      int     `json:"inner_height"`
+					DevicePixelRatio float64 `json:"device_pixel_ratio"`
+				} `json:"observed"`
+			} `json:"viewport"`
+		} `json:"screenshot"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	v := got.Screenshot.Viewport
+	if v.Width != 390 || v.Height != 650 || !v.Mobile || v.Observed.InnerWidth != 390 || v.Observed.InnerHeight != 650 || v.Observed.DevicePixelRatio != 3 {
+		t.Fatalf("unexpected viewport %+v", v)
+	}
+}
+
 func TestScreenshotPresetJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/feed", "attached": false},
