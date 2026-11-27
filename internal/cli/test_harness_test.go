@@ -792,6 +792,7 @@ func newFakeCDPServer(t *testing.T, targets []map[string]any) *httptest.Server {
 			} else if req.Method == "Input.insertText" {
 				resp["result"] = map[string]any{}
 			} else if req.Method == "Input.dispatchKeyEvent" {
+				recordLifecycle("key:" + string(req.Params))
 				resp["result"] = map[string]any{}
 			} else if req.Method == "Input.dispatchMouseEvent" {
 				resp["result"] = map[string]any{}

@@ -706,6 +706,16 @@ require_artifact "$action_capture_dir/action-capture.manifest.json"
   | jq -e '.ok == true and .action == "pressed" and .press.dispatched == true and .press.key == "Enter" and .press.verified == true and .press.selector == "input#agent-input" and .verification.kind == "text" and .verification.needle == "Submitted from press" and .verification.matched == true and .locator.strict == true and .resolved_selector == "input#agent-input" and .actionability.actionable == true and .actionability.required_checks == ["attached"]' >/dev/null
 "$binary" press Enter --selector "#agent-input" --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .action == "pressed" and .press.dispatched == true and .press.key == "Enter"' >/dev/null
+# Check browser default selection behavior and the absence of printable keypress.
+"$binary" eval '(() => { const editor = document.createElement("textarea"); editor.id = "native-key-editor"; editor.value = "alpha beta"; editor.style.cssText = "position: fixed; top: 0; left: 0"; document.body.append(editor); editor.focus({preventScroll: true}); editor.setSelectionRange(0, 5); window.nativeKeyEvents = []; for (const type of ["keydown", "keypress", "keyup"]) editor.addEventListener(type, event => window.nativeKeyEvents.push([event.type, event.key, event.isTrusted])); })()' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" press ArrowRight --selector "#native-key-editor" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.press.dispatched == true' >/dev/null
+"$binary" eval '(() => { const editor = document.querySelector("#native-key-editor"); return [editor.value, editor.selectionStart, editor.selectionEnd, window.nativeKeyEvents]; })()' --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.result.value == ["alpha beta", 5, 5, [["keydown", "ArrowRight", true], ["keyup", "ArrowRight", true]]]' >/dev/null
+"$binary" press Control+Shift+End --selector "#native-key-editor" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.press.dispatched == true' >/dev/null
+"$binary" eval '(() => { const editor = document.querySelector("#native-key-editor"); const selection = [editor.value, editor.selectionStart, editor.selectionEnd]; editor.remove(); return selection; })()' --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.result.value == ["alpha beta", 5, 10]' >/dev/null
 "$binary" hover "Click target" --by role --role button --trial --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .action == "trial" and .resolved_selector == "button#action" and .hover.trial == true and .hover.hovered == false and .actionability.actionable == true and ((.actionability.required_checks | index("enabled")) == null)' >/dev/null
 "$binary" hover "Click target" --by role --role button --state-dir "$state_dir/cdp-state" --json \

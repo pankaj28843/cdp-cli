@@ -31,21 +31,9 @@ func InsertText(ctx context.Context, session *cdp.PageSession, text string) erro
 // is ambiguous because Chrome may have received it. Once keyDown succeeds the
 // action is performed even if best-effort keyUp fails.
 func PressEnter(ctx context.Context, session *cdp.PageSession) (DispatchOutcome, error) {
-	if session == nil {
-		return DispatchOutcome{Dispatch: DispatchNotPerformed}, fmt.Errorf("page session is required")
-	}
-	// The DOM key/code pair is sufficient for Enter. Supplying the optional
-	// Windows/native virtual-key fields makes headless Chrome on macOS route
-	// repeated synthetic Enter events through its native menu machinery.
-	keyDown := json.RawMessage(`{"type":"keyDown","key":"Enter","code":"Enter"}`)
-	if _, err := session.Exec(ctx, "Input.dispatchKeyEvent", keyDown); err != nil {
-		return DispatchOutcome{Dispatch: DispatchUnknown, RawInputAttempted: true}, fmt.Errorf("Enter keyDown outcome is ambiguous")
-	}
-	keyUp := json.RawMessage(`{"type":"keyUp","key":"Enter","code":"Enter"}`)
-	if _, err := session.Exec(ctx, "Input.dispatchKeyEvent", keyUp); err != nil {
-		return DispatchOutcome{Dispatch: DispatchPerformed, RawInputAttempted: true}, fmt.Errorf("Enter keyUp confirmation failed after keyDown")
-	}
-	return DispatchOutcome{Dispatch: DispatchPerformed, RawInputAttempted: true}, nil
+	// The DOM key/code pair avoids routing repeated provider Enter events
+	// through native menu machinery in headless Chrome on macOS.
+	return pressKey(ctx, session, "", "Enter", 0, 0)
 }
 
 // PressEscape dismisses one reversible browser control such as a menu. It uses
@@ -92,16 +80,53 @@ func PressEnterOnSelector(
 	session *cdp.PageSession,
 	selector string,
 ) (DispatchOutcome, error) {
+	if strings.TrimSpace(selector) == "" {
+		return DispatchOutcome{Dispatch: DispatchNotPerformed}, fmt.Errorf("selector is required")
+	}
+	return pressKey(ctx, session, selector, "Enter", 0, 0)
+}
+
+// PressNativeKey sends a non-printing key with CDP's modifier mask and virtual key code.
+func PressNativeKey(ctx context.Context, session *cdp.PageSession, selector, key string, virtualKey, modifiers int) (DispatchOutcome, error) {
+	return pressKey(ctx, session, selector, key, virtualKey, modifiers)
+}
+
+func pressKey(ctx context.Context, session *cdp.PageSession, selector, key string, virtualKey, modifiers int) (DispatchOutcome, error) {
 	if session == nil {
 		return DispatchOutcome{Dispatch: DispatchNotPerformed}, fmt.Errorf("page session is required")
 	}
-	selector = strings.TrimSpace(selector)
-	if selector == "" {
-		return DispatchOutcome{Dispatch: DispatchNotPerformed}, fmt.Errorf("selector is required")
+	if selector = strings.TrimSpace(selector); selector != "" {
+		if err := focusPressSelector(ctx, session, selector); err != nil {
+			return DispatchOutcome{Dispatch: DispatchNotPerformed}, err
+		}
 	}
+
+	event := struct {
+		Type       string `json:"type"`
+		Key        string `json:"key"`
+		Code       string `json:"code"`
+		VirtualKey int    `json:"windowsVirtualKeyCode,omitempty"`
+		Modifiers  int    `json:"modifiers,omitempty"`
+	}{Type: "keyDown", Key: key, Code: key, VirtualKey: virtualKey, Modifiers: modifiers}
+	if virtualKey != 0 {
+		event.Type = "rawKeyDown"
+	}
+	down, _ := json.Marshal(event)
+	if _, err := session.Exec(ctx, "Input.dispatchKeyEvent", down); err != nil {
+		return DispatchOutcome{Dispatch: DispatchUnknown, RawInputAttempted: true}, fmt.Errorf("%s keyDown outcome is ambiguous", key)
+	}
+	event.Type = "keyUp"
+	up, _ := json.Marshal(event)
+	if _, err := session.Exec(ctx, "Input.dispatchKeyEvent", up); err != nil {
+		return DispatchOutcome{Dispatch: DispatchPerformed, RawInputAttempted: true}, fmt.Errorf("%s keyUp confirmation failed after keyDown", key)
+	}
+	return DispatchOutcome{Dispatch: DispatchPerformed, RawInputAttempted: true}, nil
+}
+
+func focusPressSelector(ctx context.Context, session *cdp.PageSession, selector string) error {
 	encodedSelector, err := json.Marshal(selector)
 	if err != nil {
-		return DispatchOutcome{Dispatch: DispatchNotPerformed}, fmt.Errorf("encode selector")
+		return fmt.Errorf("encode selector")
 	}
 	focusExpression := fmt.Sprintf(`(() => {
 	  const selector = %s;
@@ -120,40 +145,19 @@ func PressEnterOnSelector(
 	})()`, encodedSelector)
 	evaluated, err := session.Evaluate(ctx, focusExpression, true)
 	if err != nil || evaluated.Exception != nil || len(evaluated.Object.Value) == 0 {
-		return DispatchOutcome{Dispatch: DispatchNotPerformed},
-			fmt.Errorf("exact selector could not be focused before Enter")
+		return fmt.Errorf("exact selector could not be focused before key dispatch")
 	}
 	var result struct {
 		TargetFound bool `json:"target_found"`
 		Focused     bool `json:"focused"`
 	}
 	if err := json.Unmarshal(evaluated.Object.Value, &result); err != nil {
-		return DispatchOutcome{Dispatch: DispatchNotPerformed},
-			fmt.Errorf("exact selector focus could not be verified before Enter")
+		return fmt.Errorf("exact selector focus could not be verified before key dispatch")
 	}
 	if !result.TargetFound || !result.Focused {
-		return DispatchOutcome{Dispatch: DispatchNotPerformed},
-			fmt.Errorf("exact selector was not focused before Enter")
+		return fmt.Errorf("exact selector was not focused before key dispatch")
 	}
-	keyDown := json.RawMessage(
-		`{"type":"keyDown","key":"Enter","code":"Enter"}`,
-	)
-	if _, err := session.Exec(ctx, "Input.dispatchKeyEvent", keyDown); err != nil {
-		return DispatchOutcome{
-			Dispatch:          DispatchUnknown,
-			RawInputAttempted: true,
-		}, fmt.Errorf("selector-bound Enter keyDown outcome is ambiguous")
-	}
-	keyUp := json.RawMessage(
-		`{"type":"keyUp","key":"Enter","code":"Enter"}`,
-	)
-	if _, err := session.Exec(ctx, "Input.dispatchKeyEvent", keyUp); err != nil {
-		return DispatchOutcome{
-			Dispatch:          DispatchPerformed,
-			RawInputAttempted: true,
-		}, fmt.Errorf("selector-bound Enter keyUp confirmation failed after keyDown")
-	}
-	return DispatchOutcome{Dispatch: DispatchPerformed, RawInputAttempted: true}, nil
+	return nil
 }
 
 // ClickPoint dispatches one logical raw-input mouse click at an already

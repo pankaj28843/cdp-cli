@@ -3798,6 +3798,44 @@ func TestPressWaitTextByLabelLocatorJSON(t *testing.T) {
 	}
 }
 
+func TestPressNativeNavigation(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app"},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"press", "Control+Shift+ArrowRight", "--selector", "input#q", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitOK {
+		t.Fatalf("press exit = %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	want := []string{"rawKeyDown", "keyUp"}
+	for _, event := range fakeLifecycleEvents(t, server) {
+		if !strings.HasPrefix(event, "key:") {
+			continue
+		}
+		var got struct {
+			Type       string `json:"type"`
+			Key        string `json:"key"`
+			Code       string `json:"code"`
+			Text       string `json:"text"`
+			Modifiers  int    `json:"modifiers"`
+			VirtualKey int    `json:"windowsVirtualKeyCode"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(event, "key:")), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(want) == 0 || got.Type != want[0] || got.Key != "ArrowRight" || got.Code != "ArrowRight" || got.Text != "" || got.Modifiers != 10 || got.VirtualKey != 39 {
+			t.Fatalf("unexpected key event %+v, remaining event types %v", got, want)
+		}
+		want = want[1:]
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing key events %v", want)
+	}
+}
+
 func TestPressWaitSelectorJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app", "attached": false},

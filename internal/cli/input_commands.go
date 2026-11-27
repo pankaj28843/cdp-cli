@@ -1859,6 +1859,39 @@ func performTextInput(ctx context.Context, session *cdp.PageSession, selector, t
 	return result, nil
 }
 
+var navigationKeys = map[string]struct {
+	key        string
+	virtualKey int
+}{
+	"arrowleft": {"ArrowLeft", 37}, "arrowup": {"ArrowUp", 38},
+	"arrowright": {"ArrowRight", 39}, "arrowdown": {"ArrowDown", 40},
+	"home": {"Home", 36}, "end": {"End", 35},
+	"pageup": {"PageUp", 33}, "pagedown": {"PageDown", 34},
+	"escape": {"Escape", 27},
+}
+
+var keyModifiers = map[string]int{"alt": 1, "control": 2, "ctrl": 2, "meta": 4, "shift": 8}
+
+func parseNavigationKey(input string) (string, int, int, error) {
+	if strings.TrimSpace(input) == "+" {
+		return "", 0, 0, nil
+	}
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(input)), "+")
+	key := navigationKeys[strings.TrimSpace(parts[len(parts)-1])]
+	if key.virtualKey == 0 && len(parts) > 1 {
+		return "", 0, 0, fmt.Errorf("unsupported modified key %q", input)
+	}
+	var modifiers int
+	for _, part := range parts[:len(parts)-1] {
+		mask := keyModifiers[strings.TrimSpace(part)]
+		if mask == 0 || modifiers&mask != 0 {
+			return "", 0, 0, fmt.Errorf("invalid or repeated modifier %q", part)
+		}
+		modifiers |= mask
+	}
+	return key.key, key.virtualKey, modifiers, nil
+}
+
 func (a *app) newPressCommand() *cobra.Command {
 	var targetID string
 	var urlContains string
@@ -1872,10 +1905,16 @@ func (a *app) newPressCommand() *cobra.Command {
 	var waitURLContains string
 	var poll time.Duration
 	cmd := &cobra.Command{
-		Use:   "press <key> [selector-or-locator]",
-		Short: "Press a key on the focused element or a resolved selector/locator",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:     "press <key> [selector-or-locator]",
+		Short:   "Press a key on the focused element or a resolved selector/locator",
+		Long:    "Press a key on the focused element or a resolved selector/locator. Arrow keys, Home, End, PageUp, PageDown, and Escape use browser input and support Alt, Control (Ctrl), Meta, and Shift.",
+		Example: "cdp press Control+Shift+End --selector '#editor' --json",
+		Args:    cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			nativeKey, virtualKey, modifiers, err := parseNavigationKey(args[0])
+			if err != nil {
+				return commandError("invalid_key", "usage", err.Error(), ExitUsage, []string{"cdp press Control+Shift+End --selector '#editor' --json"})
+			}
 			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 			if err != nil {
 				return err
@@ -2002,9 +2041,11 @@ func (a *app) newPressCommand() *cobra.Command {
 			}
 
 			var result pressResult
-			if strings.EqualFold(strings.TrimSpace(args[0]), "Enter") {
+			if nativeKey != "" || strings.EqualFold(strings.TrimSpace(args[0]), "Enter") {
 				var outcome browserflow.DispatchOutcome
-				if resolvedSelector != "" {
+				if nativeKey != "" {
+					outcome, err = browserflow.PressNativeKey(ctx, session, resolvedSelector, nativeKey, virtualKey, modifiers)
+				} else if resolvedSelector != "" {
 					outcome, err = browserflow.PressEnterOnSelector(ctx, session, resolvedSelector)
 				} else {
 					outcome, err = browserflow.PressEnter(ctx, session)
@@ -2012,13 +2053,13 @@ func (a *app) newPressCommand() *cobra.Command {
 				if err != nil {
 					switch outcome.Dispatch {
 					case browserflow.DispatchPerformed:
-						return commandError("input_dispatch_performed", "completion", fmt.Sprintf("Enter was sent to target %s, but key-up confirmation failed: %v; do not retry blindly", target.TargetID, err), ExitCheckFailed, []string{"inspect the target state before retrying"})
+						return commandError("input_dispatch_performed", "completion", fmt.Sprintf("%s was sent to target %s, but key-up confirmation failed: %v; do not retry blindly", args[0], target.TargetID, err), ExitCheckFailed, []string{"inspect the target state before retrying"})
 					case browserflow.DispatchUnknown:
-						return commandError("input_dispatch_unknown", "completion", fmt.Sprintf("Enter dispatch to target %s has an ambiguous outcome: %v; do not retry blindly", target.TargetID, err), ExitCheckFailed, []string{"inspect the target state before retrying"})
+						return commandError("input_dispatch_unknown", "completion", fmt.Sprintf("%s dispatch to target %s has an ambiguous outcome: %v; do not retry blindly", args[0], target.TargetID, err), ExitCheckFailed, []string{"inspect the target state before retrying"})
 					case browserflow.DispatchNotPerformed:
-						return commandError("input_target_not_focused", "check_failed", fmt.Sprintf("Enter was not dispatched because the target could not be focused on %s: %v", target.TargetID, err), ExitCheckFailed, []string{"cdp assert focused " + shellQuote(resolvedSelector) + " --json", "inspect the target state before retrying"})
+						return commandError("input_target_not_focused", "check_failed", fmt.Sprintf("%s was not dispatched because the target could not be focused on %s: %v", args[0], target.TargetID, err), ExitCheckFailed, []string{"cdp assert focused " + shellQuote(resolvedSelector) + " --json", "inspect the target state before retrying"})
 					default:
-						return commandError("input_dispatch_failed", "connection", fmt.Sprintf("dispatch Enter on target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp pages --browser-mode headed --json"})
+						return commandError("input_dispatch_failed", "connection", fmt.Sprintf("dispatch %s on target %s: %v", args[0], target.TargetID, err), ExitConnection, []string{"cdp pages --browser-mode headed --json"})
 					}
 				}
 				result = pressResult{
