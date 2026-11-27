@@ -900,6 +900,26 @@ frame_eval 'document.querySelector("#frame-submit").form.onformdata = null; wind
 "$binary" click '#frame-submit' --target "$frame_parent" --frame "$nested_frame_id" --form-submit-token nonce --state-dir "$frame_state" --json \
   | jq -e '.ok and .click.strategy == "raw-input" and .click.form_preflight == {ready:true,same_origin:true,post:true,hidden_token_present:true,form_data_matches:true}' >/dev/null
 frame_eval 'window.frameSubmits === 1 && window.frameSubmitTrusted === true' | jq -e '.result.result.value == true' >/dev/null
+frame_popup_url="$app_url/popup?frame-popup=exact"
+frame_popup_literal="$(jq -nc --arg url "$frame_popup_url" '$url')"
+frame_popup_listener="window.addEventListener('message', event => { if (event.data === 'frame-popup') window.open($frame_popup_literal); }); true"
+"$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$frame_popup_listener" '{expression:$expression,returnByValue:true}')" --state-dir "$frame_state" --json \
+  | jq -e '.result.result.value == true' >/dev/null
+frame_eval 'document.querySelector("#owned-click").onclick = () => parent.postMessage("frame-popup", location.origin); true' \
+  | jq -e '.result.result.value == true' >/dev/null
+if "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-popup-url 'frame-popup=exact' --timeout 2s --state-dir "$frame_state" --json >"$state_dir/frame-popup-timeout.json"; then
+  exit 1
+fi
+jq -e --arg frame "$nested_frame_id" '.code == "timeout" and .data.click.clicked and .data.click.verified == false and .data.popup_wait.criteria.opener_frame_id == $frame and .data.popup_wait.observed_count == 0' "$state_dir/frame-popup-timeout.json" >/dev/null
+wrong_frame_popup="$("$binary" protocol exec Target.getTargets --state-dir "$frame_state" --json \
+  | jq -er --arg url "$frame_popup_url" --arg frame "$frame_id" '.result.targetInfos[] | select(.url == $url and .openerFrameId == $frame) | .targetId')"
+frame_eval "document.querySelector('#owned-click').onclick = () => window.open($frame_popup_literal); true" \
+  | jq -e '.result.result.value == true' >/dev/null
+owned_frame_popup="$("$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-popup-url 'frame-popup=exact' --state-dir "$frame_state" --json \
+  | jq -er --arg frame "$nested_frame_id" --arg wrong "$wrong_frame_popup" 'select(.ok and .click.verified and .popup.target.opener_frame_id == $frame and .popup.target.id != $wrong) | .popup.target.id')"
+for popup_target in "$wrong_frame_popup" "$owned_frame_popup"; do
+  "$binary" page close --target "$popup_target" --state-dir "$frame_state" --json | jq -e '.target_gone' >/dev/null
+done
 navigated_frame_url="$app_url/popup?frame-click=verified"
 navigated_frame_literal="$(jq -nc --arg url "$navigated_frame_url" '$url')"
 frame_eval "document.querySelector('#owned-click').onclick = () => { location.href = $navigated_frame_literal; }; true" \

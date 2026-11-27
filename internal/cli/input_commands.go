@@ -322,8 +322,8 @@ func (a *app) newClickCommand() *cobra.Command {
 				if targetID == "" {
 					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
 				}
-				if strategy == "dom" || waitPopup || waitDownload || waitDialog || waitFileChooser {
-					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and request or response waits", ExitUsage, []string{"cdp click --help"})
+				if strategy == "dom" || waitDownload || waitDialog || waitFileChooser {
+					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and popup, request, or response waits", ExitUsage, []string{"cdp click --help"})
 				}
 			}
 
@@ -390,8 +390,17 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 			}
 
+			var popupCriteria popupWaitCriteria
+			if waitPopup {
+				popupCriteria = popupWaitCriteria{
+					OpenerID: target.TargetID, OpenerFrameID: frameID,
+					URLContains: strings.TrimSpace(waitPopupURL),
+					Title:       strings.TrimSpace(waitPopupTitle),
+				}
+			}
+
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, formTokenName, writeDiagnostics)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, formTokenName, writeDiagnostics)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -472,7 +481,6 @@ func (a *app) newClickCommand() *cobra.Command {
 				return blockedClickActionabilityError(target, selector, args[0], strategy, force, locatorOpts, locator, actionability, autoScroll)
 			}
 
-			var popupCriteria popupWaitCriteria
 			var popupBaseline []popupWaitTarget
 			var popupReport map[string]any
 			var popupErr error
@@ -488,28 +496,14 @@ func (a *app) newClickCommand() *cobra.Command {
 			var networkReport map[string]any
 			var networkErr error
 			if waitPopup {
-				popupCriteria = popupWaitCriteria{
-					OpenerID:    target.TargetID,
-					URLContains: strings.TrimSpace(waitPopupURL),
-					Title:       strings.TrimSpace(waitPopupTitle),
-				}
-				popupBaseline, err = popupWaitListTargets(ctx, client)
+				var cleanup func()
+				popupBaseline, cleanup, err = armClickPopupWait(ctx, client, popupCriteria)
 				if err != nil {
-					return popupWaitConnectionError(target.TargetID, err)
+					return err
 				}
-				teardown, err := enablePopupTargetDiscovery(ctx, client)
-				if err != nil {
-					return popupWaitConnectionError(target.TargetID, err)
-				}
-				defer func() {
-					teardownCtx, teardownCancel := context.WithTimeout(context.Background(), 2*time.Second)
-					defer teardownCancel()
-					_ = teardown(teardownCtx)
-				}()
-				if _, err := client.DrainEvents(ctx); err != nil {
-					return popupWaitConnectionError(target.TargetID, err)
-				}
+				defer cleanup()
 			}
+
 			if waitDownload {
 				explicitDownloadDir := strings.TrimSpace(waitDownloadDir)
 				downloadOpts = downloadWaitOptions{

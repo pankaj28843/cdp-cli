@@ -19,9 +19,10 @@ const (
 )
 
 type popupWaitCriteria struct {
-	OpenerID    string `json:"opener_id,omitempty"`
-	URLContains string `json:"url_contains,omitempty"`
-	Title       string `json:"title,omitempty"`
+	OpenerID      string `json:"opener_id,omitempty"`
+	OpenerFrameID string `json:"opener_frame_id,omitempty"`
+	URLContains   string `json:"url_contains,omitempty"`
+	Title         string `json:"title,omitempty"`
 }
 
 type popupWaitTarget struct {
@@ -183,6 +184,27 @@ func enablePopupTargetDiscovery(ctx context.Context, client cdp.CommandClient) (
 	return teardown, nil
 }
 
+func armClickPopupWait(ctx context.Context, client browserEventClient, criteria popupWaitCriteria) ([]popupWaitTarget, func(), error) {
+	baseline, err := popupWaitListTargets(ctx, client)
+	if err != nil {
+		return nil, nil, popupWaitConnectionError(criteria.OpenerID, err)
+	}
+	teardown, err := enablePopupTargetDiscovery(ctx, client)
+	if err != nil {
+		return nil, nil, popupWaitConnectionError(criteria.OpenerID, err)
+	}
+	cleanup := func() {
+		teardownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = teardown(teardownCtx)
+	}
+	if _, err := client.DrainEvents(ctx); err != nil {
+		cleanup()
+		return nil, nil, popupWaitConnectionError(criteria.OpenerID, err)
+	}
+	return baseline, cleanup, nil
+}
+
 func collectPopupEvent(ctx context.Context, client browserEventClient, baselineTargets []popupWaitTarget, criteria popupWaitCriteria) (popupWaitObservation, error) {
 	baseline := map[string]bool{}
 	for _, target := range baselineTargets {
@@ -205,6 +227,9 @@ func collectPopupEvent(ctx context.Context, client browserEventClient, baselineT
 			return false
 		}
 		if criteria.OpenerID != "" && popupEvent.Target.OpenerID != "" && popupEvent.Target.OpenerID != criteria.OpenerID {
+			return false
+		}
+		if criteria.OpenerFrameID != "" && (!popupEvent.OpenerMatched || popupEvent.Target.OpenerFrameID != criteria.OpenerFrameID) {
 			return false
 		}
 		observation.ObservedCount++

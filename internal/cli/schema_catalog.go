@@ -1444,7 +1444,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before clicking."},
 				{Name: "verification", Type: "wait_result", Required: false, Description: "Post-click wait condition result when --wait-text, --wait-selector, --wait-url, or --wait-url-contains is used."},
-				{Name: "popup_wait", Type: "wait_result", Required: false, Description: "Post-click popup wait result when --wait-popup is used, including Target discovery baseline_count and opener_id criteria."},
+				{Name: "popup_wait", Type: "wait_result", Required: false, Description: "Post-click popup wait result when --wait-popup is used, including Target discovery baseline_count and opener_id criteria. With --frame, opener_frame_id must match the selected descendant."},
 				{Name: "popup", Type: "popup_event", Required: false, Description: "Matched popup target event with target id, URL/title, opener_id, and CDP method when --wait-popup is used."},
 				{Name: "last_popup_event", Type: "popup_event", Required: false, Description: "Last observed popup candidate when --wait-popup times out or criteria do not match."},
 				{Name: "download_wait", Type: "download_wait_result", Required: false, Description: "Post-click download wait result when --wait-download is used, including Browser download event counts, download_dir, criteria, redaction, warnings, and bounded evidence."},

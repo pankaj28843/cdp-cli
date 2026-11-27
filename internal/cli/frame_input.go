@@ -42,7 +42,7 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
+func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
 		if err != nil {
@@ -120,6 +120,16 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 				return frameInspectionError(parentID, frameID, "network_baseline", err)
 			}
 		}
+		var popupBaseline []popupWaitTarget
+		if popup.OpenerFrameID != "" {
+			var cleanup func()
+			popupBaseline, cleanup, err = armClickPopupWait(ctx, client, popup)
+			if err != nil {
+				return err
+			}
+			defer cleanup()
+		}
+
 		if err := verifyFrameBoundaries(ctx, parentID, frameID, boundaries); err != nil {
 			return err
 		}
@@ -172,6 +182,14 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			addNetworkWaitToClickReport(report, network.kind, wait)
 			click.Verified = &verified
 		}
+		var popupErr error
+		if popup.OpenerFrameID != "" {
+			observation, err := collectPopupEvent(ctx, client, popupBaseline, popup)
+			popupErr, verified = err, observation.Matched
+			addPopupWaitToClickReport(report, popupWaitReport(observation, popup, target, time.Since(started), a.effectiveNetworkWaitTimeout(), len(popupBaseline)))
+			click.Verified = &verified
+		}
+
 		after := target
 		if !trial {
 			after, _ = refreshedClickTarget(ctx, client, target)
@@ -189,8 +207,13 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		if networkErr != nil {
 			return networkWaitError(ctx, parentID, network.kind, network.criteria, report, networkErr)
 		}
+		if popupErr != nil {
+			return popupWaitError(ctx, parentID, popup, report, popupErr)
+		}
 		if !verified {
 			action = "click-unverified"
+		} else if popup.OpenerFrameID != "" {
+			action = "clicked-popup"
 		}
 		return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", action, frameID, evidenceSelector), report)
 	})
