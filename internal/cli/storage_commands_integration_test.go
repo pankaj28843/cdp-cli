@@ -257,3 +257,43 @@ func TestStorageIndexedDBDumpJSON(t *testing.T) {
 		t.Fatalf("indexeddb dump records = %+v, want keys and values", got.Storage.Records)
 	}
 }
+
+func TestHeadedCollectorsReportResolvedTargetAfterAttachFailure(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "storage-page", "type": "page", "url": "https://example.test/storage", "fakeAttachErrorOnce": true},
+		{"targetId": "network-page", "type": "page", "url": "https://example.test/network", "fakeAttachErrorOnce": true},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	run := func(args ...string) (int, map[string]any) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		code := cli.Execute(context.Background(), append([]string{"--browser-mode", "headed", "--json"}, args...), &out, &errOut, cli.BuildInfo{})
+		var report map[string]any
+		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+			t.Fatalf("%v: %v; stdout=%s stderr=%s", args, err, out.String(), errOut.String())
+		}
+		return code, report
+	}
+	if count := fakePagesCountForArgs(t, "--browser-mode", "headed"); count != 2 {
+		t.Fatalf("pages count = %d, want both synthetic targets", count)
+	}
+	for _, test := range []struct {
+		args   []string
+		target string
+	}{
+		{[]string{"storage", "list", "--target", "storage-page"}, "storage-page"},
+		{[]string{"network", "--url-contains", "/network", "--wait", "0s"}, "network-page"},
+	} {
+		code, report := run(test.args...)
+		data, _ := report["data"].(map[string]any)
+		if code != cli.ExitConnection || report["code"] != "connection_failed" ||
+			data["partial"] != true || data["stage"] != "attach" || data["target_id"] != test.target {
+			t.Fatalf("%v: exit=%d report=%+v", test.args, code, report)
+		}
+		if code, _ := run(test.args...); code != cli.ExitOK {
+			t.Fatalf("%v retry exit = %d", test.args, code)
+		}
+	}
+}
