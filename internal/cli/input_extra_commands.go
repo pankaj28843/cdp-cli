@@ -107,69 +107,62 @@ type scrollResult struct {
 }
 
 func (a *app) newFocusCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	cmd := &cobra.Command{
-		Use:   "focus <selector>",
-		Short: "Focus the first matching element for a CSS selector",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
-			if err != nil {
-				return err
-			}
-			ctx, cancel := a.browserCommandContext(cmd)
-			defer cancel()
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
-			if err != nil {
-				return err
-			}
-			defer session.Close(ctx)
-			var result map[string]any
-			if err := evaluateJSONValue(ctx, session, focusExpression(args[0]), "focus", &result); err != nil {
-				return err
-			}
-			report := map[string]any{"ok": true, "target": pageRow(target), "focus": result}
-			addInputTargetIndexEvidence(report, targetIndex)
-			return a.render(ctx, fmt.Sprintf("focus\t%s", args[0]), report)
-		},
-	}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	addInputTargetIndexFlag(cmd)
-	return cmd
+	return a.newFormControlCommand("focus", "Focus the first matching element for a CSS selector", focusExpression)
 }
 
 func (a *app) newClearCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
+	return a.newFormControlCommand("clear", "Clear the value of the first matching form control", clearExpression)
+}
+
+func (a *app) newFormControlCommand(name, short string, expression func(string) string) *cobra.Command {
+	var targetID, urlContains, titleContains, frameID string
 	cmd := &cobra.Command{
-		Use:   "clear <selector>",
-		Short: "Clear the value of the first matching form control",
-		Args:  cobra.ExactArgs(1),
+		Use:     name + " <selector>",
+		Short:   short,
+		Args:    cobra.ExactArgs(1),
+		Example: "  cdp " + name + " '#control' --target <page-id> --frame <frame-id> --json",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 			if err != nil {
 				return err
 			}
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, nil)
+			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
-			var result map[string]any
-			if err := evaluateJSONValue(ctx, session, clearExpression(args[0]), "clear", &result); err != nil {
-				return err
+			defer root.Close(ctx)
+			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				if frameID != "" {
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+				}
+				var result map[string]any
+				if err := evaluateJSONValueInContext(ctx, session, contextID, expression(args[0]), name, &result); err != nil {
+					return err
+				}
+				report := map[string]any{"ok": true, "target": pageRow(target), name: result}
+				if frameID != "" {
+					report["frame_id"] = frameID
+				}
+				addInputTargetIndexEvidence(report, targetIndex)
+				return a.render(ctx, fmt.Sprintf("%s\t%s", name, args[0]), report)
 			}
-			report := map[string]any{"ok": true, "target": pageRow(target), "clear": result}
-			addInputTargetIndexEvidence(report, targetIndex)
-			return a.render(ctx, fmt.Sprintf("clear\t%s", args[0]), report)
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, run)
+			}
+			return run(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	return cmd
 }
@@ -341,14 +334,15 @@ func checkCommandResultError(action, selector string, err *evalError) error {
 }
 
 func (a *app) newScrollCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
+	var targetID, urlContains, titleContains, frameID string
 	var locatorOpts locatorActionOptions
 	var trial bool
 	var block, inline string
 	cmd := &cobra.Command{
-		Use:   "scroll <selector-or-locator>",
-		Short: "Scroll a CSS selector or strict locator into the viewport and report before/after evidence",
-		Args:  cobra.ExactArgs(1),
+		Use:     "scroll <selector-or-locator>",
+		Short:   "Scroll a CSS selector or strict locator into the viewport and report before/after evidence",
+		Args:    cobra.ExactArgs(1),
+		Example: "  cdp scroll '#control' --target <page-id> --frame <frame-id> --json",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 			if err != nil {
@@ -366,91 +360,91 @@ func (a *app) newScrollCommand() *cobra.Command {
 				return err
 			}
 
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, nil)
+			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
-
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "scroll")
-			if err != nil {
-				return err
-			}
-			actionability, err := evaluateActionability(ctx, session, selector, "scroll")
-			if err != nil {
-				return err
-			}
-			if actionability.Error != nil {
-				return invalidSelectorError(selector, actionability.Error, "cdp scroll '#target' --trial --json")
-			}
-			prepareActionability(&actionability, "scroll", trial, false)
-			if !actionability.Actionable {
-				result := scrollResult{
-					URL:      actionability.URL,
-					Title:    actionability.Title,
-					Selector: selector,
-					Count:    actionability.Count,
-					Trial:    trial,
-					Block:    block,
-					Inline:   inline,
+			defer root.Close(ctx)
+			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "scroll")
+				if err != nil {
+					return err
 				}
-				action := "blocked"
-				if trial {
-					action = "trial"
+				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "scroll", "")
+				if err != nil {
+					return err
 				}
-				report := map[string]any{
-					"ok":            false,
-					"action":        action,
-					"target":        pageRow(target),
-					"scroll":        result,
-					"actionability": actionability,
+				if actionability.Error != nil {
+					return invalidSelectorError(selector, actionability.Error, "cdp scroll '#target' --trial --json")
 				}
+				prepareActionability(&actionability, "scroll", trial, false)
+				report := map[string]any{"target": pageRow(target), "actionability": actionability}
 				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
+					report["locator"], report["resolved_selector"] = locator, selector
+				}
+				if frameID != "" {
+					report["frame_id"] = frameID
 				}
 				addInputTargetIndexEvidence(report, targetIndex)
-				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("scroll", selector, actionability), ExitCheckFailed, actionabilityRemediations("scroll", args[0], selector, locatorOpts), report)
-			}
+				if !actionability.Actionable {
+					result := scrollResult{
+						URL:      actionability.URL,
+						Title:    actionability.Title,
+						Selector: selector,
+						Count:    actionability.Count,
+						Trial:    trial,
+						Block:    block,
+						Inline:   inline,
+					}
+					action := "blocked"
+					if trial {
+						action = "trial"
+					}
+					report["ok"], report["action"], report["scroll"] = false, action, result
+					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("scroll", selector, actionability), ExitCheckFailed, actionabilityRemediations("scroll", args[0], selector, locatorOpts), report)
+				}
 
-			var result scrollResult
-			if err := evaluateJSONValue(ctx, session, scrollExpression(selector, block, inline, !trial), "scroll", &result); err != nil {
-				return err
+				if frameID != "" && !trial {
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+				}
+				var result scrollResult
+				if err := evaluateJSONValueInContext(ctx, session, contextID, scrollExpression(selector, block, inline, !trial), "scroll", &result); err != nil {
+					return err
+				}
+				result.Trial = trial
+				result.Block = block
+				result.Inline = inline
+				if result.Error != nil {
+					return invalidSelectorError(selector, result.Error, "cdp scroll '#target' --json")
+				}
+				report["ok"], report["action"], report["scroll"] = true, "scrolled", result
+				if trial {
+					report["action"] = "trial"
+				} else if !result.After.InViewport {
+					report["ok"] = false
+				}
+				if !trial && !result.After.InViewport {
+					return commandErrorWithData("scroll_failed", "check_failed", fmt.Sprintf("scroll %q did not bring the element into the viewport", selector), ExitCheckFailed, []string{"cdp layout overflow --json", "cdp scroll " + shellQuote(selector) + " --block center --json"}, report)
+				}
+				return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", report["action"], target.TargetID, selector), report)
 			}
-			result.Trial = trial
-			result.Block = block
-			result.Inline = inline
-			if result.Error != nil {
-				return invalidSelectorError(selector, result.Error, "cdp scroll '#target' --json")
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, run)
 			}
-			report := map[string]any{
-				"ok":            true,
-				"action":        "scrolled",
-				"target":        pageRow(target),
-				"scroll":        result,
-				"actionability": actionability,
-			}
-			if trial {
-				report["action"] = "trial"
-			} else if !result.After.InViewport {
-				report["ok"] = false
-			}
-			if locator != nil {
-				report["locator"] = locator
-				report["resolved_selector"] = selector
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			if !trial && !result.After.InViewport {
-				return commandErrorWithData("scroll_failed", "check_failed", fmt.Sprintf("scroll %q did not bring the element into the viewport", selector), ExitCheckFailed, []string{"cdp layout overflow --json", "cdp scroll " + shellQuote(selector) + " --block center --json"}, report)
-			}
-			return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", report["action"], target.TargetID, selector), report)
+			return run(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	cmd.Flags().BoolVar(&trial, "trial", false, "resolve the target and report scroll evidence without changing page scroll")

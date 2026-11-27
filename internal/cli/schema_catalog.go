@@ -1493,6 +1493,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the focus evaluation completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame ID supplied through --frame."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "focus", Type: "object", Required: true, Description: "Selector, focused state, and bounded element tag evidence."},
 			},
@@ -1503,6 +1504,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the clear evaluation completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame ID supplied through --frame."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "clear", Type: "object", Required: true, Description: "Selector, cleared state, and bounded previous/current value evidence."},
 			},
@@ -1677,6 +1679,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when scroll completed, or when --trial target checks passed."},
 				{Name: "action", Type: "string", Required: true, Description: "Action name: scrolled, trial, or blocked in error data."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame ID supplied through --frame."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "1-based page index used to select the target, following `cdp pages` order and excluding workers."},
 				{Name: "scroll", Type: "scroll_result", Required: true, Description: "Selector, matched count, scrolled/changed/trial flags, alignment options, and before/after viewport evidence."},
 				{Name: "actionability", Type: "actionability_result", Required: true, Description: "Attached and stable checks used before scrolling. Visible, receives-events, enabled, editable, and in-viewport are reported but not required."},

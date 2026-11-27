@@ -870,6 +870,18 @@ frame_eval '(() => { const field = document.querySelector("#owned-fill"); field.
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .type.strategy == "insert-text" and .type.previous == "synthetic" and .type.verified and .verification.matched' >/dev/null
 "$binary" eval 'document.querySelector("#owned-fill").value' --target "$frame_parent" --state-dir "$frame_state" --json \
   | jq -e '.result.value == "untouched"' >/dev/null
+"$binary" focus '#owned-fill' --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .focus.focused' >/dev/null
+"$binary" clear '#owned-fill' --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .clear.cleared' >/dev/null
+frame_eval 'document.activeElement.id === "owned-fill" && document.activeElement.value === ""' | jq -e '.result.result.value' >/dev/null
+"$binary" eval 'document.querySelector("#owned-fill").value === "untouched"' --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
+frame_eval 'const control = document.createElement("button"); control.dataset.testid = "owned-scroll"; control.style.marginTop = "150vh"; document.body.append(control); true' | jq -e '.result.result.value' >/dev/null
+"$binary" scroll owned-scroll --by test-id --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e '.ok and .scroll.trial and (.scroll.after.in_viewport | not)' >/dev/null
+"$binary" scroll owned-scroll --by test-id --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .scroll.after.in_viewport' >/dev/null
+frame_eval 'document.querySelector("[data-testid=owned-scroll]").remove(); window.scrollTo(0, 0); true' | jq -e '.result.result.value' >/dev/null
 frame_controls='(() => { const check = document.createElement("input"); check.type = "checkbox"; check.id = "owned-check"; const select = document.createElement("select"); select.id = "owned-select"; select.innerHTML = "<option>first</option><option>second</option>"; select.onchange = () => select.dataset.changed = "yes"; document.body.prepend(check, select); return true; })()'
 frame_eval "$frame_controls" | jq -e '.result.result.value' >/dev/null
 "$binary" eval "$frame_controls" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
