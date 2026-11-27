@@ -3798,41 +3798,54 @@ func TestPressWaitTextByLabelLocatorJSON(t *testing.T) {
 	}
 }
 
-func TestPressNativeNavigation(t *testing.T) {
-	server := newFakeCDPServer(t, []map[string]any{
-		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app"},
-	})
-	defer server.Close()
-	startFakeDaemon(t, server, "browser_url")
+func TestPressNativeKeyEvents(t *testing.T) {
+	tests := []struct {
+		key, domKey, downType, downText string
+		virtualKey, modifiers           int
+	}{
+		{key: "Control+Shift+ArrowRight", domKey: "ArrowRight", downType: "rawKeyDown", virtualKey: 39, modifiers: 10},
+		{key: "Enter", domKey: "Enter", downType: "keyDown", downText: "\r", virtualKey: 13},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			server := newFakeCDPServer(t, []map[string]any{
+				{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app"},
+			})
+			defer server.Close()
+			startFakeDaemon(t, server, "browser_url")
 
-	var out, errOut bytes.Buffer
-	code := cli.Execute(context.Background(), []string{"press", "Control+Shift+ArrowRight", "--selector", "input#q", "--json"}, &out, &errOut, cli.BuildInfo{})
-	if code != cli.ExitOK {
-		t.Fatalf("press exit = %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
-	}
-	want := []string{"rawKeyDown", "keyUp"}
-	for _, event := range fakeLifecycleEvents(t, server) {
-		if !strings.HasPrefix(event, "key:") {
-			continue
-		}
-		var got struct {
-			Type       string `json:"type"`
-			Key        string `json:"key"`
-			Code       string `json:"code"`
-			Text       string `json:"text"`
-			Modifiers  int    `json:"modifiers"`
-			VirtualKey int    `json:"windowsVirtualKeyCode"`
-		}
-		if err := json.Unmarshal([]byte(strings.TrimPrefix(event, "key:")), &got); err != nil {
-			t.Fatal(err)
-		}
-		if len(want) == 0 || got.Type != want[0] || got.Key != "ArrowRight" || got.Code != "ArrowRight" || got.Text != "" || got.Modifiers != 10 || got.VirtualKey != 39 {
-			t.Fatalf("unexpected key event %+v, remaining event types %v", got, want)
-		}
-		want = want[1:]
-	}
-	if len(want) != 0 {
-		t.Fatalf("missing key events %v", want)
+			var out, errOut bytes.Buffer
+			code := cli.Execute(context.Background(), []string{"press", tt.key, "--selector", "input#q", "--json"}, &out, &errOut, cli.BuildInfo{})
+			if code != cli.ExitOK {
+				t.Fatalf("press exit = %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
+			}
+			type keyEvent struct {
+				Type       string `json:"type"`
+				Key        string `json:"key"`
+				Code       string `json:"code"`
+				Text       string `json:"text"`
+				Modifiers  int    `json:"modifiers"`
+				VirtualKey int    `json:"windowsVirtualKeyCode"`
+			}
+			var got []keyEvent
+			for _, event := range fakeLifecycleEvents(t, server) {
+				if !strings.HasPrefix(event, "key:") {
+					continue
+				}
+				var key keyEvent
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(event, "key:")), &key); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, key)
+			}
+			want := []keyEvent{
+				{Type: tt.downType, Key: tt.domKey, Code: tt.domKey, Text: tt.downText, Modifiers: tt.modifiers, VirtualKey: tt.virtualKey},
+				{Type: "keyUp", Key: tt.domKey, Code: tt.domKey, Modifiers: tt.modifiers, VirtualKey: tt.virtualKey},
+			}
+			if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+				t.Fatalf("key events = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

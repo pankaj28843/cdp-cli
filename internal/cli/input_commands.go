@@ -2041,15 +2041,11 @@ func (a *app) newPressCommand() *cobra.Command {
 			}
 
 			var result pressResult
-			if nativeKey != "" || strings.EqualFold(strings.TrimSpace(args[0]), "Enter") {
-				var outcome browserflow.DispatchOutcome
-				if nativeKey != "" {
-					outcome, err = browserflow.PressNativeKey(ctx, session, resolvedSelector, nativeKey, virtualKey, modifiers)
-				} else if resolvedSelector != "" {
-					outcome, err = browserflow.PressEnterOnSelector(ctx, session, resolvedSelector)
-				} else {
-					outcome, err = browserflow.PressEnter(ctx, session)
-				}
+			if strings.EqualFold(strings.TrimSpace(args[0]), "Enter") {
+				nativeKey, virtualKey = "Enter", 13
+			}
+			if nativeKey != "" {
+				outcome, err := browserflow.PressNativeKey(ctx, session, resolvedSelector, nativeKey, virtualKey, modifiers)
 				if err != nil {
 					switch outcome.Dispatch {
 					case browserflow.DispatchPerformed:

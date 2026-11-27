@@ -1242,6 +1242,12 @@ sleep 0.2
 wait "$indexed_direct_dialog_confirm_pid"
 dialog_wait_pid=""
 jq -e --arg id "$protocol_index_target_id" --argjson index "$protocol_index" '.ok == true and .target.id == $id and .target_index == $index and .wait.matched == true and .dialog.action == "dismiss" and .dialog.accepted == false and .dialog.handled == true and .dialog.prompt_text_supplied == false' "$indexed_direct_dialog_confirm_report" >/dev/null
+# Enter activates the focused submit button through Chrome's default action.
+"$binary" eval '(() => { const owner = document.createElement("button"); owner.id = "native-enter-owner"; owner.style.position = "fixed"; const dialog = document.createElement("dialog"); dialog.id = "native-enter-dialog"; dialog.innerHTML = "<form method=dialog><button id=native-enter-cancel value=cancel>Cancel</button></form>"; document.body.append(owner, dialog); owner.focus({preventScroll: true}); dialog.showModal(); })()' --target "$protocol_index_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" press Enter --selector "#native-enter-cancel" --wait-selector "#native-enter-dialog:not([open])" --target "$protocol_index_target_id" --state-dir "$state_dir/cdp-state" --json\
+  | jq -e '.ok and .press.dispatched and .press.verified' >/dev/null
+"$binary" eval '(() => { const dialog = document.querySelector("#native-enter-dialog"); const owner = document.querySelector("#native-enter-owner"); const state = [dialog.returnValue, document.activeElement === owner]; dialog.remove(); owner.remove(); return state; })()' --target "$protocol_index_target_id" --state-dir "$state_dir/cdp-state" --json\
+  | jq -e '.result.value == ["cancel", true]' >/dev/null
 emulation_index_report="$state_dir/emulation-target-index.json"
 "$binary" emulate viewport --preset mobile --target-index "$protocol_index" --state-dir "$state_dir/cdp-state" --json >"$emulation_index_report"
 jq -e --arg id "$protocol_index_target_id" --argjson index "$protocol_index" '.ok == true and .target.id == $id and .target_index == $index and .emulation.viewport.width == 390 and .emulation.viewport.height == 844' "$emulation_index_report" >/dev/null

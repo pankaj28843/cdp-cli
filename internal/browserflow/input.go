@@ -33,7 +33,7 @@ func InsertText(ctx context.Context, session *cdp.PageSession, text string) erro
 func PressEnter(ctx context.Context, session *cdp.PageSession) (DispatchOutcome, error) {
 	// The DOM key/code pair avoids routing repeated provider Enter events
 	// through native menu machinery in headless Chrome on macOS.
-	return pressKey(ctx, session, "", "Enter", 0, 0)
+	return pressKey(ctx, session, "", "Enter", "", 0, 0)
 }
 
 // PressEscape dismisses one reversible browser control such as a menu. It uses
@@ -83,15 +83,20 @@ func PressEnterOnSelector(
 	if strings.TrimSpace(selector) == "" {
 		return DispatchOutcome{Dispatch: DispatchNotPerformed}, fmt.Errorf("selector is required")
 	}
-	return pressKey(ctx, session, selector, "Enter", 0, 0)
+	return pressKey(ctx, session, selector, "Enter", "", 0, 0)
 }
 
-// PressNativeKey sends a non-printing key with CDP's modifier mask and virtual key code.
+// PressNativeKey sends browser input for CLI navigation and default actions.
 func PressNativeKey(ctx context.Context, session *cdp.PageSession, selector, key string, virtualKey, modifiers int) (DispatchOutcome, error) {
-	return pressKey(ctx, session, selector, key, virtualKey, modifiers)
+	// Carriage return lets Chrome run the default action of a focused button.
+	text := ""
+	if key == "Enter" {
+		text = "\r"
+	}
+	return pressKey(ctx, session, selector, key, text, virtualKey, modifiers)
 }
 
-func pressKey(ctx context.Context, session *cdp.PageSession, selector, key string, virtualKey, modifiers int) (DispatchOutcome, error) {
+func pressKey(ctx context.Context, session *cdp.PageSession, selector, key, text string, virtualKey, modifiers int) (DispatchOutcome, error) {
 	if session == nil {
 		return DispatchOutcome{Dispatch: DispatchNotPerformed}, fmt.Errorf("page session is required")
 	}
@@ -105,17 +110,18 @@ func pressKey(ctx context.Context, session *cdp.PageSession, selector, key strin
 		Type       string `json:"type"`
 		Key        string `json:"key"`
 		Code       string `json:"code"`
+		Text       string `json:"text,omitempty"`
 		VirtualKey int    `json:"windowsVirtualKeyCode,omitempty"`
 		Modifiers  int    `json:"modifiers,omitempty"`
-	}{Type: "keyDown", Key: key, Code: key, VirtualKey: virtualKey, Modifiers: modifiers}
-	if virtualKey != 0 {
+	}{Type: "keyDown", Key: key, Code: key, Text: text, VirtualKey: virtualKey, Modifiers: modifiers}
+	if virtualKey != 0 && text == "" {
 		event.Type = "rawKeyDown"
 	}
 	down, _ := json.Marshal(event)
 	if _, err := session.Exec(ctx, "Input.dispatchKeyEvent", down); err != nil {
 		return DispatchOutcome{Dispatch: DispatchUnknown, RawInputAttempted: true}, fmt.Errorf("%s keyDown outcome is ambiguous", key)
 	}
-	event.Type = "keyUp"
+	event.Type, event.Text = "keyUp", ""
 	up, _ := json.Marshal(event)
 	if _, err := session.Exec(ctx, "Input.dispatchKeyEvent", up); err != nil {
 		return DispatchOutcome{Dispatch: DispatchPerformed, RawInputAttempted: true}, fmt.Errorf("%s keyUp confirmation failed after keyDown", key)
