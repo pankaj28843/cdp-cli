@@ -42,7 +42,7 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria) error {
+func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
 		if err != nil {
@@ -100,6 +100,14 @@ func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root 
 		if err != nil {
 			return blocked(err.Error())
 		}
+		if network.kind != "" {
+			if err := setupNetworkEventWait(ctx, client, session.SessionID); err != nil {
+				return frameInspectionError(parentID, frameID, "network_enable", err)
+			}
+			if _, err := client.DrainSessionEvents(ctx, session.SessionID); err != nil {
+				return frameInspectionError(parentID, frameID, "network_baseline", err)
+			}
+		}
 		if err := verifyFrameBoundaries(ctx, parentID, frameID, boundaries); err != nil {
 			return err
 		}
@@ -108,6 +116,7 @@ func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root 
 		if current, err := actionBackendNodeID(ctx, session, contextID, selector); err != nil || current != node {
 			return blocked("the document or element changed before click dispatch")
 		}
+		started := time.Now()
 		action := "trial"
 		if !trial {
 			if err := dispatchMouseClick(ctx, root, x, y, false); err != nil {
@@ -143,6 +152,14 @@ func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root 
 			click.Verified = &verified
 			report["verification"] = wait
 		}
+		var networkErr error
+		if network.kind != "" {
+			network.criteria.FrameID = frameID
+			var wait map[string]any
+			wait, verified, networkErr = network.collect(ctx, client, session, target, started, a.effectiveNetworkWaitTimeout())
+			addNetworkWaitToClickReport(report, network.kind, wait)
+			click.Verified = &verified
+		}
 		after := target
 		if !trial {
 			after, _ = refreshedClickTarget(ctx, client, target)
@@ -152,6 +169,9 @@ func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root 
 		report["after_target"], report["final_target"] = pageRow(after), pageRow(after)
 		report["page_state"] = clickPageState(target, after)
 		report["click"] = click
+		if networkErr != nil {
+			return networkWaitError(ctx, parentID, network.kind, network.criteria, report, networkErr)
+		}
 		if !verified {
 			action = "click-unverified"
 		}

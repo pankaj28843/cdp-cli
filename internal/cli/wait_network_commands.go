@@ -21,6 +21,7 @@ const (
 )
 
 type networkWaitCriteria struct {
+	FrameID      string
 	URL          string
 	URLContains  string
 	Method       string
@@ -374,7 +375,7 @@ func collectNetworkEvent(ctx context.Context, client browserEventClient, session
 			return false
 		}
 		update, ok := networkRequestFromEvent(event)
-		if !ok || update.ID == "" {
+		if !ok || update.ID == "" || (criteria.FrameID != "" && update.FrameID != criteria.FrameID) {
 			return false
 		}
 		observation.EventCount++
@@ -408,7 +409,12 @@ func collectNetworkEvent(ctx context.Context, client browserEventClient, session
 	}
 
 	var observation networkWaitObservation
-	events, err := client.DrainEvents(ctx)
+	drain, read := client.DrainEvents, client.ReadEvent
+	if criteria.FrameID != "" {
+		drain = func(ctx context.Context) ([]cdp.Event, error) { return client.DrainSessionEvents(ctx, sessionID) }
+		read = func(ctx context.Context) (cdp.Event, error) { return client.ReadSessionEvent(ctx, sessionID) }
+	}
+	events, err := drain(ctx)
 	if err != nil {
 		return observation, err
 	}
@@ -418,7 +424,7 @@ func collectNetworkEvent(ctx context.Context, client browserEventClient, session
 		}
 	}
 	for {
-		event, err := client.ReadEvent(ctx)
+		event, err := read(ctx)
 		if err != nil {
 			return observation, err
 		}
@@ -732,6 +738,9 @@ func networkWaitReport(kind string, criteria networkWaitCriteria, observation ne
 
 func networkWaitCriteriaReport(criteria networkWaitCriteria) map[string]any {
 	out := map[string]any{}
+	if criteria.FrameID != "" {
+		out["frame_id"] = criteria.FrameID
+	}
 	if criteria.URL != "" {
 		out["url"] = criteria.URL
 	}

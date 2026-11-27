@@ -10,10 +10,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pankaj28843/cdp-cli/internal/artifacts"
 	"github.com/pankaj28843/cdp-cli/internal/browserflow"
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/spf13/cobra"
 )
+
+type clickNetworkWait struct {
+	kind     string
+	criteria networkWaitCriteria
+	redact   string
+	redactor *artifacts.Redactor
+}
+
+func (w clickNetworkWait) collect(ctx context.Context, client browserEventClient, session *cdp.PageSession, target cdp.TargetInfo, started time.Time, timeout time.Duration) (map[string]any, bool, error) {
+	observation, err := collectNetworkEvent(ctx, client, session.SessionID, w.kind, w.criteria)
+	report := networkWaitReport(w.kind, w.criteria, observation, time.Since(started), timeout, w.redact, w.redactor)
+	report["target"] = pageRow(target)
+	return report, observation.Matched, err
+}
 
 type clickResult struct {
 	URL        string       `json:"url"`
@@ -307,9 +322,46 @@ func (a *app) newClickCommand() *cobra.Command {
 				if targetID == "" {
 					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
 				}
-				if strategy == "dom" || (waitModeCount > 0 && stateWaitCount == 0) || diagnosticsOut != "" || formTokenName != "" {
-					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial and state waits", ExitUsage, []string{"cdp click --help"})
+				if strategy == "dom" || waitPopup || waitDownload || waitDialog || waitFileChooser || diagnosticsOut != "" || formTokenName != "" {
+					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and request or response waits", ExitUsage, []string{"cdp click --help"})
 				}
+			}
+
+			var network clickNetworkWait
+			if waitRequest || waitResponse {
+				if waitRequest {
+					network.kind = networkWaitKindRequest
+					network.criteria = networkWaitCriteria{
+						URL:          waitRequestURL,
+						URLContains:  waitRequestMatchURL,
+						Method:       waitRequestMethod,
+						ResourceType: waitRequestResourceType,
+					}
+					network.redact = waitRequestRedact
+				} else {
+					network.kind = networkWaitKindResponse
+					network.criteria = networkWaitCriteria{
+						URL:          waitResponseURL,
+						URLContains:  waitResponseMatchURL,
+						Method:       waitResponseMethod,
+						ResourceType: waitResponseResourceType,
+						Status:       waitResponseStatus,
+						StatusMin:    waitResponseStatusMin,
+						StatusMax:    waitResponseStatusMax,
+						StatusSet:    cmd.Flags().Changed("wait-response-status"),
+						StatusMinSet: cmd.Flags().Changed("wait-response-status-min"),
+						StatusMaxSet: cmd.Flags().Changed("wait-response-status-max"),
+					}
+					network.redact = waitResponseRedact
+				}
+				if err := normalizeNetworkWaitCriteria(&network.criteria); err != nil {
+					return err
+				}
+				redactor, err := networkWaitRedactor(network.redact)
+				if err != nil {
+					return err
+				}
+				network.redactor = redactor
 			}
 
 			ctx, cancel := a.browserCommandContext(cmd)
@@ -332,7 +384,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -426,9 +478,6 @@ func (a *app) newClickCommand() *cobra.Command {
 			var fileChooserCriteria fileChooserWaitCriteria
 			var fileChooserReport map[string]any
 			var fileChooserErr error
-			var networkWaitKind string
-			var networkCriteria networkWaitCriteria
-			var networkRedact string
 			var networkReport map[string]any
 			var networkErr error
 			if waitPopup {
@@ -528,42 +577,11 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 			}
 			if waitRequest || waitResponse {
-				if waitRequest {
-					networkWaitKind = networkWaitKindRequest
-					networkCriteria = networkWaitCriteria{
-						URL:          waitRequestURL,
-						URLContains:  waitRequestMatchURL,
-						Method:       waitRequestMethod,
-						ResourceType: waitRequestResourceType,
-					}
-					networkRedact = waitRequestRedact
-				} else {
-					networkWaitKind = networkWaitKindResponse
-					networkCriteria = networkWaitCriteria{
-						URL:          waitResponseURL,
-						URLContains:  waitResponseMatchURL,
-						Method:       waitResponseMethod,
-						ResourceType: waitResponseResourceType,
-						Status:       waitResponseStatus,
-						StatusMin:    waitResponseStatusMin,
-						StatusMax:    waitResponseStatusMax,
-						StatusSet:    cmd.Flags().Changed("wait-response-status"),
-						StatusMinSet: cmd.Flags().Changed("wait-response-status-min"),
-						StatusMaxSet: cmd.Flags().Changed("wait-response-status-max"),
-					}
-					networkRedact = waitResponseRedact
-				}
-				if err := normalizeNetworkWaitCriteria(&networkCriteria); err != nil {
-					return err
-				}
-				if _, err := networkWaitRedactor(networkRedact); err != nil {
-					return err
-				}
 				if err := setupNetworkEventWait(ctx, client, session.SessionID); err != nil {
-					return commandError("connection_failed", "connection", fmt.Sprintf("click %s wait target %s: %v", networkWaitKind, target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
+					return commandError("connection_failed", "connection", fmt.Sprintf("click %s wait target %s: %v", network.kind, target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
 				}
 				if _, err := client.DrainEvents(ctx); err != nil {
-					return commandError("connection_failed", "connection", fmt.Sprintf("click %s wait target %s: %v", networkWaitKind, target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
+					return commandError("connection_failed", "connection", fmt.Sprintf("click %s wait target %s: %v", network.kind, target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
 				}
 			}
 
@@ -692,19 +710,9 @@ func (a *app) newClickCommand() *cobra.Command {
 					fileChooserErr = err
 				}
 			}
-			if waitRequest || waitResponse {
-				redactor, err := networkWaitRedactor(networkRedact)
-				if err != nil {
-					return err
-				}
-				observation, err := collectNetworkEvent(ctx, client, session.SessionID, networkWaitKind, networkCriteria)
-				networkReport = networkWaitReport(networkWaitKind, networkCriteria, observation, time.Since(eventWaitStart), a.effectiveNetworkWaitTimeout(), networkRedact, redactor)
-				networkReport["target"] = pageRow(target)
-				verified = observation.Matched
+			if network.kind != "" {
+				networkReport, verified, networkErr = network.collect(ctx, client, session, target, eventWaitStart, a.effectiveNetworkWaitTimeout())
 				result.Verified = &verified
-				if err != nil {
-					networkErr = err
-				}
 			}
 
 			finalTarget, refreshErr := refreshedClickTarget(ctx, client, target)
@@ -758,7 +766,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				addFileChooserWaitToClickReport(report, fileChooserReport)
 			}
 			if networkReport != nil {
-				addNetworkWaitToClickReport(report, networkWaitKind, networkReport)
+				addNetworkWaitToClickReport(report, network.kind, networkReport)
 			}
 			if strings.TrimSpace(diagnosticsOut) != "" {
 				diagnostics := clickDiagnostics(target, finalTarget, evidenceSelector, strategy, activate, force, waitText, waitSelector, waitURL, waitURLContains, a.clickTimeout(), result, verification)
@@ -779,7 +787,7 @@ func (a *app) newClickCommand() *cobra.Command {
 					addFileChooserWaitToClickReport(diagnostics, fileChooserReport)
 				}
 				if networkReport != nil {
-					addNetworkWaitToClickReport(diagnostics, networkWaitKind, networkReport)
+					addNetworkWaitToClickReport(diagnostics, network.kind, networkReport)
 				}
 				report["diagnostics"] = diagnostics
 				b, err := json.MarshalIndent(diagnostics, "", "  ")
@@ -806,7 +814,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				return fileChooserWaitError(ctx, target.TargetID, fileChooserCriteria, report, fileChooserErr)
 			}
 			if networkErr != nil {
-				return networkWaitError(ctx, target.TargetID, networkWaitKind, networkCriteria, report, networkErr)
+				return networkWaitError(ctx, target.TargetID, network.kind, network.criteria, report, networkErr)
 			}
 			human := fmt.Sprintf("clicked\t%s\t%s", target.TargetID, result.Selector)
 			if waitPopup {
@@ -836,7 +844,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			return a.render(ctx, human, report)
 		},
 	}
-	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target, also scopes state waits")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target, also scopes state and network waits")
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")

@@ -15,6 +15,7 @@ import (
 )
 
 type networkRequest struct {
+	FrameID           string  `json:"-"`
 	ID                string  `json:"id"`
 	URL               string  `json:"url,omitempty"`
 	Method            string  `json:"method,omitempty"`
@@ -904,6 +905,7 @@ func networkRequestFromEvent(event cdp.Event) (networkRequest, bool) {
 	case "Network.requestWillBeSent":
 		var params struct {
 			RequestID string `json:"requestId"`
+			FrameID   string `json:"frameId"`
 			Type      string `json:"type"`
 			Request   struct {
 				URL    string `json:"url"`
@@ -913,10 +915,11 @@ func networkRequestFromEvent(event cdp.Event) (networkRequest, bool) {
 		if err := json.Unmarshal(event.Params, &params); err != nil {
 			return networkRequest{}, false
 		}
-		return networkRequest{ID: params.RequestID, URL: params.Request.URL, Method: params.Request.Method, ResourceType: params.Type}, true
+		return networkRequest{ID: params.RequestID, FrameID: params.FrameID, URL: params.Request.URL, Method: params.Request.Method, ResourceType: params.Type}, true
 	case "Network.responseReceived":
 		var params struct {
 			RequestID string `json:"requestId"`
+			FrameID   string `json:"frameId"`
 			Type      string `json:"type"`
 			Response  struct {
 				URL        string `json:"url"`
@@ -928,7 +931,7 @@ func networkRequestFromEvent(event cdp.Event) (networkRequest, bool) {
 		if err := json.Unmarshal(event.Params, &params); err != nil {
 			return networkRequest{}, false
 		}
-		return networkRequest{ID: params.RequestID, URL: params.Response.URL, ResourceType: params.Type, Status: params.Response.Status, StatusText: params.Response.StatusText, MimeType: params.Response.MimeType}, true
+		return networkRequest{ID: params.RequestID, FrameID: params.FrameID, URL: params.Response.URL, ResourceType: params.Type, Status: params.Response.Status, StatusText: params.Response.StatusText, MimeType: params.Response.MimeType}, true
 	case "Network.loadingFailed":
 		var params struct {
 			RequestID string `json:"requestId"`

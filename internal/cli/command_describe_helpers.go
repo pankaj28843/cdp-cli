@@ -371,6 +371,7 @@ func commandExamples(path string) []string {
 			"cdp click 'Search' --by role --role button --json",
 			"cdp click 'Search' --by role --role button --trial --json",
 			"cdp click 'Save' --by role --role button --target PAGE_ID --frame FRAME_ID --wait-text Saved --json",
+			"cdp click 'Save' --by role --role button --target PAGE_ID --frame FRAME_ID --wait-response-match-url /api/save --wait-response-status 200 --json",
 			"cdp click 'button[aria-label^=Dictate]' --strategy dom --activate --json",
 			"cdp click 'button.covered' --force --json",
 			"cdp click '[data-testid=row]' --strategy raw-input --activate --wait-text 'Opened' --timeout 10s --json",

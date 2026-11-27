@@ -862,6 +862,23 @@ frame_eval 'window.ownedClicks === undefined' | jq -e '.result.result.value == t
 "$binary" click 'Owned click' --by role --role button --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '[data-done=yes]' --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .click.clicked and .click.strategy == "raw-input" and .click.verified and .verification.matched' >/dev/null
 frame_eval 'window.ownedClicks === 1 && window.ownedClickTrusted === true' | jq -e '.result.result.value == true' >/dev/null
+frame_parent_listener='window.addEventListener("message", event => { if (event.data === "frame-network-parent") fetch("/api/fail?frame-network=parent").then(response => { window.frameNetworkStatus = response.status; }); }); true'
+"$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$frame_parent_listener" '{expression:$expression,returnByValue:true}')" --state-dir "$frame_state" --json \
+  | jq -e '.result.result.value == true' >/dev/null
+frame_eval 'document.querySelector("#owned-click").onclick = () => parent.postMessage("frame-network-parent", location.origin); true' \
+  | jq -e '.result.result.value == true' >/dev/null
+if "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-response-match-url 'frame-network=parent' --timeout 2s --state-dir "$frame_state" --json >"$state_dir/frame-network-mismatch.json"; then
+  exit 1
+fi
+jq -e '.code == "timeout" and .data.click.clicked and (.data.click.verified | not) and .data.response_wait.observed_count == 0' "$state_dir/frame-network-mismatch.json" >/dev/null
+"$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params '{"expression":"window.frameNetworkStatus","returnByValue":true}' --state-dir "$frame_state" --json \
+  | jq -e '.result.result.value == 503' >/dev/null
+frame_eval 'document.querySelector("#owned-click").onclick = () => fetch("/api/fail?frame-network=leaf"); true' \
+  | jq -e '.result.result.value == true' >/dev/null
+"$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-request-match-url 'frame-network=leaf' --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .click.verified and .request_wait.criteria.frame_id == $frame and .request.method == "GET"' >/dev/null
+"$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-response-match-url 'frame-network=leaf' --wait-response-method GET --wait-response-status 503 --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .click.verified and .response_wait.criteria.frame_id == $frame and .response.status == 503' >/dev/null
 navigated_frame_url="$app_url/popup?frame-click=verified"
 navigated_frame_literal="$(jq -nc --arg url "$navigated_frame_url" '$url')"
 frame_eval "document.querySelector('#owned-click').onclick = () => { location.href = $navigated_frame_literal; }; true" \
