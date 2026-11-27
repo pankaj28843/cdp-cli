@@ -407,6 +407,7 @@ func commandExamples(path string) []string {
 			"cdp locator find Save --by role --role button --target <parent-id> --frame <frame-id> --json",
 		},
 		"cdp fill": {
+			"cdp fill 'Email' user@example.com --by label --target PAGE_ID --frame FRAME_ID --json",
 			"cdp fill input[name='email'] user@example.com --json",
 			"cdp fill input[name='email'] user@example.com --target-index 2 --json",
 			"cdp fill 'Search Wikipedia' Aarhus --by label --json",

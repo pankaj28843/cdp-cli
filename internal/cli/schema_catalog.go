@@ -1472,11 +1472,13 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"fill": {
 			Name:        "fill",
-			Description: "Set the value of the first matching form control after actionability checks, or run non-mutating fill checks with --trial. --force records skipped non-essential checks. Optional text, selector, or URL waits verify post-fill state. Accepts a mutually exclusive 1-based page --target-index selector.",
+			Description: "Set the value of the first matching form control after actionability checks, or run non-mutating fill checks with --trial. --force records skipped non-essential checks. Optional text, selector, or URL waits verify post-fill state. --frame scopes resolution, fill, and verification to an exact descendant of --target. Accepts a mutually exclusive 1-based page --target-index selector.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when fill command completed and any requested verification matched, or when --trial actionability checks passed."},
 				{Name: "action", Type: "string", Required: true, Description: "Action name: filled for value updates, trial for --trial checks, or blocked inside actionability_failed error data."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
+				{Name: "parent_target_id", Type: "string", Required: false, Description: "Exact owning page target ID for a frame-scoped fill."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame ID used for fill and verification."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "fill", Type: "fill_result", Required: true, Description: "Selector, matched count, filled boolean, trial/force flags, optional verification boolean, and previous/current values."},
 				{Name: "actionability", Type: "actionability_result", Required: true, Description: "Effective actionability evidence for attached, visible, enabled, editable, supporting checks, force, and skipped-check state."},

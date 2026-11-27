@@ -192,19 +192,7 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		}
 		if criteria.Has() {
 			// The click can replace the frame document or move it to another renderer.
-			wait, err := pollActionVerification(ctx, poll, criteria, func(ctx context.Context, expression, label string, result *waitResult) error {
-				for {
-					err := evaluateExactChildFrame(ctx, client, root, parentID, frameID, expression, label, result)
-					// Chromium can report a missing frame while moving it between targets.
-					if !retryableTransientCommandError(ctx, err) && (err == nil || !strings.Contains(err.Error(), "No frame for given id found")) {
-						return err
-					}
-					if err := sleepForRetryBackoff(ctx, poll, 1); err != nil {
-						return err
-					}
-					*result = waitResult{}
-				}
-			})
+			wait, err := waitForFrameActionVerification(ctx, client, root, parentID, frameID, poll, criteria)
 			if err != nil {
 				return err
 			}
@@ -418,4 +406,20 @@ func frameHitIsDescendant(ctx context.Context, session *cdp.PageSession, context
 		"arguments": []map[string]string{{"objectId": hitObject}}, "returnByValue": true,
 	}, &result)
 	return err == nil && result.Result.Value
+}
+
+func waitForFrameActionVerification(ctx context.Context, client cdp.CommandClient, root *cdp.PageSession, parentID, frameID string, poll time.Duration, criteria actionWaitCriteria) (waitResult, error) {
+	return pollActionVerification(ctx, poll, criteria, func(ctx context.Context, expression, label string, result *waitResult) error {
+		for {
+			err := evaluateExactChildFrame(ctx, client, root, parentID, frameID, expression, label, result)
+			// Chromium can report a missing frame while moving it between targets.
+			if !retryableTransientCommandError(ctx, err) && (err == nil || !strings.Contains(err.Error(), "No frame for given id found")) {
+				return err
+			}
+			if err := sleepForRetryBackoff(ctx, poll, 1); err != nil {
+				return err
+			}
+			*result = waitResult{}
+		}
+	})
 }

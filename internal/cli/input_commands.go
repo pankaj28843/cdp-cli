@@ -1453,7 +1453,7 @@ func addInputTargetIndexEvidence(report map[string]any, targetIndex int) {
 }
 
 func (a *app) newFillCommand() *cobra.Command {
-	var targetID string
+	var targetID, frameID string
 	var urlContains string
 	var titleContains string
 	var locatorOpts locatorActionOptions
@@ -1476,6 +1476,10 @@ func (a *app) newFillCommand() *cobra.Command {
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
 			}
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp fill --help"})
+			}
+			criteria := actionWaitCriteria{Text: waitText, Selector: waitSelector, URL: waitURL, URLContains: waitURLContains}
 			stateWaitCount := 0
 			if strings.TrimSpace(waitText) != "" {
 				stateWaitCount++
@@ -1501,133 +1505,119 @@ func (a *app) newFillCommand() *cobra.Command {
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
 
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
+			defer root.Close(ctx)
 
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "fill")
-			if err != nil {
-				return err
-			}
-
-			actionability, err := evaluateActionability(ctx, session, selector, "fill")
-			if err != nil {
-				return err
-			}
-			if actionability.Error != nil {
-				return invalidSelectorError(selector, actionability.Error, "cdp fill input.email example@example.com --trial --json")
-			}
-			prepareActionability(&actionability, "fill", trial, force)
-			if trial {
-				result := fillResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Filled: false, Trial: true, Force: force, Value: args[1], Previous: ""}
-				report := map[string]any{
-					"ok":            actionability.Actionable,
-					"action":        "trial",
-					"target":        pageRow(target),
-					"fill":          result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				if !actionability.Actionable {
-					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("fill", selector, actionability), ExitCheckFailed, actionabilityRemediations("fill", args[0], selector, locatorOpts), report)
-				}
-				return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
-			}
-			if !actionability.Actionable {
-				result := fillResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Filled: false, Force: force, Value: args[1], Previous: ""}
-				report := map[string]any{
-					"ok":            false,
-					"action":        "blocked",
-					"target":        pageRow(target),
-					"fill":          result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("fill", selector, actionability), ExitCheckFailed, actionabilityRemediations("fill", args[0], selector, locatorOpts), report)
-			}
-
-			var result fillResult
-			if err := evaluateJSONValue(ctx, session, fillExpression(selector, args[1]), "fill", &result); err != nil {
-				return err
-			}
-			result.Force = force
-			if result.Error != nil {
-				return commandError(
-					"invalid_selector",
-					"usage",
-					fmt.Sprintf("fill %q: %s", selector, result.Error.Message),
-					ExitUsage,
-					[]string{"cdp fill input.email example@example.com --json"},
-				)
-			}
-			if !result.Filled {
-				return commandError(
-					"invalid_selector",
-					"usage",
-					fmt.Sprintf("no editable element found for selector %q", selector),
-					ExitUsage,
-					[]string{"cdp fill #name Alice --json"},
-				)
-			}
-			verified := true
-			var verification *waitResult
-			if stateWaitCount > 0 {
-				wait, err := waitForActionVerification(ctx, session, poll, actionWaitCriteria{
-					Text:        waitText,
-					Selector:    waitSelector,
-					URL:         waitURL,
-					URLContains: waitURLContains,
-				})
+			fill := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "fill")
 				if err != nil {
 					return err
 				}
-				verified = wait.Matched
-				result.Verified = &verified
-				verification = &wait
-				if wait.Kind == "url" && strings.TrimSpace(wait.URL) != "" {
-					result.URL = wait.URL
-					result.Title = wait.Title
-					target.URL = wait.URL
-					if strings.TrimSpace(wait.Title) != "" {
-						target.Title = wait.Title
+
+				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "fill", "")
+				if err != nil {
+					return err
+				}
+				if actionability.Error != nil {
+					return invalidSelectorError(selector, actionability.Error, "cdp fill input.email example@example.com --trial --json")
+				}
+				prepareActionability(&actionability, "fill", trial, force)
+				report := map[string]any{"target": pageRow(target), "actionability": actionability}
+				if frameID != "" {
+					report["parent_target_id"], report["frame_id"] = target.TargetID, frameID
+				}
+				if locator != nil {
+					report["locator"], report["resolved_selector"] = locator, selector
+				}
+				addInputTargetIndexEvidence(report, targetIndex)
+				if trial || !actionability.Actionable {
+					action := "blocked"
+					if trial {
+						action = "trial"
+					}
+					report["ok"], report["action"] = actionability.Actionable, action
+					report["fill"] = fillResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Trial: trial, Force: force, Value: args[1]}
+					if !actionability.Actionable {
+						return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("fill", selector, actionability), ExitCheckFailed, actionabilityRemediations("fill", args[0], selector, locatorOpts), report)
+					}
+					return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
+				}
+				if frameID != "" {
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
 					}
 				}
+
+				var result fillResult
+				if err := evaluateJSONValueInContext(ctx, session, contextID, fillExpression(selector, args[1]), "fill", &result); err != nil {
+					return err
+				}
+				result.Force = force
+				if result.Error != nil {
+					return commandError(
+						"invalid_selector",
+						"usage",
+						fmt.Sprintf("fill %q: %s", selector, result.Error.Message),
+						ExitUsage,
+						[]string{"cdp fill input.email example@example.com --json"},
+					)
+				}
+				if !result.Filled {
+					return commandError(
+						"invalid_selector",
+						"usage",
+						fmt.Sprintf("no editable element found for selector %q", selector),
+						ExitUsage,
+						[]string{"cdp fill #name Alice --json"},
+					)
+				}
+				verified := true
+				if criteria.Has() {
+					var wait waitResult
+					var err error
+					if frameID == "" {
+						wait, err = waitForActionVerification(ctx, root, poll, criteria)
+					} else {
+						wait, err = waitForFrameActionVerification(ctx, client, root, target.TargetID, frameID, poll, criteria)
+					}
+					if err != nil {
+						return err
+					}
+					verified = wait.Matched
+					result.Verified = &verified
+					report["verification"] = wait
+					if wait.Kind == "url" && strings.TrimSpace(wait.URL) != "" {
+						result.URL = wait.URL
+						result.Title = wait.Title
+						if frameID == "" {
+							target.URL = wait.URL
+							if strings.TrimSpace(wait.Title) != "" {
+								target.Title = wait.Title
+							}
+							report["target"] = pageRow(target)
+						}
+					}
+				}
+				report["ok"], report["action"], report["fill"] = verified, "filled", result
+				human := fmt.Sprintf("filled\t%s\t%s", target.TargetID, result.Selector)
+				if !verified {
+					human = fmt.Sprintf("fill-unverified\t%s\t%s", target.TargetID, result.Selector)
+				}
+				return a.render(ctx, human, report)
 			}
-			report := map[string]any{
-				"ok":            verified,
-				"action":        "filled",
-				"target":        pageRow(target),
-				"fill":          result,
-				"actionability": actionability,
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, fill)
 			}
-			if verification != nil {
-				report["verification"] = verification
-			}
-			if locator != nil {
-				report["locator"] = locator
-				report["resolved_selector"] = selector
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			human := fmt.Sprintf("filled\t%s\t%s", target.TargetID, result.Selector)
-			if !verified {
-				human = fmt.Sprintf("fill-unverified\t%s\t%s", target.TargetID, result.Selector)
-			}
-			return a.render(ctx, human, report)
+			return fill(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target, also scopes verification waits")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without changing the value")

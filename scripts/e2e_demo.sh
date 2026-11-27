@@ -855,6 +855,16 @@ frame_world="$("$binary" protocol exec Page.createIsolatedWorld --target "$frame
 frame_eval() {
   "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$1" --argjson contextId "$frame_world" '{expression:$expression,contextId:$contextId,returnByValue:true}')" --state-dir "$frame_state" --json
 }
+frame_field='(() => { const field = document.createElement("input"); field.id = "owned-fill"; field.setAttribute("aria-label", "Owned field"); field.value = "untouched"; field.oninput = () => field.dataset.filled = "yes"; document.body.prepend(field); return true; })()'
+frame_eval "$frame_field" | jq -e '.result.result.value' >/dev/null
+"$binary" eval "$frame_field" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
+"$binary" fill 'Owned field' trial --by label --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .fill.trial and (.fill.filled | not)' >/dev/null
+"$binary" fill 'Owned field' synthetic --by label --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '[data-filled=yes]' --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" --arg parent "$frame_parent" '.ok and .frame_id == $frame and .parent_target_id == $parent and .fill.previous == "untouched" and .fill.filled and .fill.verified and .verification.matched' >/dev/null
+frame_eval 'document.querySelector("#owned-fill").value' | jq -e '.result.result.value == "synthetic"' >/dev/null
+"$binary" eval 'document.querySelector("#owned-fill").value' --target "$frame_parent" --state-dir "$frame_state" --json \
+  | jq -e '.result.value == "untouched"' >/dev/null
 frame_eval "$frame_button" | jq -e '.result.result.value == true' >/dev/null
 "$binary" click 'Owned click' --by role --role button --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
   | jq -e '.ok and .click.trial and (.click.clicked | not)' >/dev/null
