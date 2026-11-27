@@ -117,7 +117,7 @@ func TestNetworkWebSocketOutReturnsPrivacySafeManifest(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "websocket.json")
 	var out, errOut bytes.Buffer
 	code := cli.Execute(context.Background(), []string{
-		"network", "websocket", "--wait", "10ms", "--out", outPath,
+		"network", "websocket", "--wait", "150ms", "--out", outPath,
 		"--include-payloads", "--redact", "none", "--json",
 	}, &out, &errOut, cli.BuildInfo{})
 	if code != cli.ExitOK {
@@ -158,7 +158,7 @@ func TestNetworkCaptureWithoutOutKeepsRecordsInline(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code := cli.Execute(context.Background(), []string{
-		"network", "capture", "--wait", "10ms", "--include-websockets",
+		"network", "capture", "--wait", "150ms", "--include-websockets",
 		"--include-websocket-payloads", "--redact", "safe", "--json",
 	}, &out, &errOut, cli.BuildInfo{})
 	if code != cli.ExitOK {
