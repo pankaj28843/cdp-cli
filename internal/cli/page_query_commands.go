@@ -2205,6 +2205,11 @@ func propValue(v any) any {
 
 func boolValue(v any) bool { b, _ := v.(bool); return b }
 
+const isFormSubmitControl = `(element) => (
+  (element instanceof HTMLButtonElement && element.type === "submit") ||
+  (element instanceof HTMLInputElement && ["submit", "image"].includes(element.type))
+) && !!element.form`
+
 func clickExpression(selector string) string {
 	selectorJSON, _ := json.Marshal(selector)
 	return fmt.Sprintf(`(() => {
@@ -2219,20 +2224,25 @@ func clickExpression(selector string) string {
   if (elements.length === 0) {
     return { url: location.href, title: document.title, selector, count: 0, clicked: false, error: { name: "NotFoundError", message: "selector matched no elements" }, marker };
   }
+  const element = elements[0];
+  const control = element.closest("button, input, label");
+  const formSubmit = (%s)(control instanceof HTMLLabelElement ? control.control : control);
   try {
-    elements[0].click();
+    element.click();
   } catch (error) {
     return { url: location.href, title: document.title, selector, count: 0, clicked: false, error: { name: error.name, message: error.message }, marker };
   }
-  return { url: location.href, title: document.title, selector, count: elements.length, clicked: true, marker };
-})()`, string(selectorJSON))
+  return { url: location.href, title: document.title, selector, count: elements.length, clicked: true, form_submit: formSubmit, marker };
+})()`, string(selectorJSON), isFormSubmitControl)
 }
 
-func rawClickPointExpression(selector string) string {
+func rawClickPointExpression(selector, formTokenName string) string {
 	selectorJSON, _ := json.Marshal(selector)
+	formTokenNameJSON, _ := json.Marshal(formTokenName)
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_click_point__";
   const selector = %s;
+  const tokenName = %s;
   let elements;
   try {
     elements = Array.from(document.querySelectorAll(selector));
@@ -2243,6 +2253,10 @@ func rawClickPointExpression(selector string) string {
     return { url: location.href, title: document.title, selector, count: 0, clicked: false, strategy: "raw-input", x: 0, y: 0, rect: { x: 0, y: 0, width: 0, height: 0 }, error: { name: "NotFoundError", message: "selector matched no elements" }, marker };
   }
   const element = elements[0];
+  const preflight = tokenName ? formSubmitPreflight(element, tokenName, elements.length) : null;
+  if (preflight && !preflight.ready) {
+    return { url: location.href, title: document.title, selector, count: elements.length, clicked: false, form_preflight: preflight, marker };
+  }
   if (typeof element.scrollIntoView === "function") {
     element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   }
@@ -2257,8 +2271,44 @@ func rawClickPointExpression(selector string) string {
   }
   const x = rect.x + rect.width / 2;
   const y = rect.y + rect.height / 2;
-  return { url: location.href, title: document.title, selector, count: elements.length, clicked: true, strategy: "raw-input", x, y, rect: box, marker };
-})()`, string(selectorJSON))
+  return { url: location.href, title: document.title, selector, count: elements.length, clicked: true, strategy: "raw-input", x, y, rect: box, form_preflight: preflight, marker };
+
+  function formSubmitPreflight(button, tokenName, count) {
+    const evidence = { ready: false, same_origin: false, post: false, hidden_token_present: false, form_data_matches: false };
+    if (!(%s)(button)) return evidence;
+    const form = button.form;
+    const checkDestination = () => {
+      const action = button.getAttribute("formaction") ?? form.getAttribute("action");
+      const method = button.getAttribute("formmethod") ?? form.getAttribute("method");
+      evidence.same_origin = location.origin !== "null" && new URL(action || location.href, document.baseURI).origin === location.origin;
+      evidence.post = method?.toLowerCase() === "post";
+    };
+    try {
+      checkDestination();
+      const controls = Array.from(Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get.call(form));
+      const inputs = controls.filter(control => control instanceof HTMLInputElement && control.name && !control.matches(":disabled"));
+      const token = inputs.find(input => input.type === "hidden" && input.name === tokenName);
+      evidence.hidden_token_present = !!token?.value;
+      const fields = inputs.filter(input => ["text", "email", "tel", "search", "url", "password"].includes(input.type));
+      if (fields.length && evidence.hidden_token_present && evidence.same_origin && evidence.post) {
+        const values = fields.map(input => input.value);
+        const tokenValue = token.value;
+        const data = new FormData(form, button);
+        checkDestination();
+        evidence.form_data_matches = fields.every((input, index) =>
+          input.value === values[index] &&
+          data.getAll(input.name).length === 1 && data.get(input.name) === values[index]
+        ) && token.value === tokenValue && data.getAll(tokenName).length === 1 && data.get(tokenName) === tokenValue;
+      }
+      evidence.ready = count === 1 && button.isConnected && button.form === form && !button.matches(":disabled") &&
+        !form.matches(":invalid") && evidence.same_origin && evidence.post &&
+        evidence.hidden_token_present && evidence.form_data_matches;
+    } catch {
+      // Return only booleans even when page code or FormData fails.
+    }
+    return evidence;
+  }
+})()`, string(selectorJSON), string(formTokenNameJSON), isFormSubmitControl)
 }
 
 func collectFrameSummaries(node *frameTreeNode, parent string) []frameSummary {

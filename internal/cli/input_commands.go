@@ -32,6 +32,17 @@ type clickResult struct {
 	FinalURL   string       `json:"final_url,omitempty"`
 	FinalTitle string       `json:"final_title,omitempty"`
 	Error      *evalError   `json:"error,omitempty"`
+
+	FormSubmit    bool                 `json:"form_submit,omitempty"`
+	FormPreflight *formSubmitPreflight `json:"form_preflight,omitempty"`
+}
+
+type formSubmitPreflight struct {
+	Ready           bool `json:"ready"`
+	SameOrigin      bool `json:"same_origin"`
+	Post            bool `json:"post"`
+	HiddenToken     bool `json:"hidden_token_present"`
+	FormDataMatches bool `json:"form_data_matches"`
 }
 
 type fillResult struct {
@@ -148,7 +159,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	var targetIndex int
 	var urlContains string
 	var titleContains string
-	var strategy string
+	var strategy, formTokenName string
 	var locatorOpts locatorActionOptions
 	var activate bool
 	var waitText string
@@ -206,6 +217,12 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 			if strategy != "auto" && strategy != "dom" && strategy != "raw-input" {
 				return commandError("usage", "usage", "--strategy must be auto, dom, or raw-input", ExitUsage, []string{"cdp click main --strategy raw-input --json"})
+			}
+			if cmd.Flags().Changed("form-submit-token") {
+				if strings.TrimSpace(formTokenName) == "" || strategy == "dom" {
+					return commandError("usage", "usage", "--form-submit-token requires a hidden input name and browser mouse events", ExitUsage, nil)
+				}
+				strategy = "raw-input"
 			}
 			stateWaitCount := 0
 			if strings.TrimSpace(waitText) != "" {
@@ -554,13 +571,16 @@ func (a *app) newClickCommand() *cobra.Command {
 				clickStrategy = "raw-input"
 			}
 			eventWaitStart := time.Now()
-			result, err := performClick(ctx, session, selector, clickStrategy)
+			result, err := performClick(ctx, session, selector, clickStrategy, formTokenName)
 			if err != nil {
 				return err
 			}
 			result.Force = force
 			if result.Error != nil {
 				return invalidSelectorError(publicActionSelector(args[0], selector, locator), result.Error, "cdp click main --json")
+			}
+			if result.FormPreflight != nil && !result.FormPreflight.Ready {
+				return commandErrorWithData("form_preflight_failed", "check_failed", "form preflight failed before click dispatch", ExitCheckFailed, nil, map[string]any{"form_preflight": result.FormPreflight})
 			}
 			if !result.Clicked {
 				evidenceSelector := publicActionSelector(args[0], selector, locator)
@@ -591,8 +611,8 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 				verification = &wait
 				verified = wait.Matched
-				if !verified && strategy == "auto" {
-					fallback, err := performClick(ctx, session, selector, "raw-input")
+				if !verified && clickStrategy == "auto" && !result.FormSubmit {
+					fallback, err := performClick(ctx, session, selector, "raw-input", "")
 					if err != nil {
 						return err
 					}
@@ -808,7 +828,8 @@ func (a *app) newClickCommand() *cobra.Command {
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().StringVar(&strategy, "strategy", "auto", "click strategy: auto, dom, or raw-input")
+	cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto uses a DOM click by default and browser mouse events for event waits. dom uses element.click(). raw-input sends browser mouse events")
+	cmd.Flags().StringVar(&formTokenName, "form-submit-token", "", "use browser mouse events after boolean-only same-origin POST preflight with the named hidden input")
 	addLocatorActionFlags(cmd, &locatorOpts)
 	cmd.Flags().BoolVar(&activate, "activate", false, "bring the target page to the foreground before clicking")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
@@ -855,7 +876,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	return cmd
 }
 
-func performClick(ctx context.Context, session *cdp.PageSession, selector, strategy string) (clickResult, error) {
+func performClick(ctx context.Context, session *cdp.PageSession, selector, strategy, formTokenName string) (clickResult, error) {
 	if strategy == "auto" || strategy == "dom" {
 		var result clickResult
 		if err := evaluateJSONValue(ctx, session, clickExpression(selector), "click", &result); err != nil {
@@ -865,7 +886,7 @@ func performClick(ctx context.Context, session *cdp.PageSession, selector, strat
 		return result, nil
 	}
 	var result clickResult
-	if err := evaluateJSONValue(ctx, session, rawClickPointExpression(selector), "click point", &result); err != nil {
+	if err := evaluateJSONValue(ctx, session, rawClickPointExpression(selector, formTokenName), "click point", &result); err != nil {
 		return clickResult{}, err
 	}
 	if result.Error != nil || !result.Clicked {
@@ -1371,6 +1392,9 @@ func clickDiagnostics(beforeTarget, afterTarget cdp.TargetInfo, selector, reques
 			"x":       click.X,
 			"y":       click.Y,
 		},
+	}
+	if click.FormPreflight != nil {
+		diagnostics["form_preflight"] = click.FormPreflight
 	}
 	if strings.TrimSpace(waitText) != "" {
 		diagnostics["wait"] = map[string]any{"kind": "text", "needle": waitText}

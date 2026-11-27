@@ -3531,15 +3531,20 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 		if selector == "" {
 			selector = "main"
 		}
+		if selector == "#missing-action" {
+			value := map[string]any{"selector": selector, "clicked": false, "error": map[string]any{"name": "NotFoundError", "message": "selector matched no elements"}}
+			return map[string]any{"result": map[string]any{"type": "object", "value": value}}
+		}
 		return map[string]any{
 			"result": map[string]any{
 				"type": "object",
 				"value": map[string]any{
-					"url":      "https://example.test/app",
-					"title":    "Example App",
-					"selector": selector,
-					"count":    1,
-					"clicked":  true,
+					"url":         "https://example.test/app",
+					"title":       "Example App",
+					"selector":    selector,
+					"count":       1,
+					"clicked":     true,
+					"form_submit": selector == "#login-submit",
 				},
 			},
 		}

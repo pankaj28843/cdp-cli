@@ -352,7 +352,7 @@ func TestWaitResponseTimeoutJSON(t *testing.T) {
 	startFakeDaemon(t, server, "browser_url")
 
 	var out, errOut bytes.Buffer
-	code := cli.Execute(context.Background(), []string{"--timeout", "500ms", "wait", "response", "--match-url", "does-not-exist", "--json"}, &out, &errOut, cli.BuildInfo{})
+	code := cli.Execute(context.Background(), []string{"--timeout", "500ms", "wait", "response", "--match-url", "does-not-exist", "--method", "POST", "--resource-type", "XHR", "--status-min", "300", "--json"}, &out, &errOut, cli.BuildInfo{})
 	if code != cli.ExitTimeout {
 		t.Fatalf("wait response timeout exit code = %d, want %d; stdout=%s stderr=%s", code, cli.ExitTimeout, out.String(), errOut.String())
 	}
@@ -367,7 +367,12 @@ func TestWaitResponseTimeoutJSON(t *testing.T) {
 				Matched       bool   `json:"matched"`
 				EventCount    int    `json:"event_count"`
 				ObservedCount int    `json:"observed_count"`
-				Criteria      struct {
+				Candidates    []struct {
+					RequestID  string   `json:"request_id"`
+					URL        string   `json:"url"`
+					Mismatches []string `json:"mismatches"`
+				} `json:"candidates"`
+				Criteria struct {
 					URLContains string `json:"url_contains"`
 				} `json:"criteria"`
 			} `json:"wait"`
@@ -389,6 +394,10 @@ func TestWaitResponseTimeoutJSON(t *testing.T) {
 	}
 	if strings.Contains(got.Data.LastEvent.URL, "token=abc") {
 		t.Fatalf("wait response timeout last URL was not redacted: %q", got.Data.LastEvent.URL)
+	}
+	candidates := got.Data.Wait.Candidates
+	if len(candidates) != 1 || candidates[0].RequestID != "request-ok" || strings.Contains(candidates[0].URL, "token=abc") || strings.Join(candidates[0].Mismatches, ",") != "url_contains,method,resource_type,status_min" {
+		t.Fatalf("wait response timeout candidates = %+v, want one redacted candidate with all mismatched criteria", candidates)
 	}
 	requireFakeLifecycleEvent(t, server, "detach:session-page-1")
 }

@@ -278,7 +278,7 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 					report["suggestion_actionability"] = checks
 					return commandErrorWithData("suggestion_not_actionable", "check_failed", actionabilityFailureMessage("click", suggestionSelector, checks), ExitCheckFailed, actionabilityRemediations("click", suggestionOpts.Query, suggestionSelector, locatorActionOptions{By: suggestionOpts.By, Role: suggestionOpts.Role, Exact: suggestionOpts.Exact, IncludeHidden: suggestionOpts.IncludeHidden, TestIDAttr: suggestionOpts.TestIDAttr, Limit: suggestionOpts.Limit}), report)
 				}
-				click, err := performClick(ctx, session, suggestionSelector, suggestionOpts.Strategy)
+				click, err := performClick(ctx, session, suggestionSelector, suggestionOpts.Strategy, "")
 				if err != nil {
 					return err
 				}

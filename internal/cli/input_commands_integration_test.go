@@ -1299,6 +1299,34 @@ func TestClickVerificationTimeoutJSON(t *testing.T) {
 	}
 }
 
+func TestClickFormSubmitDoesNotRetryAfterUnverifiedDispatch(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app"},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"--timeout", "1s", "click", "#login-submit", "--wait-text", "Never Ready", "--poll", "10ms", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitOK {
+		t.Fatalf("unverified form click exit code = %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var got struct {
+		OK    bool `json:"ok"`
+		Click struct {
+			Strategy string `json:"strategy"`
+			Clicked  bool   `json:"clicked"`
+			Verified *bool  `json:"verified"`
+		} `json:"click"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.OK || !got.Click.Clicked || got.Click.Strategy != "dom" || got.Click.Verified == nil || *got.Click.Verified {
+		t.Fatalf("unverified form click = %+v, want the original DOM dispatch with unknown outcome", got)
+	}
+}
+
 func TestClickRawInputZeroRectJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app", "attached": false},

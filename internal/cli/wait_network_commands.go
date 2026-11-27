@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	networkWaitKindRequest  = "request"
-	networkWaitKindResponse = "response"
-	networkWaitKindIdle     = "network-idle"
+	networkWaitKindRequest    = "request"
+	networkWaitKindResponse   = "response"
+	networkWaitKindIdle       = "network-idle"
+	networkWaitCandidateLimit = 16
 )
 
 type networkWaitCriteria struct {
@@ -38,6 +39,12 @@ type networkWaitObservation struct {
 	LastEvent     *networkWaitEvent
 	EventCount    int
 	ObservedCount int
+	Candidates    []networkWaitCandidate
+}
+
+type networkWaitCandidate struct {
+	networkWaitEvent
+	Mismatches []string `json:"mismatches"`
 }
 
 type networkWaitEvent struct {
@@ -89,6 +96,7 @@ func (a *app) newWaitRequestCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "request",
 		Short: "Wait for a matching Network.requestWillBeSent event",
+		Long:  "Wait for a matching Network.requestWillBeSent event. A timeout includes up to 16 recent candidates and the criteria each missed.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, pageURLContains, titleContains, targetIndex); err != nil {
@@ -224,6 +232,7 @@ func (a *app) newWaitResponseCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "response",
 		Short: "Wait for a matching Network.responseReceived event",
+		Long:  "Wait for a matching Network.responseReceived event. A timeout includes up to 16 recent candidates and the criteria each missed.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, pageURLContains, titleContains, targetIndex); err != nil {
@@ -383,7 +392,14 @@ func collectNetworkEvent(ctx context.Context, client browserEventClient, session
 		observation.ObservedCount++
 		candidate := networkWaitEventFromRequest(kind, event.Method, *record)
 		observation.LastEvent = &candidate
-		if !networkWaitMatches(kind, *record, criteria) {
+		if mismatches := networkWaitMismatches(kind, *record, criteria); len(mismatches) > 0 {
+			rejected := networkWaitCandidate{networkWaitEvent: candidate, Mismatches: mismatches}
+			if len(observation.Candidates) == networkWaitCandidateLimit {
+				copy(observation.Candidates, observation.Candidates[1:])
+				observation.Candidates[networkWaitCandidateLimit-1] = rejected
+			} else {
+				observation.Candidates = append(observation.Candidates, rejected)
+			}
 			return false
 		}
 		observation.Matched = true
@@ -567,31 +583,32 @@ func networkWaitKindForCDPMethod(method string) string {
 	}
 }
 
-func networkWaitMatches(kind string, req networkRequest, criteria networkWaitCriteria) bool {
+func networkWaitMismatches(kind string, req networkRequest, criteria networkWaitCriteria) []string {
+	var mismatches []string
 	if criteria.URL != "" && req.URL != criteria.URL {
-		return false
+		mismatches = append(mismatches, "url")
 	}
 	if criteria.URLContains != "" && !strings.Contains(req.URL, criteria.URLContains) {
-		return false
+		mismatches = append(mismatches, "url_contains")
 	}
 	if criteria.Method != "" && strings.ToUpper(req.Method) != criteria.Method {
-		return false
+		mismatches = append(mismatches, "method")
 	}
 	if criteria.ResourceType != "" && !strings.EqualFold(req.ResourceType, criteria.ResourceType) {
-		return false
+		mismatches = append(mismatches, "resource_type")
 	}
 	if kind == networkWaitKindResponse {
 		if criteria.StatusSet && req.Status != criteria.Status {
-			return false
+			mismatches = append(mismatches, "status")
 		}
 		if criteria.StatusMinSet && req.Status < criteria.StatusMin {
-			return false
+			mismatches = append(mismatches, "status_min")
 		}
 		if criteria.StatusMaxSet && req.Status > criteria.StatusMax {
-			return false
+			mismatches = append(mismatches, "status_max")
 		}
 	}
-	return true
+	return mismatches
 }
 
 func networkWaitEventFromRequest(kind string, cdpMethod string, req networkRequest) networkWaitEvent {
@@ -696,6 +713,14 @@ func networkWaitReport(kind string, criteria networkWaitCriteria, observation ne
 		event := redactNetworkWaitEvent(observation.Event, redactor, "event.url")
 		report["event"] = event
 		wait["event"] = event
+	} else {
+		candidates := make([]networkWaitCandidate, 0, len(observation.Candidates))
+		for _, candidate := range observation.Candidates {
+			candidate.networkWaitEvent = redactNetworkWaitEvent(candidate.networkWaitEvent, redactor, "wait.candidates.url")
+			candidates = append(candidates, candidate)
+		}
+		wait["candidates"] = candidates
+		wait["candidates_omitted"] = observation.ObservedCount - len(candidates)
 	}
 	if observation.LastEvent != nil {
 		last := redactNetworkWaitEvent(*observation.LastEvent, redactor, "last_event.url")

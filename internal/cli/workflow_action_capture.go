@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -158,10 +159,7 @@ func (a *app) newWorkflowActionCaptureCommand() *cobra.Command {
 			}
 
 			actionStarted := time.Now().UTC().Format(time.RFC3339Nano)
-			actionResult, err := performActionCaptureAction(ctx, session, parsedAction)
-			if err != nil {
-				return err
-			}
+			actionResult, actionErr := performActionCaptureAction(ctx, session, parsedAction)
 			actionFinished := time.Now().UTC().Format(time.RFC3339Nano)
 
 			if waitAfter > 0 {
@@ -203,10 +201,13 @@ func (a *app) newWorkflowActionCaptureCommand() *cobra.Command {
 				"collector_errors":   collectorErrors,
 			}
 			report := map[string]any{
-				"ok":       true,
+				"ok":       actionErr == nil,
 				"target":   pageRow(target),
 				"workflow": workflowReport,
 				"action":   actionResult,
+			}
+			if actionErr != nil {
+				report["action_error"] = actionErr.Error()
 			}
 			if evidenceOutDir != "" {
 				report["evidence"] = evidenceReport
@@ -311,6 +312,15 @@ func (a *app) newWorkflowActionCaptureCommand() *cobra.Command {
 				artifacts = append(artifacts, map[string]any{"type": "workflow-action-capture", "path": writtenPath, "bytes": len(b) + 1})
 				report["artifacts"] = artifacts
 			}
+			if actionErr != nil {
+				var cmdErr *CommandError
+				if errors.As(actionErr, &cmdErr) {
+					failure := *cmdErr
+					failure.Data = report
+					return &failure
+				}
+				return commandErrorWithData("action_failed", "runtime", actionErr.Error(), ExitCheckFailed, nil, report)
+			}
 			human := fmt.Sprintf("action-capture\t%s", parsedAction.Type)
 			return a.render(ctx, human, report)
 		},
@@ -412,34 +422,40 @@ func normalizeActionCaptureAction(action actionCaptureAction) (actionCaptureActi
 }
 
 func performActionCaptureAction(ctx context.Context, session *cdp.PageSession, action actionCaptureAction) (map[string]any, error) {
+	report := map[string]any{"type": action.Type, "selector": action.Selector}
+	var evalErr *evalError
 	switch action.Type {
 	case "click":
 		var result clickResult
 		if err := evaluateJSONValue(ctx, session, clickExpression(action.Selector), "action-capture click", &result); err != nil {
-			return nil, err
+			return report, err
 		}
-		return map[string]any{"type": action.Type, "selector": action.Selector, "result": result}, nil
-	case "type":
-		result, err := performTextInput(ctx, session, action.Selector, action.Text, "auto")
+		report["result"], evalErr = result, result.Error
+	case "type", "insert-text":
+		strategy := action.Type
+		if strategy == "type" {
+			strategy = "auto"
+		}
+		result, err := performTextInput(ctx, session, action.Selector, action.Text, strategy)
 		if err != nil {
-			return nil, err
+			return report, err
 		}
-		return map[string]any{"type": action.Type, "selector": action.Selector, "text": action.Text, "result": result}, nil
-	case "insert-text":
-		result, err := performTextInput(ctx, session, action.Selector, action.Text, "insert-text")
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"type": action.Type, "selector": action.Selector, "text": action.Text, "result": result}, nil
+		report["text"] = action.Text
+		report["result"], evalErr = result, result.Error
 	case "press":
 		var result pressResult
 		if err := evaluateJSONValue(ctx, session, pressExpression(action.Key, action.Selector), "action-capture press", &result); err != nil {
-			return nil, err
+			return report, err
 		}
-		return map[string]any{"type": action.Type, "selector": action.Selector, "key": action.Key, "result": result}, nil
+		report["key"] = action.Key
+		report["result"], evalErr = result, result.Error
 	default:
-		return nil, commandError("usage", "usage", "unsupported action type", ExitUsage, []string{"cdp workflow action-capture --action press:Enter --json"})
+		return report, commandError("usage", "usage", "unsupported action type", ExitUsage, []string{"cdp workflow action-capture --action press:Enter --json"})
 	}
+	if evalErr != nil {
+		return report, invalidSelectorError(action.Selector, evalErr, "cdp workflow action-capture --action click:button --json")
+	}
+	return report, nil
 }
 
 func collectActionCaptureEvidence(ctx context.Context, session *cdp.PageSession, includeSet map[string]bool, outDir, phase string, a11yDepth, a11yLimit int, screenshotFullPage bool) (map[string]any, []map[string]any, []map[string]string) {
@@ -578,6 +594,7 @@ func writeActionCaptureEvidenceArtifact(outDir, phase, collector string, payload
 
 func writeActionCaptureManifestArtifact(outDir string, action actionCaptureAction, report map[string]any, artifacts []map[string]any, collectorErrors []map[string]string) (map[string]any, error) {
 	payload := map[string]any{
+		"ok":               report["ok"],
 		"captured_at":      time.Now().UTC().Format(time.RFC3339Nano),
 		"workflow":         report["workflow"],
 		"target":           report["target"],
@@ -587,6 +604,9 @@ func writeActionCaptureManifestArtifact(outDir string, action actionCaptureActio
 		"artifacts":        artifacts,
 		"collector_errors": collectorErrors,
 		"counts":           actionCaptureManifestCounts(report, artifacts, collectorErrors),
+	}
+	if actionErr := report["action_error"]; actionErr != nil {
+		payload["action_error"] = actionErr
 	}
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

@@ -843,6 +843,36 @@ func TestWorkflowActionCaptureJSON(t *testing.T) {
 	}
 }
 
+func TestWorkflowActionCaptureWritesManifestWhenActionFails(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app"},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	dir := t.TempDir()
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"workflow", "action-capture", "--action", "click:#missing-action", "--include", "dom", "--evidence-out-dir", dir, "--wait-before", "0", "--wait-after", "0", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitUsage || !strings.Contains(out.String(), `"code": "invalid_selector"`) {
+		t.Fatalf("failed action exit code = %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "action-capture.manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		OK          bool             `json:"ok"`
+		ActionError string           `json:"action_error"`
+		Artifacts   []map[string]any `json:"artifacts"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.OK || !strings.Contains(got.ActionError, "selector matched no elements") || len(got.Artifacts) != 2 {
+		t.Fatalf("failed action manifest = %+v, want failure and before/after DOM references", got)
+	}
+}
+
 func TestWorkflowActionCaptureIncludesSelectedBoundedResponseBodies(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app", "attached": false},

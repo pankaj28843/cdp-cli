@@ -681,6 +681,30 @@ test "$rendered_after_failure_tabs" -eq "$rendered_baseline_tabs"
   | jq -e '.ok == true and .action == "clicked" and .click.clicked == true and .click.selector == "#action" and .target.url == .after_target.url and .final_target.url == .after_target.url and .page_state.same_target == true and .page_state.url_changed == false and .actionability.actionable == true' >/dev/null
 "$binary" workflow action-capture --target-index 1 --action click:#action --state-dir "$state_dir/cdp-state" --wait-before 0s --wait-after 250ms --json \
   | jq -e '.ok == true and .workflow.include == ["console", "network", "websocket"] and .final_target.id == .target.id and (has("dom") or has("text") | not)' >/dev/null
+# Keep the fixture on the owned demo page and prevent actual submissions.
+"$binary" eval '(() => {
+  const form = document.createElement("form");
+  form.method = "post";
+  form.innerHTML = `<input name="user" required value="synthetic-user"><input name="password" type="password" required value="synthetic-password"><input name="nonce" type="hidden" value="synthetic-token"><button id="login-submit"><span>Submit synthetic login</span></button>`;
+  document.body.prepend(form);
+  window.demoSubmitEvents = [];
+  window.demoSubmitCount = 0;
+  let hydrating = true;
+  form.addEventListener("formdata", event => { if (hydrating) event.formData.set("user", "synthetic-stale"); });
+  document.querySelector("#login-submit").addEventListener("click", event => window.demoSubmitEvents.push(event.isTrusted));
+  form.addEventListener("submit", event => { event.preventDefault(); window.demoSubmitCount += 1; });
+  window.finishDemoHydration = () => { hydrating = false; };
+  return true;
+})()' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" click "#login-submit" --form-submit-token nonce --state-dir "$state_dir/cdp-state" --json >"$state_dir/form-preflight.json" || test "$?" -eq 1
+jq -e '.code == "form_preflight_failed" and (.data.form_preflight == {ready:false,same_origin:true,post:true,hidden_token_present:true,form_data_matches:false})' "$state_dir/form-preflight.json" >/dev/null
+"$binary" eval 'window.finishDemoHydration()' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" click "#login-submit span" --timeout 2s --wait-text "Missing result for synthetic login" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok == false and .click.strategy == "dom" and .click.form_submit and .click.verified == false' >/dev/null
+"$binary" click "#login-submit" --form-submit-token nonce --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .click.strategy == "raw-input" and (.click.form_preflight == {ready:true,same_origin:true,post:true,hidden_token_present:true,form_data_matches:true})' >/dev/null
+"$binary" wait eval 'JSON.stringify(window.demoSubmitEvents) === "[false,true]" && window.demoSubmitCount === 2' --timeout 2s --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" eval 'document.querySelector("#login-submit").form.remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 action_capture_dir="$state_dir/action-capture"
 mkdir -p "$action_capture_dir"
 "$binary" workflow action-capture --target-index 1 --action click:#action --state-dir "$state_dir/cdp-state" --wait-before 0s --wait-after 250ms --include network,console,dom,text,a11y --evidence-out-dir "$action_capture_dir" --json \
@@ -841,6 +865,10 @@ click_response_probe="$(date +%s%N)"
   | jq -e '.ok == true' >/dev/null
 "$binary" click "Save via API" --by role --role button --wait-response --wait-response-match-url "$click_response_probe" --wait-response-method GET --wait-response-status 200 --wait-response-resource-type Fetch --state-dir "$state_dir/cdp-state" --json \
   | jq -e --arg probe "$click_response_probe" '.ok == true and .action == "clicked" and .click.clicked == true and .click.strategy == "raw-input" and .click.verified == true and .response_wait.kind == "response" and .response_wait.matched == true and .response_wait.criteria.url_contains == $probe and .response_wait.criteria.method == "GET" and .response_wait.criteria.status == 200 and .response.cdp_method == "Network.responseReceived" and .response.method == "GET" and .response.status == 200 and (.response.url | contains($probe)) and .response.resource_type == "Fetch" and .response_wait.evidence.bounded == true and .response_wait.evidence.headers == false and .response_wait.evidence.bodies == false' >/dev/null
+mismatch_probe="$(date +%s%N)"
+"$binary" eval "window.__cdpClickResponseProbe = '$mismatch_probe'" --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" click "Save via API" --by role --role button --wait-response-match-url "$mismatch_probe" --wait-response-method GET --wait-response-status 200 --wait-response-resource-type XHR --timeout 2s --state-dir "$state_dir/cdp-state" --json >"$state_dir/response-mismatch.json" || test "$?" -eq 5
+jq -e --arg probe "$mismatch_probe" '.code == "timeout" and .data.click.clicked and any(.data.response_wait.candidates[]; (.url | contains($probe)) and .status == 200 and .resource_type == "Fetch" and .mismatches == ["resource_type"])' "$state_dir/response-mismatch.json" >/dev/null
 submit_search_response_probe="$(date +%s%N)"
 "$binary" eval "window.__cdpClickResponseProbe = '$submit_search_response_probe'" --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true' >/dev/null
