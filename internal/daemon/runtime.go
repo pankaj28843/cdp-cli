@@ -1612,10 +1612,12 @@ func handleRPC(ctx context.Context, conn net.Conn, client runtimeRPCClient, opts
 		params = map[string]any{}
 	}
 	if ownerID != "" {
-		if err := leases.Touch(callCtx, ownerID); err != nil {
+		finish, err := leases.beginCall(callCtx, ownerID)
+		if err != nil {
 			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponseForError("lease_touch_failed", "lifecycle", err))
 			return
 		}
+		defer finish()
 	}
 	err := client.CallSession(callCtx, req.SessionID, req.Method, params, &result)
 	if err != nil {

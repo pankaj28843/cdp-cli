@@ -13,6 +13,7 @@ import (
 
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/pankaj28843/cdp-cli/internal/config"
+	"github.com/pankaj28843/cdp-cli/internal/daemon"
 	"github.com/spf13/cobra"
 )
 
@@ -985,7 +986,12 @@ func (a *app) newWorkflowWebResearchExtractCommand() *cobra.Command {
 			qualityFailureCount := 0
 			for _, result := range collected {
 				if result.Err != nil {
-					failures = append(failures, map[string]any{"url": result.URL, "error": result.Err.Error(), "err_class": classifyWorkflowExtractFailure(result.Err)})
+					class := classifyWorkflowExtractFailure(result.Err)
+					failure := map[string]any{"url": result.URL, "error": result.Err.Error(), "err_class": class}
+					if class == "invocation_lease_unavailable" {
+						failure["retryable"] = true
+					}
+					failures = append(failures, failure)
 					continue
 				}
 				pages = append(pages, map[string]any{"url": result.URL, "report": result.Result.Report})
@@ -1104,6 +1110,10 @@ func (a *app) newWorkflowWebResearchExtractCommand() *cobra.Command {
 func classifyWorkflowExtractFailure(err error) string {
 	if err == nil {
 		return ""
+	}
+	var rpcErr *daemon.RPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == "lease_touch_failed" {
+		return "invocation_lease_unavailable"
 	}
 	var cmdErr *CommandError
 	if errors.As(err, &cmdErr) {

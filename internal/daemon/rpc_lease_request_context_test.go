@@ -327,3 +327,62 @@ func managerHasLeaseTarget(manager *LeaseManager, leaseID, targetID string) bool
 	}
 	return false
 }
+
+func TestHandleRPCKeepsLeaseDuringInflightSnapshot(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	manager, err := newLeaseManager(ctx, t.TempDir(), "headless", func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := manager.Begin(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RegisterTarget(ctx, lease.LeaseID, LeaseTarget{TargetID: "snapshot-target", Disposable: true}); err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	client := &rpcLeaseClient{callSession: func(_ context.Context, _, _ string, _ any, result any) error {
+		close(started)
+		<-release
+		*result.(*json.RawMessage) = json.RawMessage(`{"snapshot":true}`)
+		return nil
+	}}
+	server, peer := net.Pipe()
+	defer peer.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handleRPC(ctx, server, client, holdOptions{}, manager, nil)
+	}()
+	if err := json.NewEncoder(peer).Encode(RPCRequest{
+		Method: "Runtime.evaluate", OwnerID: lease.LeaseID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("snapshot did not reach the fake browser")
+	}
+	now = now.Add(2 * time.Minute)
+	sweep, sweepErr := manager.ReconcileExpired(ctx, client)
+	close(release)
+	var response RPCResponse
+	if err := json.NewDecoder(peer).Decode(&response); err != nil || !response.OK {
+		t.Fatalf("snapshot response = %+v, %v", response, err)
+	}
+	<-done
+	if sweepErr != nil || sweep.ExpiredLeaseCount != 0 || client.closeCalls() != 0 {
+		t.Fatalf("expiry during active snapshot = %+v, %v", sweep, sweepErr)
+	}
+	sweep, err = manager.ReconcileExpired(ctx, client)
+	if err != nil || sweep.ExpiredLeaseCount != 1 || client.closeCalls() != 1 {
+		t.Fatalf("expiry after finished snapshot = %+v, %v", sweep, err)
+	}
+	end, err := manager.End(ctx, client, lease.LeaseID)
+	if err != nil || end.State != "closed" {
+		t.Fatalf("end after expiry = %+v, %v", end, err)
+	}
+}

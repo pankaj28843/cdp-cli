@@ -97,6 +97,7 @@ type LeaseManager struct {
 	cleanupTimeout time.Duration
 	sweepInterval  time.Duration
 	leases         map[string]invocationLease
+	inflight       map[string]int
 }
 
 func NewLeaseManager(ctx context.Context, stateDir, browserMode string) (*LeaseManager, error) {
@@ -116,6 +117,7 @@ func newLeaseManager(ctx context.Context, stateDir, browserMode string, now func
 		cleanupTimeout: defaultLeaseCleanupTimeout,
 		sweepInterval:  defaultLeaseSweepInterval,
 		leases:         map[string]invocationLease{},
+		inflight:       map[string]int{},
 	}
 	if err := m.load(ctx); err != nil {
 		return nil, err
@@ -189,27 +191,22 @@ func (m *LeaseManager) Renew(ctx context.Context, leaseID string, ttl time.Durat
 	return record.LeaseInfo, nil
 }
 
-// Touch extends an active lease using its original TTL. Daemon CDP activity
-// renews the lease without requiring a separate heartbeat RPC from every CLI.
-func (m *LeaseManager) Touch(ctx context.Context, leaseID string) error {
+// beginCall renews the lease and protects it from expiry until the RPC returns.
+func (m *LeaseManager) beginCall(ctx context.Context, leaseID string) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return err
-	}
-	leaseID = strings.TrimSpace(leaseID)
-	if leaseID == "" {
-		return nil
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	record, ok := m.leases[leaseID]
 	if !ok {
-		return fmt.Errorf("lease %s was not found", leaseID)
+		return nil, fmt.Errorf("lease %s was not found", leaseID)
 	}
 	if record.State != leaseStateActive {
-		return fmt.Errorf("lease %s is %s", leaseID, record.State)
+		return nil, fmt.Errorf("lease %s is %s", leaseID, record.State)
 	}
 	previous := record
 	ttl := normalizeLeaseTTL(time.Duration(record.TTLMillis) * time.Millisecond)
@@ -218,9 +215,17 @@ func (m *LeaseManager) Touch(ctx context.Context, leaseID string) error {
 	m.leases[leaseID] = record
 	if err := m.saveLocked(ctx); err != nil {
 		m.leases[leaseID] = previous
-		return fmt.Errorf("persist touched browser invocation lease: %w", err)
+		return nil, fmt.Errorf("persist touched browser invocation lease: %w", err)
 	}
-	return nil
+	m.inflight[leaseID]++
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.inflight[leaseID]--
+		if m.inflight[leaseID] == 0 {
+			delete(m.inflight, leaseID)
+		}
+	}, nil
 }
 
 func (m *LeaseManager) RegisterTarget(ctx context.Context, leaseID string, target LeaseTarget) error {
@@ -413,7 +418,7 @@ func (m *LeaseManager) ReconcileExpired(ctx context.Context, client cdp.CommandC
 	var leaseIDs []string
 	result := LeaseReconcileResult{Checked: true, PendingTargetIDs: []string{}}
 	for leaseID, record := range m.leases {
-		expired := record.State == leaseStateActive && leaseExpired(record.ExpiresAt, now)
+		expired := record.State == leaseStateActive && m.inflight[leaseID] == 0 && leaseExpired(record.ExpiresAt, now)
 		if expired {
 			record.State = leaseStateClosing
 			record.LastError = ""
@@ -474,10 +479,7 @@ func (m *LeaseManager) markClosing(ctx context.Context, leaseID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	record, ok := m.leases[leaseID]
-	if !ok {
-		return fmt.Errorf("lease %s was not found", leaseID)
-	}
-	if record.State == leaseStateCleanupPending {
+	if !ok || record.State == leaseStateCleanupPending {
 		return nil
 	}
 	previous := record
