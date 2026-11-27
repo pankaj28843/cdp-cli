@@ -2181,7 +2181,7 @@ func (a *app) newPressCommand() *cobra.Command {
 }
 
 func (a *app) newHoverCommand() *cobra.Command {
-	var targetID string
+	var targetID, frameID string
 	var urlContains string
 	var titleContains string
 	var locatorOpts locatorActionOptions
@@ -2199,128 +2199,114 @@ func (a *app) newHoverCommand() *cobra.Command {
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
 			}
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp hover --help"})
+			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
 
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
+			defer root.Close(ctx)
 
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "hover")
-			if err != nil {
-				return err
-			}
-			actionability, err := evaluateActionability(ctx, session, selector, "hover")
-			if err != nil {
-				return err
-			}
-			if actionability.Error != nil {
-				return invalidSelectorError(selector, actionability.Error, "cdp hover 'button.primary' --trial --json")
-			}
-			prepareActionability(&actionability, "hover", trial, force)
-			var autoScroll *scrollResult
-			if !trial && shouldAutoScrollBeforePointerAction("hover", actionability) {
-				scrolled, err := autoScrollPointerTarget(ctx, session, selector)
+			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "hover")
 				if err != nil {
 					return err
 				}
-				autoScroll = &scrolled
-				if scrolled.Error == nil && scrolled.After.InViewport {
-					actionability, err = evaluateActionability(ctx, session, selector, "hover")
+				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "hover", "")
+				if err != nil {
+					return err
+				}
+				if actionability.Error != nil {
+					return invalidSelectorError(selector, actionability.Error, "cdp hover 'button.primary' --trial --json")
+				}
+				prepareActionability(&actionability, "hover", trial, force)
+				var autoScroll *scrollResult
+				if !trial && shouldAutoScrollBeforePointerAction("hover", actionability) {
+					scrolled, err := autoScrollPointerTargetInContext(ctx, session, contextID, selector)
 					if err != nil {
 						return err
 					}
-					if actionability.Error != nil {
-						return invalidSelectorError(selector, actionability.Error, "cdp hover 'button.primary' --trial --json")
+					autoScroll = &scrolled
+					if scrolled.Error == nil && scrolled.After.InViewport {
+						actionability, err = evaluateActionabilityInContext(ctx, session, contextID, selector, "hover", "")
+						if err != nil {
+							return err
+						}
+						if actionability.Error != nil {
+							return invalidSelectorError(selector, actionability.Error, "cdp hover 'button.primary' --trial --json")
+						}
+						prepareActionability(&actionability, "hover", trial, force)
 					}
-					prepareActionability(&actionability, "hover", trial, force)
 				}
-			}
-			if trial {
-				result := hoverResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Hovered: false, Trial: true, Force: force, X: actionability.Point.X, Y: actionability.Point.Y}
-				report := map[string]any{
-					"ok":            actionability.Actionable,
-					"action":        "trial",
-					"target":        pageRow(target),
-					"hover":         result,
-					"actionability": actionability,
+				report := map[string]any{"target": pageRow(target), "actionability": actionability}
+				if frameID != "" {
+					report["parent_target_id"], report["frame_id"] = target.TargetID, frameID
 				}
 				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				if !actionability.Actionable {
-					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("hover", selector, actionability), ExitCheckFailed, actionabilityRemediations("hover", args[0], selector, locatorOpts), report)
-				}
-				return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
-			}
-			if !actionability.Actionable {
-				result := hoverResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Hovered: false, Force: force, X: actionability.Point.X, Y: actionability.Point.Y}
-				report := map[string]any{
-					"ok":            false,
-					"action":        "blocked",
-					"target":        pageRow(target),
-					"hover":         result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
+					report["locator"], report["resolved_selector"] = locator, selector
 				}
 				if autoScroll != nil {
 					report["auto_scroll"] = autoScroll
 				}
 				addInputTargetIndexEvidence(report, targetIndex)
-				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("hover", selector, actionability), ExitCheckFailed, actionabilityRemediations("hover", args[0], selector, locatorOpts), report)
-			}
+				if trial || !actionability.Actionable {
+					action := "blocked"
+					if trial {
+						action = "trial"
+					}
+					report["ok"], report["action"] = actionability.Actionable, action
+					report["hover"] = hoverResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Trial: trial, Force: force, X: actionability.Point.X, Y: actionability.Point.Y}
+					if !actionability.Actionable {
+						return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("hover", selector, actionability), ExitCheckFailed, actionabilityRemediations("hover", args[0], selector, locatorOpts), report)
+					}
+					return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
+				}
+				if frameID != "" {
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+				}
 
-			var result hoverResult
-			if err := evaluateJSONValue(ctx, session, hoverExpression(selector), "hover", &result); err != nil {
-				return err
+				var result hoverResult
+				if err := evaluateJSONValueInContext(ctx, session, contextID, hoverExpression(selector), "hover", &result); err != nil {
+					return err
+				}
+				result.Force = force
+				if result.Error != nil {
+					return commandError(
+						"invalid_selector",
+						"usage",
+						fmt.Sprintf("hover %q: %s", selector, result.Error.Message),
+						ExitUsage,
+						[]string{"cdp hover 'button.primary' --json"},
+					)
+				}
+				if !result.Hovered {
+					return commandError(
+						"invalid_selector",
+						"usage",
+						fmt.Sprintf("no matching element found for selector %q", args[0]),
+						ExitUsage,
+						[]string{"cdp hover 'button.primary' --json"},
+					)
+				}
+				report["ok"], report["action"], report["hover"] = true, "hovered", result
+				return a.render(ctx, fmt.Sprintf("hovered\t%s\t%s", target.TargetID, result.Selector), report)
 			}
-			result.Force = force
-			if result.Error != nil {
-				return commandError(
-					"invalid_selector",
-					"usage",
-					fmt.Sprintf("hover %q: %s", selector, result.Error.Message),
-					ExitUsage,
-					[]string{"cdp hover 'button.primary' --json"},
-				)
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, run)
 			}
-			if !result.Hovered {
-				return commandError(
-					"invalid_selector",
-					"usage",
-					fmt.Sprintf("no matching element found for selector %q", args[0]),
-					ExitUsage,
-					[]string{"cdp hover 'button.primary' --json"},
-				)
-			}
-			report := map[string]any{
-				"ok":            true,
-				"action":        "hovered",
-				"target":        pageRow(target),
-				"hover":         result,
-				"actionability": actionability,
-			}
-			if locator != nil {
-				report["locator"] = locator
-				report["resolved_selector"] = selector
-			}
-			if autoScroll != nil {
-				report["auto_scroll"] = autoScroll
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			return a.render(ctx, fmt.Sprintf("hovered\t%s\t%s", target.TargetID, result.Selector), report)
+			return run(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without dispatching hover events")
@@ -2329,7 +2315,7 @@ func (a *app) newHoverCommand() *cobra.Command {
 }
 
 func (a *app) newDragCommand() *cobra.Command {
-	var targetID string
+	var targetID, frameID string
 	var urlContains string
 	var titleContains string
 	var locatorOpts locatorActionOptions
@@ -2347,6 +2333,9 @@ func (a *app) newDragCommand() *cobra.Command {
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
 			}
+			if frameID != "" && targetID == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp drag --help"})
+			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
 
@@ -2359,125 +2348,108 @@ func (a *app) newDragCommand() *cobra.Command {
 				return commandError("invalid_argument", "usage", "dy must be an integer", ExitUsage, []string{"cdp drag '.node' 10 20 --json"})
 			}
 
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, root, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				return err
 			}
-			defer session.Close(ctx)
+			defer root.Close(ctx)
 
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "drag")
-			if err != nil {
-				return err
-			}
-			actionability, err := evaluateActionability(ctx, session, selector, "drag")
-			if err != nil {
-				return err
-			}
-			if actionability.Error != nil {
-				return invalidSelectorError(selector, actionability.Error, "cdp drag '#drag-me' 10 20 --trial --json")
-			}
-			prepareActionability(&actionability, "drag", trial, force)
-			var autoScroll *scrollResult
-			if !trial && shouldAutoScrollBeforePointerAction("drag", actionability) {
-				scrolled, err := autoScrollPointerTarget(ctx, session, selector)
+			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
+				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "drag")
 				if err != nil {
 					return err
 				}
-				autoScroll = &scrolled
-				if scrolled.Error == nil && scrolled.After.InViewport {
-					actionability, err = evaluateActionability(ctx, session, selector, "drag")
+				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "drag", "")
+				if err != nil {
+					return err
+				}
+				if actionability.Error != nil {
+					return invalidSelectorError(selector, actionability.Error, "cdp drag '#drag-me' 10 20 --trial --json")
+				}
+				prepareActionability(&actionability, "drag", trial, force)
+				var autoScroll *scrollResult
+				if !trial && shouldAutoScrollBeforePointerAction("drag", actionability) {
+					scrolled, err := autoScrollPointerTargetInContext(ctx, session, contextID, selector)
 					if err != nil {
 						return err
 					}
-					if actionability.Error != nil {
-						return invalidSelectorError(selector, actionability.Error, "cdp drag '#drag-me' 10 20 --trial --json")
+					autoScroll = &scrolled
+					if scrolled.Error == nil && scrolled.After.InViewport {
+						actionability, err = evaluateActionabilityInContext(ctx, session, contextID, selector, "drag", "")
+						if err != nil {
+							return err
+						}
+						if actionability.Error != nil {
+							return invalidSelectorError(selector, actionability.Error, "cdp drag '#drag-me' 10 20 --trial --json")
+						}
+						prepareActionability(&actionability, "drag", trial, force)
 					}
-					prepareActionability(&actionability, "drag", trial, force)
 				}
-			}
-			if trial {
-				result := dragResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Dragged: false, Trial: true, Force: force, DeltaX: dx, DeltaY: dy, StartX: actionability.Point.X, StartY: actionability.Point.Y, EndX: actionability.Point.X + float64(dx), EndY: actionability.Point.Y + float64(dy)}
-				report := map[string]any{
-					"ok":            actionability.Actionable,
-					"action":        "trial",
-					"target":        pageRow(target),
-					"drag":          result,
-					"actionability": actionability,
+				report := map[string]any{"target": pageRow(target), "actionability": actionability}
+				if frameID != "" {
+					report["parent_target_id"], report["frame_id"] = target.TargetID, frameID
 				}
 				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
-				}
-				addInputTargetIndexEvidence(report, targetIndex)
-				if !actionability.Actionable {
-					return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("drag", selector, actionability), ExitCheckFailed, actionabilityRemediations("drag", args[0], selector, locatorOpts), report)
-				}
-				return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
-			}
-			if !actionability.Actionable {
-				result := dragResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Dragged: false, Force: force, DeltaX: dx, DeltaY: dy, StartX: actionability.Point.X, StartY: actionability.Point.Y, EndX: actionability.Point.X + float64(dx), EndY: actionability.Point.Y + float64(dy)}
-				report := map[string]any{
-					"ok":            false,
-					"action":        "blocked",
-					"target":        pageRow(target),
-					"drag":          result,
-					"actionability": actionability,
-				}
-				if locator != nil {
-					report["locator"] = locator
-					report["resolved_selector"] = selector
+					report["locator"], report["resolved_selector"] = locator, selector
 				}
 				if autoScroll != nil {
 					report["auto_scroll"] = autoScroll
 				}
 				addInputTargetIndexEvidence(report, targetIndex)
-				return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("drag", selector, actionability), ExitCheckFailed, actionabilityRemediations("drag", args[0], selector, locatorOpts), report)
-			}
+				if trial || !actionability.Actionable {
+					action := "blocked"
+					if trial {
+						action = "trial"
+					}
+					report["ok"], report["action"] = actionability.Actionable, action
+					report["drag"] = dragResult{URL: actionability.URL, Title: actionability.Title, Selector: selector, Count: actionability.Count, Trial: trial, Force: force, DeltaX: dx, DeltaY: dy, StartX: actionability.Point.X, StartY: actionability.Point.Y, EndX: actionability.Point.X + float64(dx), EndY: actionability.Point.Y + float64(dy)}
+					if !actionability.Actionable {
+						return commandErrorWithData("actionability_failed", "check_failed", actionabilityFailureMessage("drag", selector, actionability), ExitCheckFailed, actionabilityRemediations("drag", args[0], selector, locatorOpts), report)
+					}
+					return a.render(ctx, fmt.Sprintf("trial\t%s\t%s", target.TargetID, selector), report)
+				}
+				if frameID != "" {
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+				}
 
-			var result dragResult
-			if err := evaluateJSONValue(ctx, session, dragExpression(selector, dx, dy), "drag", &result); err != nil {
-				return err
+				var result dragResult
+				if err := evaluateJSONValueInContext(ctx, session, contextID, dragExpression(selector, dx, dy), "drag", &result); err != nil {
+					return err
+				}
+				result.Force = force
+				if result.Error != nil {
+					return commandError(
+						"invalid_selector",
+						"usage",
+						fmt.Sprintf("drag %q: %s", selector, result.Error.Message),
+						ExitUsage,
+						[]string{"cdp drag '#drag-me' 10 20 --json"},
+					)
+				}
+				if !result.Dragged {
+					return commandError(
+						"invalid_selector",
+						"usage",
+						fmt.Sprintf("no matching element found for selector %q", args[0]),
+						ExitUsage,
+						[]string{"cdp drag '#drag-me' 10 20 --json"},
+					)
+				}
+				report["ok"], report["action"], report["drag"] = true, "dragged", result
+				return a.render(ctx, fmt.Sprintf("dragged\t%s\t%s", target.TargetID, result.Selector), report)
 			}
-			result.Force = force
-			if result.Error != nil {
-				return commandError(
-					"invalid_selector",
-					"usage",
-					fmt.Sprintf("drag %q: %s", selector, result.Error.Message),
-					ExitUsage,
-					[]string{"cdp drag '#drag-me' 10 20 --json"},
-				)
+			if frameID != "" {
+				return withExactFrame(ctx, client, root, targetID, frameID, run)
 			}
-			if !result.Dragged {
-				return commandError(
-					"invalid_selector",
-					"usage",
-					fmt.Sprintf("no matching element found for selector %q", args[0]),
-					ExitUsage,
-					[]string{"cdp drag '#drag-me' 10 20 --json"},
-				)
-			}
-			report := map[string]any{
-				"ok":            true,
-				"action":        "dragged",
-				"target":        pageRow(target),
-				"drag":          result,
-				"actionability": actionability,
-			}
-			if locator != nil {
-				report["locator"] = locator
-				report["resolved_selector"] = selector
-			}
-			if autoScroll != nil {
-				report["auto_scroll"] = autoScroll
-			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			return a.render(ctx, fmt.Sprintf("dragged\t%s\t%s", target.TargetID, result.Selector), report)
+			return run(root, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without dispatching drag events")

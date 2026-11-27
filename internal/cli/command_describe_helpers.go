@@ -442,12 +442,14 @@ func commandExamples(path string) []string {
 			"cdp insert-text '[contenteditable=true]' hello --target-index 2 --json",
 		},
 		"cdp hover": {
+			"cdp hover '#handle' --target PAGE_ID --frame FRAME_ID --json",
 			"cdp hover button.primary --json",
 			"cdp hover button.primary --target-index 2 --json",
 			"cdp hover 'Save changes' --by role --role button --trial --json",
 			"cdp hover '#covered-action' --force --url-contains localhost --json",
 		},
 		"cdp drag": {
+			"cdp drag '#handle' 10 20 --target PAGE_ID --frame FRAME_ID --json",
 			"cdp drag '.draggable' 10 20 --json",
 			"cdp drag '.draggable' 10 20 --target-index 2 --json",
 			"cdp drag drag-target 8 12 --by test-id --trial --json",
