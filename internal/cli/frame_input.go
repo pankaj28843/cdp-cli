@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
+	"time"
 
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
 )
@@ -40,7 +42,7 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool) error {
+func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
 		if err != nil {
@@ -113,18 +115,45 @@ func (a *app) runFrameClick(ctx context.Context, client cdp.CommandClient, root 
 			}
 			action = "clicked"
 		}
+		click := clickResult{
+			URL: actionability.URL, Title: actionability.Title, Selector: evidenceSelector,
+			Count: actionability.Count, Clicked: !trial, Trial: trial, Force: force,
+			Strategy: "raw-input", X: x, Y: y, Rect: actionability.Rect,
+		}
+		verified := true
+		if criteria.Has() {
+			// The click can replace the frame document or move it to another renderer.
+			wait, err := pollActionVerification(ctx, poll, criteria, func(ctx context.Context, expression, label string, result *waitResult) error {
+				for {
+					err := evaluateExactChildFrame(ctx, client, root, parentID, frameID, expression, label, result)
+					// Chromium can report a missing frame while moving it between targets.
+					if !retryableTransientCommandError(ctx, err) && (err == nil || !strings.Contains(err.Error(), "No frame for given id found")) {
+						return err
+					}
+					if err := sleepForRetryBackoff(ctx, poll, 1); err != nil {
+						return err
+					}
+					*result = waitResult{}
+				}
+			})
+			if err != nil {
+				return err
+			}
+			verified = wait.Matched
+			click.Verified = &verified
+			report["verification"] = wait
+		}
 		after := target
 		if !trial {
 			after, _ = refreshedClickTarget(ctx, client, target)
 		}
-		report["ok"], report["action"] = true, action
+		report["ok"], report["action"] = verified, action
 		report["target"], report["before_target"] = pageRow(after), pageRow(target)
 		report["after_target"], report["final_target"] = pageRow(after), pageRow(after)
 		report["page_state"] = clickPageState(target, after)
-		report["click"] = clickResult{
-			URL: actionability.URL, Title: actionability.Title, Selector: evidenceSelector,
-			Count: actionability.Count, Clicked: !trial, Trial: trial, Force: force,
-			Strategy: "raw-input", X: x, Y: y, Rect: actionability.Rect,
+		report["click"] = click
+		if !verified {
+			action = "click-unverified"
 		}
 		return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", action, frameID, evidenceSelector), report)
 	})

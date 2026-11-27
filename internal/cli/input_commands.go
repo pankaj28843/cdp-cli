@@ -302,12 +302,13 @@ func (a *app) newClickCommand() *cobra.Command {
 				return err
 			}
 
+			stateWaitCriteria := actionWaitCriteria{Text: waitText, Selector: waitSelector, URL: waitURL, URLContains: waitURLContains}
 			if frameID != "" {
 				if targetID == "" {
 					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
 				}
-				if strategy == "dom" || waitModeCount != 0 || diagnosticsOut != "" || formTokenName != "" {
-					return commandError("usage", "usage", "--frame requires browser mouse events and supports click or --trial", ExitUsage, []string{"cdp click --help"})
+				if strategy == "dom" || (waitModeCount > 0 && stateWaitCount == 0) || diagnosticsOut != "" || formTokenName != "" {
+					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial and state waits", ExitUsage, []string{"cdp click --help"})
 				}
 			}
 
@@ -331,7 +332,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -615,12 +616,6 @@ func (a *app) newClickCommand() *cobra.Command {
 
 			verified := true
 			var verification *waitResult
-			stateWaitCriteria := actionWaitCriteria{
-				Text:        waitText,
-				Selector:    waitSelector,
-				URL:         waitURL,
-				URLContains: waitURLContains,
-			}
 			if stateWaitCriteria.Has() {
 				wait, err := waitForActionVerification(ctx, session, poll, stateWaitCriteria)
 				if err != nil {
@@ -841,7 +836,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			return a.render(ctx, human, report)
 		},
 	}
-	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target, also scopes state waits")
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -852,8 +847,8 @@ func (a *app) newClickCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&activate, "activate", false, "bring the target page to the foreground before clicking")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
 	cmd.Flags().StringVar(&waitSelector, "wait-selector", "", "verify by waiting until this CSS selector matches")
-	cmd.Flags().StringVar(&waitURL, "wait-url", "", "verify by waiting until the page URL exactly matches this URL")
-	cmd.Flags().StringVar(&waitURLContains, "wait-url-contains", "", "verify by waiting until the page URL contains this string")
+	cmd.Flags().StringVar(&waitURL, "wait-url", "", "verify by waiting until the page or selected frame URL exactly matches this URL")
+	cmd.Flags().StringVar(&waitURLContains, "wait-url-contains", "", "verify by waiting until the page or selected frame URL contains this string")
 	cmd.Flags().BoolVar(&waitPopup, "wait-popup", false, "wait for a popup or new tab opened by this click")
 	cmd.Flags().StringVar(&waitPopupURL, "wait-popup-url", "", "substring that the popup URL must contain; implies --wait-popup")
 	cmd.Flags().StringVar(&waitPopupTitle, "wait-popup-title", "", "substring that the popup title must contain; implies --wait-popup")
@@ -1189,6 +1184,12 @@ func waitForClickVerification(ctx context.Context, session *cdp.PageSession, pol
 }
 
 func waitForActionVerification(ctx context.Context, session *cdp.PageSession, poll time.Duration, criteria actionWaitCriteria) (waitResult, error) {
+	return pollActionVerification(ctx, poll, criteria, func(ctx context.Context, expression, label string, result *waitResult) error {
+		return evaluateJSONValue(ctx, session, expression, label, result)
+	})
+}
+
+func pollActionVerification(ctx context.Context, poll time.Duration, criteria actionWaitCriteria, evaluate func(context.Context, string, string, *waitResult) error) (waitResult, error) {
 	start := time.Now()
 	kind := "text"
 	value := strings.TrimSpace(criteria.Text)
@@ -1228,7 +1229,7 @@ func waitForActionVerification(ctx context.Context, session *cdp.PageSession, po
 		}
 
 		var result waitResult
-		if err := evaluateJSONValue(ctx, session, expression(), label, &result); err != nil {
+		if err := evaluate(ctx, expression(), label, &result); err != nil {
 			if clickVerificationTimedOut(ctx, err) {
 				last.ElapsedMS = time.Since(start).Milliseconds()
 				last.PollInterval = poll.String()
