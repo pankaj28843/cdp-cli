@@ -469,7 +469,7 @@ func newFakeCDPServer(t *testing.T, targets []map[string]any) *httptest.Server {
 			} else if req.Method == "Page.enable" {
 				resp["result"] = map[string]any{}
 				dialogEnabledSessions[req.SessionID] = true
-				if strings.Contains(req.SessionID, "dialog") {
+				if strings.Contains(req.SessionID, "dialog") && !fakeTargetBool(targetInfos, strings.TrimPrefix(req.SessionID, "session-"), "dialogOnClick") {
 					events = append(events, map[string]any{
 						"sessionId": req.SessionID,
 						"method":    "Page.javascriptDialogOpening",
@@ -796,6 +796,12 @@ func newFakeCDPServer(t *testing.T, targets []map[string]any) *httptest.Server {
 				resp["result"] = map[string]any{}
 			} else if req.Method == "Input.dispatchMouseEvent" {
 				resp["result"] = map[string]any{}
+				var mouse struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(req.Params, &mouse) == nil && mouse.Type == "mouseReleased" && dialogEnabledSessions[req.SessionID] {
+					events = append(events, syntheticDialogEventsForClick(req.SessionID, targetInfos)...)
+				}
 			} else if req.Method == "Storage.getUsageAndQuota" {
 				resp["result"] = map[string]any{
 					"usage":          128,
@@ -961,7 +967,9 @@ func newFakeCDPServer(t *testing.T, targets []map[string]any) *httptest.Server {
 						events = append(events, syntheticNetworkEventsForClick(req.SessionID, req.Params, targetInfos)...)
 						events = append(events, syntheticPopupEventsForClick(&targetInfos, req.SessionID, req.Params)...)
 						events = append(events, syntheticDownloadEventsForClick(req.SessionID, req.Params, targetInfos)...)
-						events = append(events, syntheticDialogEventsForClick(req.SessionID, req.Params, targetInfos)...)
+						if strings.Contains(string(req.Params), "__cdp_cli_click__") && dialogEnabledSessions[req.SessionID] {
+							events = append(events, syntheticDialogEventsForClick(req.SessionID, targetInfos)...)
+						}
 						events = append(events, syntheticFileChooserEventsForClick(req.SessionID, req.Params, targetInfos)...)
 						applySyntheticTargetAfterWait(targets, req.SessionID, req.Params)
 					}
@@ -997,7 +1005,9 @@ func newFakeCDPServer(t *testing.T, targets []map[string]any) *httptest.Server {
 					events = append(events, syntheticNetworkEventsForClick(req.SessionID, req.Params, targetInfos)...)
 					events = append(events, syntheticPopupEventsForClick(&targetInfos, req.SessionID, req.Params)...)
 					events = append(events, syntheticDownloadEventsForClick(req.SessionID, req.Params, targetInfos)...)
-					events = append(events, syntheticDialogEventsForClick(req.SessionID, req.Params, targetInfos)...)
+					if strings.Contains(string(req.Params), "__cdp_cli_click__") && dialogEnabledSessions[req.SessionID] {
+						events = append(events, syntheticDialogEventsForClick(req.SessionID, targetInfos)...)
+					}
 					events = append(events, syntheticFileChooserEventsForClick(req.SessionID, req.Params, targetInfos)...)
 					applySyntheticTargetAfterWait(targets, req.SessionID, req.Params)
 				}
@@ -1158,11 +1168,7 @@ func syntheticDownloadEventsForClick(sessionID string, params json.RawMessage, t
 	}
 }
 
-func syntheticDialogEventsForClick(sessionID string, params json.RawMessage, targetInfos []map[string]any) []map[string]any {
-	expression := string(params)
-	if !strings.Contains(expression, "__cdp_cli_click__") && !strings.Contains(expression, "__cdp_cli_click_point__") {
-		return nil
-	}
+func syntheticDialogEventsForClick(sessionID string, targetInfos []map[string]any) []map[string]any {
 	targetID := strings.TrimPrefix(sessionID, "session-")
 	if targetID == "" || targetID == sessionID {
 		return nil

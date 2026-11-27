@@ -20,6 +20,7 @@ const (
 )
 
 type dialogWaitCriteria struct {
+	FrameID         string `json:"frame_id,omitempty"`
 	Type            string `json:"type,omitempty"`
 	Message         string `json:"message,omitempty"`
 	MessageContains string `json:"message_contains,omitempty"`
@@ -179,43 +180,74 @@ func setupDialogWait(ctx context.Context, client browserEventClient, sessionID s
 
 func collectDialogEvent(ctx context.Context, client browserEventClient, sessionID string, criteria dialogWaitCriteria) (dialogWaitObservation, error) {
 	observation := dialogWaitObservation{}
-	observe := func(event cdp.Event) {
-		if event.SessionID != "" && event.SessionID != sessionID {
-			return
-		}
-		dialogEvent, ok := dialogWaitEventFromCDP(event)
-		if !ok {
-			return
-		}
-		observation.EventCount++
-		observation.LastEvent = &dialogEvent
-		if !dialogWaitMatches(dialogEvent, criteria) {
-			return
-		}
-		observation.ObservedCount++
-		observation.Event = &dialogEvent
-		observation.Matched = true
-	}
-	events, err := client.DrainEvents(ctx)
-	if err != nil {
-		return observation, err
-	}
-	for _, event := range events {
-		observe(event)
-		if observation.Matched {
-			return observation, nil
-		}
-	}
 	for {
-		event, err := client.ReadEvent(ctx)
+		event, err := client.ReadSessionEvent(ctx, sessionID)
 		if err != nil {
 			return observation, err
 		}
-		observe(event)
-		if observation.Matched {
+		dialog, ok := dialogWaitEventFromCDP(event)
+		if !ok {
+			continue
+		}
+		observation.EventCount++
+		if criteria.FrameID != "" && dialog.FrameID != criteria.FrameID {
+			continue
+		}
+		observation.LastEvent = &dialog
+		if dialogWaitMatches(dialog, criteria) {
+			observation.ObservedCount++
+			observation.Event = &dialog
+			observation.Matched = true
 			return observation, nil
 		}
 	}
+}
+
+func armClickDialogWait(ctx context.Context, client browserEventClient, session *cdp.PageSession, opts dialogWaitOptions) error {
+	if err := setupDialogWait(ctx, client, session.SessionID); err != nil {
+		return dialogWaitError(ctx, session.TargetID, opts, nil, err)
+	}
+	if _, err := client.DrainSessionEvents(ctx, session.SessionID); err != nil {
+		return dialogWaitError(ctx, session.TargetID, opts, nil, err)
+	}
+	return nil
+}
+
+// A modal can block the mouse RPC until its event is handled on the page session.
+func clickWithDialogWait(ctx context.Context, client browserEventClient, session *cdp.PageSession, opts dialogWaitOptions, timeout time.Duration, dispatch func(context.Context) error) (map[string]any, error, error) {
+	redactor, err := networkWaitRedactor(opts.Redact)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	type dispatchResult struct {
+		err         error
+		interrupted bool
+	}
+	sent := make(chan dispatchResult, 1)
+	started := time.Now()
+	go func() {
+		err := dispatch(ctx)
+		sent <- dispatchResult{err: err, interrupted: ctx.Err() != nil}
+		if err != nil {
+			cancel()
+		}
+	}()
+
+	observation, waitErr := collectDialogEvent(ctx, client, session.SessionID, opts.Criteria)
+	report := dialogWaitReport(observation, opts, time.Since(started), timeout, redactor)
+	if waitErr == nil {
+		waitErr = handleDialogWaitAction(ctx, client, session.SessionID, session.TargetID, opts, report)
+	}
+	if waitErr != nil || opts.Action == "none" {
+		cancel()
+	}
+	result := <-sent
+	if result.err != nil && !result.interrupted {
+		return nil, nil, result.err
+	}
+	return report, waitErr, nil
 }
 
 func handleDialogWaitAction(ctx context.Context, client cdp.CommandClient, sessionID, targetID string, opts dialogWaitOptions, report map[string]any) error {

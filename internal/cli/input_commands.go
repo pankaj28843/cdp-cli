@@ -321,8 +321,8 @@ func (a *app) newClickCommand() *cobra.Command {
 				if targetID == "" {
 					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
 				}
-				if strategy == "dom" || waitDialog {
-					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and popup, download, file chooser, request, or response waits", ExitUsage, []string{"cdp click --help"})
+				if strategy == "dom" {
+					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and popup, download, dialog, file chooser, request, or response waits", ExitUsage, []string{"cdp click --help"})
 				}
 			}
 
@@ -429,8 +429,26 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 			}
 
+			var dialog *dialogWaitOptions
+			if waitDialog {
+				dialog = &dialogWaitOptions{
+					Criteria: dialogWaitCriteria{
+						FrameID:         frameID,
+						Type:            waitDialogType,
+						Message:         waitDialogMessage,
+						MessageContains: waitDialogMessageContains,
+					},
+					Action:     waitDialogAction,
+					PromptText: waitDialogPromptText,
+					Redact:     waitDialogRedact,
+				}
+				if err := normalizeDialogWaitOptions(dialog); err != nil {
+					return err
+				}
+			}
+
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, fileChooser, formTokenName, writeDiagnostics)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, fileChooser, dialog, formTokenName, writeDiagnostics)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -516,7 +534,6 @@ func (a *app) newClickCommand() *cobra.Command {
 			var popupErr error
 			var downloadReport map[string]any
 			var downloadErr error
-			var dialogOpts dialogWaitOptions
 			var dialogReport map[string]any
 			var dialogErr error
 			var fileChooserReport map[string]any
@@ -539,27 +556,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 				defer cleanup()
 			}
-			if waitDialog {
-				dialogOpts = dialogWaitOptions{
-					Criteria: dialogWaitCriteria{
-						Type:            waitDialogType,
-						Message:         waitDialogMessage,
-						MessageContains: waitDialogMessageContains,
-					},
-					Action:     waitDialogAction,
-					PromptText: waitDialogPromptText,
-					Redact:     waitDialogRedact,
-				}
-				if err := normalizeDialogWaitOptions(&dialogOpts); err != nil {
-					return err
-				}
-				if err := setupDialogWait(ctx, client, session.SessionID); err != nil {
-					return commandError("connection_failed", "connection", fmt.Sprintf("click dialog wait target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
-				}
-				if _, err := client.DrainEvents(ctx); err != nil {
-					return commandError("connection_failed", "connection", fmt.Sprintf("click dialog wait target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
-				}
-			}
+
 			if fileChooser != nil {
 				cleanup, err := armClickFileChooserWait(ctx, client, session.SessionID, target.TargetID)
 				if err != nil {
@@ -573,6 +570,12 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 				if _, err := client.DrainEvents(ctx); err != nil {
 					return commandError("connection_failed", "connection", fmt.Sprintf("click %s wait target %s: %v", network.kind, target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
+				}
+			}
+
+			if dialog != nil {
+				if err := armClickDialogWait(ctx, client, session, *dialog); err != nil {
+					return err
 				}
 			}
 
@@ -598,7 +601,15 @@ func (a *app) newClickCommand() *cobra.Command {
 				clickStrategy = "raw-input"
 			}
 			eventWaitStart := time.Now()
-			result, err := performClick(ctx, session, selector, clickStrategy, formTokenName)
+			var runClick func(context.Context, func(context.Context) error) error
+			if dialog != nil {
+				runClick = func(ctx context.Context, dispatch func(context.Context) error) error {
+					var err error
+					dialogReport, dialogErr, err = clickWithDialogWait(ctx, client, session, *dialog, a.effectiveNetworkWaitTimeout(), dispatch)
+					return err
+				}
+			}
+			result, err := performClickWithDispatch(ctx, session, selector, clickStrategy, formTokenName, runClick)
 			if err != nil {
 				return err
 			}
@@ -609,7 +620,10 @@ func (a *app) newClickCommand() *cobra.Command {
 			if result.FormPreflight != nil && !result.FormPreflight.Ready {
 				return commandErrorWithData("form_preflight_failed", "check_failed", "form preflight failed before click dispatch", ExitCheckFailed, nil, map[string]any{"form_preflight": result.FormPreflight})
 			}
-			if !result.Clicked {
+			if dialogReport != nil && dialogReport["ok"] == true {
+				result.Clicked = true
+			}
+			if !result.Clicked && dialogErr == nil {
 				evidenceSelector := publicActionSelector(args[0], selector, locator)
 				return commandError(
 					"invalid_selector",
@@ -663,24 +677,9 @@ func (a *app) newClickCommand() *cobra.Command {
 				downloadReport, verified, downloadErr = download.collect(ctx, client, target, eventWaitStart, a.effectiveNetworkWaitTimeout())
 				result.Verified = &verified
 			}
-			if waitDialog {
-				redactor, err := networkWaitRedactor(dialogOpts.Redact)
-				if err != nil {
-					return err
-				}
-				observation, err := collectDialogEvent(ctx, client, session.SessionID, dialogOpts.Criteria)
-				dialogReport = dialogWaitReport(observation, dialogOpts, time.Since(eventWaitStart), a.effectiveNetworkWaitTimeout(), redactor)
-				dialogReport["target"] = pageRow(target)
-				verified = observation.Matched
+			if dialogReport != nil {
+				verified = dialogReport["ok"] == true && dialogErr == nil
 				result.Verified = &verified
-				if err != nil {
-					dialogErr = err
-				}
-				if err == nil {
-					if err := handleDialogWaitAction(ctx, client, session.SessionID, target.TargetID, dialogOpts, dialogReport); err != nil {
-						return err
-					}
-				}
 			}
 			if fileChooser != nil {
 				observation, err := collectFileChooserEvent(ctx, client, session.SessionID, *fileChooser)
@@ -762,7 +761,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				return downloadWaitError(ctx, target.TargetID, download.opts, report, downloadErr)
 			}
 			if dialogErr != nil {
-				return dialogWaitError(ctx, target.TargetID, dialogOpts, report, dialogErr)
+				return dialogWaitError(ctx, target.TargetID, *dialog, report, dialogErr)
 			}
 			if fileChooserErr != nil {
 				return fileChooserWaitError(ctx, target.TargetID, *fileChooser, report, fileChooserErr)
@@ -852,9 +851,18 @@ func (a *app) newClickCommand() *cobra.Command {
 }
 
 func performClick(ctx context.Context, session *cdp.PageSession, selector, strategy, formTokenName string) (clickResult, error) {
+	return performClickWithDispatch(ctx, session, selector, strategy, formTokenName, nil)
+}
+
+func performClickWithDispatch(ctx context.Context, session *cdp.PageSession, selector, strategy, formTokenName string, run func(context.Context, func(context.Context) error) error) (clickResult, error) {
+	if run == nil {
+		run = func(ctx context.Context, dispatch func(context.Context) error) error { return dispatch(ctx) }
+	}
 	if strategy == "auto" || strategy == "dom" {
 		var result clickResult
-		if err := evaluateJSONValue(ctx, session, clickExpression(selector), "click", &result); err != nil {
+		if err := run(ctx, func(ctx context.Context) error {
+			return evaluateJSONValue(ctx, session, clickExpression(selector), "click", &result)
+		}); err != nil {
 			return clickResult{}, err
 		}
 		result.Strategy = "dom"
@@ -867,7 +875,9 @@ func performClick(ctx context.Context, session *cdp.PageSession, selector, strat
 	if result.Error != nil || !result.Clicked {
 		return result, nil
 	}
-	if err := dispatchRawMouseClick(ctx, session, result.X, result.Y); err != nil {
+	if err := run(ctx, func(ctx context.Context) error {
+		return dispatchRawMouseClick(ctx, session, result.X, result.Y)
+	}); err != nil {
 		return clickResult{}, err
 	}
 	result.Strategy = "raw-input"

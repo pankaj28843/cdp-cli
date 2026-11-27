@@ -957,6 +957,11 @@ if "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_fram
   exit 1
 fi
 jq -e --arg frame "$nested_frame_id" '.code == "timeout" and .data.click.clicked and .data.click.verified == false and .data.file_chooser_wait.criteria.frame_id == $frame and .data.file_chooser_wait.event_count == 1 and .data.file_chooser_wait.observed_count == 0 and .data.last_file_chooser_event == null' "$state_dir/frame-chooser-timeout.json" >/dev/null
+frame_eval 'document.querySelector("#owned-click").onclick = () => { document.body.dataset.dialogResult = prompt("synthetic nested prompt"); }; true' \
+  | jq -e '.result.result.value == true' >/dev/null
+"$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-dialog-type prompt --wait-dialog-action accept --wait-dialog-prompt-text fixture --timeout 5s --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .click.verified and .dialog_wait.criteria.frame_id == $frame and .dialog.frame_id == $frame and .dialog.handled and .dialog.accepted and .dialog.prompt_text_supplied' >/dev/null
+frame_eval 'document.body.dataset.dialogResult' | jq -e '.result.result.value == "fixture"' >/dev/null
 navigated_frame_url="$app_url/popup?frame-click=verified"
 navigated_frame_literal="$(jq -nc --arg url "$navigated_frame_url" '$url')"
 frame_eval "document.querySelector('#owned-click').onclick = () => { location.href = $navigated_frame_literal; }; true" \

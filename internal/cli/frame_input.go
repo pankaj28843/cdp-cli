@@ -42,7 +42,7 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, download *clickDownloadWait, fileChooser *fileChooserWaitCriteria, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
+func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, download *clickDownloadWait, fileChooser *fileChooserWaitCriteria, dialog *dialogWaitOptions, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
 		if err != nil {
@@ -146,6 +146,12 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			defer cleanup()
 		}
 
+		if dialog != nil {
+			if err := armClickDialogWait(ctx, client, root, *dialog); err != nil {
+				return err
+			}
+		}
+
 		if err := verifyFrameBoundaries(ctx, parentID, frameID, boundaries); err != nil {
 			return err
 		}
@@ -156,8 +162,19 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		}
 		started := time.Now()
 		action := "trial"
+		var dialogReport map[string]any
+		var dialogErr error
 		if !trial {
-			if err := dispatchMouseClick(ctx, root, x, y, false); err != nil {
+			dispatch := func(ctx context.Context) error {
+				return dispatchMouseClick(ctx, root, x, y, false)
+			}
+			var err error
+			if dialog != nil {
+				dialogReport, dialogErr, err = clickWithDialogWait(ctx, client, root, *dialog, a.effectiveNetworkWaitTimeout(), dispatch)
+			} else {
+				err = dispatch(ctx)
+			}
+			if err != nil {
 				return err
 			}
 			action = "clicked"
@@ -168,6 +185,11 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			Strategy: "raw-input", X: x, Y: y, Rect: actionability.Rect, FormPreflight: preflight,
 		}
 		verified := true
+		if dialogReport != nil {
+			verified = dialogReport["ok"] == true && dialogErr == nil
+			click.Verified = &verified
+			addDialogWaitToClickReport(report, dialogReport)
+		}
 		if criteria.Has() {
 			// The click can replace the frame document or move it to another renderer.
 			wait, err := pollActionVerification(ctx, poll, criteria, func(ctx context.Context, expression, label string, result *waitResult) error {
@@ -253,12 +275,17 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			return fileChooserWaitError(ctx, parentID, *fileChooser, report, fileChooserErr)
 		}
 
+		if dialogErr != nil {
+			return dialogWaitError(ctx, parentID, *dialog, report, dialogErr)
+		}
 		if !verified {
 			action = "click-unverified"
 		} else if popup.OpenerFrameID != "" {
 			action = "clicked-popup"
 		} else if download != nil {
 			action = "clicked-download"
+		} else if dialog != nil {
+			action = "clicked-dialog"
 		} else if fileChooser != nil {
 			action = "clicked-file-chooser"
 		}
