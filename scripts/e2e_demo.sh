@@ -639,8 +639,14 @@ jq -e '.assertion == "hidden" and (.matched | not) and .visible_count == 1 and .
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#dismiss" and .assertion.selector == "button#dismiss" and .assertion.hidden == true and .assertion.visible_count == 0 and .assertion.hidden_count == 1' >/dev/null
 "$binary" assert attached "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.attached == true and .assertion.detached == false and .assertion.count == 1 and .assertion.items[0].role == "button"' >/dev/null
-"$binary" assert detached "#not-present" --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert detached "#not-present" --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/detached-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .assertion.selector == "#not-present" and .assertion.attached == false and .assertion.detached == true and .assertion.count == 0' >/dev/null
+jq -e '.assertion == "detached" and .matched and .count == 0 and .detached and (has("selector") or has("items") | not)' "$state_dir/detached-evidence.json" >/dev/null
+attached_status=0
+"$binary" assert attached "#not-present" --timeout 500ms --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/attached-evidence.json" --json >"$state_dir/attached-result.json" || attached_status=$?
+test "$attached_status" -eq 5
+jq -e '.code == "timeout" and .data.artifact.type == "assert-attached"' "$state_dir/attached-result.json" >/dev/null
+jq -e '.assertion == "attached" and (.matched | not) and .count == 0 and .attempts > 0 and (has("selector") or has("items") | not)' "$state_dir/attached-evidence.json" >/dev/null
 "$binary" assert enabled "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.enabled == true and .assertion.enabled_count == 1 and .assertion.disabled_count == 0' >/dev/null
 "$binary" assert disabled "Disabled target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \

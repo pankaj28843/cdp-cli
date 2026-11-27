@@ -868,10 +868,10 @@ func (a *app) newAssertCommand() *cobra.Command {
 	cmd.AddCommand(a.newAssertRoleCommand())
 	cmd.AddCommand(a.newAssertNameCommand())
 	cmd.AddCommand(a.newAssertAriaSnapshotCommand())
-	cmd.AddCommand(a.newAssertAttachedCommand())
-	cmd.AddCommand(a.newAssertDetachedCommand())
-	cmd.AddCommand(a.newAssertVisibilityCommand("visible", "Assert an element is visible by CSS selector or strict locator"))
-	cmd.AddCommand(a.newAssertVisibilityCommand("hidden", "Assert an element is hidden or absent by CSS selector or strict locator"))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("attached", "Assert an element is attached to the DOM by CSS selector or strict locator", a.runAssertAttachmentCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("detached", "Assert an element is detached from the DOM by CSS selector or strict locator", a.runAssertAttachmentCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("visible", "Assert an element is visible by CSS selector or strict locator", a.runAssertVisibilityCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("hidden", "Assert an element is hidden or absent by CSS selector or strict locator", a.runAssertVisibilityCommand))
 	cmd.AddCommand(a.newAssertInViewportCommand())
 	cmd.AddCommand(a.newAssertEnabledCommand())
 	cmd.AddCommand(a.newAssertDisabledCommand())
@@ -2574,48 +2574,18 @@ func ariaSnapshotAssertionRemediations(selector string, depth, limit int) []stri
 	}
 }
 
-func (a *app) newAssertVisibilityCommand(expected, short string) *cobra.Command {
+func (a *app) newAssertWithEvidenceCommand(expected, short string, run func(*cobra.Command, string, string, locatorActionOptions, string, string, string, string, time.Duration) error) *cobra.Command {
 	var targetID, urlContains, titleContains, outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: expected + " <selector-or-locator>", Short: short, Example: "  cdp assert " + expected + " '#status' --out evidence.json --json", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertVisibilityCommand(cmd, args[0], expected, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
+		return run(cmd, args[0], expected, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	cmd.Flags().StringVar(&outPath, "out", "", "write metadata-only assertion evidence to a JSON file")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) newAssertAttachedCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "attached <selector-or-locator>", Short: "Assert an element is attached to the DOM by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertAttachmentCommand(cmd, args[0], "attached", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) newAssertDetachedCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "detached <selector-or-locator>", Short: "Assert an element is detached from the DOM by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertAttachmentCommand(cmd, args[0], "detached", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
 	return cmd
 }
@@ -3123,7 +3093,7 @@ func enabledAssertionPendingResult(query, expected string, count, attempts int, 
 	}
 }
 
-func (a *app) runAssertAttachmentCommand(cmd *cobra.Command, query, expected string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertAttachmentCommand(cmd *cobra.Command, query, expected string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -3159,8 +3129,19 @@ func (a *app) runAssertAttachmentCommand(cmd *cobra.Command, query, expected str
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := map[string]any{
+			"assertion": expected, "target_id": target.TargetID, "matched": got.Passed,
+			"count": got.Count, "attached": got.Attached, "detached": got.Detached,
+			"attempts": got.Attempts, "elapsed_ms": got.ElapsedMS, "poll_interval": got.PollInterval,
+		}
+		if writeErr := writeAssertionEvidence(outPath, expected, evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("%s assertion for %q did not pass before timeout: %v", expected, query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, attachmentAssertionRemediations(query, selector, resolveOpts), report)
 		}
 		return err
