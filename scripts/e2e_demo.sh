@@ -935,6 +935,28 @@ frame_eval "document.querySelector('#owned-click').onclick = () => { location.hr
 "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-download-url /download/report.txt --download-dir "$state_dir/frame-downloads" --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .click.verified and .download_wait.matched and .download.frame_id == $frame and .download.state == "completed"' >/dev/null
 test -s "$state_dir/frame-downloads/report.txt"
+frame_eval 'const input = document.createElement("input"); input.type = "file"; input.id = "owned-upload"; document.body.prepend(input); true' \
+  | jq -e '.result.result.value == true' >/dev/null
+frame_chooser_result="$state_dir/frame-chooser.json"
+"$binary" click '#owned-upload' --target "$frame_parent" --frame "$nested_frame_id" --wait-file-chooser-mode single --state-dir "$frame_state" --json >"$frame_chooser_result"
+frame_chooser_node="$(jq -er --arg frame "$nested_frame_id" 'select(.ok and .click.verified and .file_chooser_wait.criteria.frame_id == $frame and .file_chooser.frame_id == $frame and .file_chooser.mode == "selectSingle") | .file_chooser.backend_node_id | select(. > 0)' "$frame_chooser_result")"
+printf '%s\n' 'synthetic frame upload' >"$state_dir/frame-upload.txt"
+if "$binary" file chooser "$frame_chooser_node" "$state_dir/frame-upload.txt" --target "$frame_parent" --frame "$frame_id" --state-dir "$frame_state" --json >"$state_dir/wrong-frame-assign.json"; then
+  exit 1
+fi
+frame_eval 'document.querySelector("#owned-upload").files.length' | jq -e '.result.result.value == 0' >/dev/null
+"$binary" file chooser "$frame_chooser_node" "$state_dir/frame-upload.txt" --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .file_chooser.files_set' >/dev/null
+frame_eval 'document.querySelector("#owned-upload").files[0]?.name' | jq -e '.result.result.value == "frame-upload.txt"' >/dev/null
+frame_chooser_listener='const input = document.createElement("input"); input.type = "file"; document.body.append(input); window.addEventListener("message", event => { if (event.data === "frame-chooser") input.click(); }); true'
+"$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$frame_chooser_listener" '{expression:$expression,returnByValue:true}')" --state-dir "$frame_state" --json \
+  | jq -e '.result.result.value == true' >/dev/null
+frame_eval 'document.querySelector("#owned-click").onclick = () => parent.postMessage("frame-chooser", location.origin); true' \
+  | jq -e '.result.result.value == true' >/dev/null
+if "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-file-chooser --timeout 2s --state-dir "$frame_state" --json >"$state_dir/frame-chooser-timeout.json"; then
+  exit 1
+fi
+jq -e --arg frame "$nested_frame_id" '.code == "timeout" and .data.click.clicked and .data.click.verified == false and .data.file_chooser_wait.criteria.frame_id == $frame and .data.file_chooser_wait.event_count == 1 and .data.file_chooser_wait.observed_count == 0 and .data.last_file_chooser_event == null' "$state_dir/frame-chooser-timeout.json" >/dev/null
 navigated_frame_url="$app_url/popup?frame-click=verified"
 navigated_frame_literal="$(jq -nc --arg url "$navigated_frame_url" '$url')"
 frame_eval "document.querySelector('#owned-click').onclick = () => { location.href = $navigated_frame_literal; }; true" \

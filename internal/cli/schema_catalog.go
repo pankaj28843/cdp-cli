@@ -1455,7 +1455,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "dialog_wait", Type: "dialog_wait_result", Required: false, Description: "Post-click JavaScript dialog wait result when --wait-dialog is used, including criteria, handling action, event counts, warnings, and bounded evidence."},
 				{Name: "dialog", Type: "dialog_wait_event", Required: false, Description: "Matched JavaScript dialog metadata, safe URL redaction, and optional accept/dismiss handling evidence."},
 				{Name: "last_dialog_event", Type: "dialog_wait_event", Required: false, Description: "Last observed dialog event when --wait-dialog times out or criteria do not match."},
-				{Name: "file_chooser_wait", Type: "file_chooser_wait_result", Required: false, Description: "Post-click file chooser wait result when --wait-file-chooser is used, including mode criteria, interception state, event counts, warnings, and bounded evidence."},
+				{Name: "file_chooser_wait", Type: "file_chooser_wait_result", Required: false, Description: "Post-click file chooser wait result when --wait-file-chooser is used, including mode criteria, interception state, event counts, warnings, and bounded evidence. With --frame, the event must come from the selected descendant."},
 				{Name: "file_chooser", Type: "file_chooser_wait_event", Required: false, Description: "Matched Page.fileChooserOpened metadata with mode, multiple flag, frame id, and backend node id."},
 				{Name: "last_file_chooser_event", Type: "file_chooser_wait_event", Required: false, Description: "Last observed file chooser event when --wait-file-chooser times out or criteria do not match."},
 				{Name: "request_wait", Type: "network_wait_result", Required: false, Description: "Post-click network request wait result when --wait-request is used, including URL/method/resource criteria, event counts, up to 16 recent rejected candidates with criterion names on mismatch, and redaction mode without headers or bodies. The criteria.frame_id identifies the selected descendant frame when --frame is used."},
@@ -1688,6 +1688,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Name:        "file-chooser",
 			Description: "Validate a detached Page.fileChooserOpened backend node and optionally assign one or more local files through CDP without printing file contents; select its target with --target or a mutually exclusive 1-based page --target-index.",
 			Fields: []schemaField{
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame whose document owns the file input, when --frame is supplied."},
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when file assignment completed or --trial checks passed."},
 				{Name: "action", Type: "string", Required: true, Description: "Action name: files_set for assignment or trial for non-mutating validation."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata, chosen by --target or --target-index."},

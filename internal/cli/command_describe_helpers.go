@@ -381,6 +381,7 @@ func commandExamples(path string) []string {
 			"report_target=\"$(cdp --browser-mode headed open 'https://example.com/reports' --task-id report-download --json | jq -r '.page.target_id')\" && cdp --browser-mode headed click 'Download report' --by role --role link --target \"$report_target\" --wait-download --wait-download-filename report --download-dir tmp/downloads --json && cdp --browser-mode headed page close --target \"$report_target\" --wait-gone --json",
 			"cdp click 'Delete' --by role --role button --wait-dialog --wait-dialog-action dismiss --json",
 			"cdp click 'Upload file' --by label --wait-file-chooser --wait-file-chooser-mode single --json",
+			"cdp click 'Upload file' --by label --target PAGE_ID --frame FRAME_ID --wait-file-chooser --json",
 			"cdp click 'Save' --by role --role button --wait-request --wait-request-match-url /api --wait-request-method POST --json",
 			"cdp click 'Save' --by role --role button --wait-response --wait-response-match-url /api --wait-response-status 200 --json",
 			"cdp click 'Search' --by role --role button --wait-url-contains '/results' --json",

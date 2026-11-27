@@ -321,8 +321,8 @@ func (a *app) newClickCommand() *cobra.Command {
 				if targetID == "" {
 					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
 				}
-				if strategy == "dom" || waitDialog || waitFileChooser {
-					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and popup, download, request, or response waits", ExitUsage, []string{"cdp click --help"})
+				if strategy == "dom" || waitDialog {
+					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and popup, download, file chooser, request, or response waits", ExitUsage, []string{"cdp click --help"})
 				}
 			}
 
@@ -421,8 +421,16 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 			}
 
+			var fileChooser *fileChooserWaitCriteria
+			if waitFileChooser {
+				fileChooser = &fileChooserWaitCriteria{Mode: waitFileChooserMode, FrameID: frameID}
+				if err := normalizeFileChooserWaitCriteria(fileChooser); err != nil {
+					return err
+				}
+			}
+
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, formTokenName, writeDiagnostics)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, fileChooser, formTokenName, writeDiagnostics)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -511,7 +519,6 @@ func (a *app) newClickCommand() *cobra.Command {
 			var dialogOpts dialogWaitOptions
 			var dialogReport map[string]any
 			var dialogErr error
-			var fileChooserCriteria fileChooserWaitCriteria
 			var fileChooserReport map[string]any
 			var fileChooserErr error
 			var networkReport map[string]any
@@ -553,23 +560,12 @@ func (a *app) newClickCommand() *cobra.Command {
 					return commandError("connection_failed", "connection", fmt.Sprintf("click dialog wait target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
 				}
 			}
-			if waitFileChooser {
-				fileChooserCriteria = fileChooserWaitCriteria{Mode: waitFileChooserMode}
-				if err := normalizeFileChooserWaitCriteria(&fileChooserCriteria); err != nil {
+			if fileChooser != nil {
+				cleanup, err := armClickFileChooserWait(ctx, client, session.SessionID, target.TargetID)
+				if err != nil {
 					return err
 				}
-				teardown, err := setupFileChooserWait(ctx, client, session.SessionID)
-				if err != nil {
-					return commandError("connection_failed", "connection", fmt.Sprintf("click file chooser wait target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
-				}
-				defer func() {
-					teardownCtx, teardownCancel := context.WithTimeout(context.Background(), 2*time.Second)
-					defer teardownCancel()
-					_ = teardown(teardownCtx)
-				}()
-				if _, err := client.DrainEvents(ctx); err != nil {
-					return commandError("connection_failed", "connection", fmt.Sprintf("click file chooser wait target %s: %v", target.TargetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
-				}
+				defer cleanup()
 			}
 			if waitRequest || waitResponse {
 				if err := setupNetworkEventWait(ctx, client, session.SessionID); err != nil {
@@ -686,9 +682,9 @@ func (a *app) newClickCommand() *cobra.Command {
 					}
 				}
 			}
-			if waitFileChooser {
-				observation, err := collectFileChooserEvent(ctx, client, session.SessionID, fileChooserCriteria)
-				fileChooserReport = fileChooserWaitReport(observation, fileChooserCriteria, time.Since(eventWaitStart), a.effectiveNetworkWaitTimeout())
+			if fileChooser != nil {
+				observation, err := collectFileChooserEvent(ctx, client, session.SessionID, *fileChooser)
+				fileChooserReport = fileChooserWaitReport(observation, *fileChooser, time.Since(eventWaitStart), a.effectiveNetworkWaitTimeout())
 				fileChooserReport["target"] = pageRow(target)
 				verified = observation.Matched
 				result.Verified = &verified
@@ -769,7 +765,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				return dialogWaitError(ctx, target.TargetID, dialogOpts, report, dialogErr)
 			}
 			if fileChooserErr != nil {
-				return fileChooserWaitError(ctx, target.TargetID, fileChooserCriteria, report, fileChooserErr)
+				return fileChooserWaitError(ctx, target.TargetID, *fileChooser, report, fileChooserErr)
 			}
 			if networkErr != nil {
 				return networkWaitError(ctx, target.TargetID, network.kind, network.criteria, report, networkErr)

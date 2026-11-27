@@ -744,12 +744,12 @@ func (a *app) newFileCommand() *cobra.Command {
 }
 
 func (a *app) newFileChooserCommand() *cobra.Command {
-	var targetID string
+	var targetID, frameID string
 	var trial bool
 	cmd := &cobra.Command{
 		Use:   "chooser <backend-node-id> <path> [path...]",
 		Short: "Set one or more files on a detached DevTools file chooser",
-		Long:  "Validate a Page.fileChooserOpened backend node, then assign one or more local files through DOM.setFileInputFiles. Select the emitting page with --target or the 1-based page-only --target-index because backend node IDs are target-scoped. File contents are never printed.",
+		Long:  "Validate a Page.fileChooserOpened backend node, then assign one or more local files through DOM.setFileInputFiles. Select the emitting page with --target or the 1-based page-only --target-index because backend node IDs are target-scoped. For a frame-scoped chooser, supply the exact page --target and matching --frame. File contents are never printed.",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetIndex, err := inputTargetIndex(cmd, targetID, "", "")
@@ -759,6 +759,11 @@ func (a *app) newFileChooserCommand() *cobra.Command {
 			if strings.TrimSpace(targetID) == "" && targetIndex == 0 {
 				return commandError("target_required", "usage", "file chooser requires --target or --target-index because backend node IDs are target-scoped", ExitUsage, []string{"cdp click 'Upload file' --wait-file-chooser --json", "cdp file chooser <backend-node-id> tmp/upload.txt --target <target-id> --trial --json", "cdp file chooser <backend-node-id> tmp/upload.txt --target-index 2 --trial --json"})
 			}
+			frameID = strings.TrimSpace(frameID)
+			if frameID != "" && strings.TrimSpace(targetID) == "" {
+				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp file chooser --help"})
+			}
+
 			backendNodeID, err := strconv.Atoi(args[0])
 			if err != nil || backendNodeID <= 0 {
 				return commandError("invalid_backend_node", "usage", fmt.Sprintf("backend node ID must be a positive integer: %q", args[0]), ExitUsage, []string{"cdp click 'Upload file' --wait-file-chooser --json"})
@@ -770,42 +775,88 @@ func (a *app) newFileChooserCommand() *cobra.Command {
 
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, "", "", targetIndex)
+			client, session, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, "", "", targetIndex)
 			if err != nil {
 				return err
 			}
 			defer session.Close(ctx)
 
-			result, err := describeFileChooserNode(ctx, session, backendNodeID, args[1:], fileNames, trial)
-			if err != nil {
-				return err
+			use := func(renderer *cdp.PageSession, world int, boundaries []frameBoundary) error {
+				result, err := describeFileChooserNode(ctx, renderer, backendNodeID, args[1:], fileNames, trial)
+				if err != nil {
+					return err
+				}
+				report := map[string]any{
+					"ok":           true,
+					"action":       "files_set",
+					"target":       pageRow(target),
+					"file_chooser": result,
+				}
+				addInputTargetIndexEvidence(report, targetIndex)
+				node := map[string]any{"backendNodeId": backendNodeID}
+				if frameID != "" {
+					objectID, err := resolveFrameChooserInput(ctx, renderer, world, frameID, backendNodeID)
+					if err != nil {
+						return err
+					}
+					if err := verifyFrameBoundaries(ctx, target.TargetID, frameID, boundaries); err != nil {
+						return err
+					}
+					node = map[string]any{"objectId": objectID}
+					report["frame_id"] = frameID
+				}
+				if trial {
+					report["action"] = "trial"
+					return a.render(ctx, fmt.Sprintf("trial\t%s\t%d\t%d", target.TargetID, backendNodeID, len(fileNames)), report)
+				}
+				node["files"] = absPaths
+				if err := execSessionJSON(ctx, renderer, "DOM.setFileInputFiles", node, nil); err != nil {
+					return commandError("file_set_failed", "connection", fmt.Sprintf("set files on chooser backend node %d: %v", backendNodeID, err), ExitConnection, []string{"cdp protocol describe DOM.setFileInputFiles --json", "cdp file chooser " + strconv.Itoa(backendNodeID) + " <path> --target " + shellQuote(target.TargetID) + " --trial --json"})
+				}
+				result.FilesSet = true
+				report["file_chooser"] = result
+				return a.render(ctx, fmt.Sprintf("files\t%s\t%d\t%d", target.TargetID, backendNodeID, len(fileNames)), report)
 			}
-			report := map[string]any{
-				"ok":           true,
-				"action":       "files_set",
-				"target":       pageRow(target),
-				"file_chooser": result,
+			if frameID != "" {
+				return withExactFrame(ctx, client, session, strings.TrimSpace(targetID), frameID, use)
 			}
-			addInputTargetIndexEvidence(report, targetIndex)
-			if trial {
-				report["action"] = "trial"
-				return a.render(ctx, fmt.Sprintf("trial\t%s\t%d\t%d", target.TargetID, backendNodeID, len(fileNames)), report)
-			}
-			if err := execSessionJSON(ctx, session, "DOM.setFileInputFiles", map[string]any{
-				"backendNodeId": backendNodeID,
-				"files":         absPaths,
-			}, nil); err != nil {
-				return commandError("file_set_failed", "connection", fmt.Sprintf("set files on chooser backend node %d: %v", backendNodeID, err), ExitConnection, []string{"cdp protocol describe DOM.setFileInputFiles --json", "cdp file chooser " + strconv.Itoa(backendNodeID) + " <path> --target " + shellQuote(target.TargetID) + " --trial --json"})
-			}
-			result.FilesSet = true
-			report["file_chooser"] = result
-			return a.render(ctx, fmt.Sprintf("files\t%s\t%d\t%d", target.TargetID, backendNodeID, len(fileNames)), report)
+			return use(session, 0, nil)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "explicit page target id or unique prefix that emitted Page.fileChooserOpened")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID for a frame-scoped chooser")
+	cmd.Example = "cdp file chooser 42 tmp/upload.txt --target PAGE_ID --frame FRAME_ID --json"
 	addInputTargetIndexFlag(cmd)
 	cmd.Flags().BoolVar(&trial, "trial", false, "validate the backend node and local files without assigning them")
 	return cmd
+}
+
+func resolveFrameChooserInput(ctx context.Context, renderer *cdp.PageSession, world int, frameID string, backendNodeID int) (string, error) {
+	var resolved struct {
+		Object struct {
+			ID string `json:"objectId"`
+		} `json:"object"`
+	}
+	if err := execSessionJSON(ctx, renderer, "DOM.resolveNode", map[string]any{
+		"backendNodeId": backendNodeID, "executionContextId": world,
+	}, &resolved); err != nil {
+		return "", frameInspectionError(renderer.TargetID, frameID, "chooser_node", err)
+	}
+	var verified struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	if err := execSessionJSON(ctx, renderer, "Runtime.callFunctionOn", map[string]any{
+		"objectId": resolved.Object.ID, "functionDeclaration": "function(){return this.isConnected && this.ownerDocument === document && this.localName === 'input' && this.type === 'file'}",
+		"returnByValue": true,
+	}, &verified); err != nil {
+		return "", frameInspectionError(renderer.TargetID, frameID, "chooser_node", err)
+	}
+	if !verified.Result.Value {
+		return "", commandError("invalid_target", "usage", fmt.Sprintf("backend node %d is outside the selected frame or is no longer a file input", backendNodeID), ExitUsage, []string{"cdp file chooser --help"})
+	}
+	return resolved.Object.ID, nil
 }
 
 func normalizeChooserFilePaths(paths []string) ([]string, []string, error) {

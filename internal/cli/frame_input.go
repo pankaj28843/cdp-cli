@@ -42,7 +42,7 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, download *clickDownloadWait, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
+func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, download *clickDownloadWait, fileChooser *fileChooserWaitCriteria, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
 		if err != nil {
@@ -138,6 +138,14 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			defer cleanup()
 		}
 
+		if fileChooser != nil {
+			cleanup, err := armClickFileChooserWait(ctx, client, session.SessionID, parentID)
+			if err != nil {
+				return err
+			}
+			defer cleanup()
+		}
+
 		if err := verifyFrameBoundaries(ctx, parentID, frameID, boundaries); err != nil {
 			return err
 		}
@@ -206,6 +214,18 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			click.Verified = &verified
 		}
 
+		var fileChooserErr error
+		if fileChooser != nil {
+			observation, err := collectFileChooserEvent(ctx, client, session.SessionID, *fileChooser)
+			fileChooserErr, verified = err, observation.Matched
+			wait := fileChooserWaitReport(observation, *fileChooser, time.Since(started), a.effectiveNetworkWaitTimeout())
+			if observation.Event != nil && observation.Event.BackendNodeID > 0 {
+				wait["next_commands"] = []string{fmt.Sprintf("cdp file chooser %d tmp/upload.txt --target %s --frame %s --json", observation.Event.BackendNodeID, shellQuote(parentID), shellQuote(frameID))}
+			}
+			addFileChooserWaitToClickReport(report, wait)
+			click.Verified = &verified
+		}
+
 		after := target
 		if !trial {
 			after, _ = refreshedClickTarget(ctx, client, target)
@@ -229,12 +249,18 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		if downloadErr != nil {
 			return downloadWaitError(ctx, parentID, download.opts, report, downloadErr)
 		}
+		if fileChooserErr != nil {
+			return fileChooserWaitError(ctx, parentID, *fileChooser, report, fileChooserErr)
+		}
+
 		if !verified {
 			action = "click-unverified"
 		} else if popup.OpenerFrameID != "" {
 			action = "clicked-popup"
 		} else if download != nil {
 			action = "clicked-download"
+		} else if fileChooser != nil {
+			action = "clicked-file-chooser"
 		}
 		return a.render(ctx, fmt.Sprintf("%s\t%s\t%s", action, frameID, evidenceSelector), report)
 	})

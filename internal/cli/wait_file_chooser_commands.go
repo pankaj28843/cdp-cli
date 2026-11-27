@@ -18,7 +18,8 @@ const (
 )
 
 type fileChooserWaitCriteria struct {
-	Mode string `json:"mode,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	FrameID string `json:"frame_id,omitempty"`
 }
 
 type fileChooserWaitEvent struct {
@@ -128,42 +129,46 @@ func setupFileChooserWait(ctx context.Context, client browserEventClient, sessio
 	return teardown, nil
 }
 
+func armClickFileChooserWait(ctx context.Context, client browserEventClient, sessionID, targetID string) (func(), error) {
+	connectionError := func(err error) error {
+		return commandError("connection_failed", "connection", fmt.Sprintf("click file chooser wait target %s: %v", targetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
+	}
+	teardown, err := setupFileChooserWait(ctx, client, sessionID)
+	if err != nil {
+		return nil, connectionError(err)
+	}
+	cleanup := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = teardown(ctx)
+	}
+	if _, err := client.DrainSessionEvents(ctx, sessionID); err != nil {
+		cleanup()
+		return nil, connectionError(err)
+	}
+	return cleanup, nil
+}
+
 func collectFileChooserEvent(ctx context.Context, client browserEventClient, sessionID string, criteria fileChooserWaitCriteria) (fileChooserWaitObservation, error) {
 	observation := fileChooserWaitObservation{}
-	observe := func(event cdp.Event) {
-		if event.SessionID != "" && event.SessionID != sessionID {
-			return
-		}
-		chooserEvent, ok := fileChooserWaitEventFromCDP(event)
-		if !ok {
-			return
-		}
-		observation.EventCount++
-		observation.LastEvent = &chooserEvent
-		if !fileChooserWaitMatches(chooserEvent, criteria) {
-			return
-		}
-		observation.ObservedCount++
-		observation.Event = &chooserEvent
-		observation.Matched = true
-	}
-	events, err := client.DrainEvents(ctx)
-	if err != nil {
-		return observation, err
-	}
-	for _, event := range events {
-		observe(event)
-		if observation.Matched {
-			return observation, nil
-		}
-	}
 	for {
-		event, err := client.ReadEvent(ctx)
+		event, err := client.ReadSessionEvent(ctx, sessionID)
 		if err != nil {
 			return observation, err
 		}
-		observe(event)
-		if observation.Matched {
+		chooser, ok := fileChooserWaitEventFromCDP(event)
+		if !ok {
+			continue
+		}
+		observation.EventCount++
+		if criteria.FrameID != "" && chooser.FrameID != criteria.FrameID {
+			continue
+		}
+		observation.LastEvent = &chooser
+		if criteria.Mode == "" || chooser.Mode == criteria.Mode {
+			observation.ObservedCount++
+			observation.Event = &chooser
+			observation.Matched = true
 			return observation, nil
 		}
 	}
@@ -188,10 +193,6 @@ func fileChooserWaitEventFromCDP(event cdp.Event) (fileChooserWaitEvent, bool) {
 		BackendNodeID: params.BackendNodeID,
 		CDPMethod:     event.Method,
 	}, true
-}
-
-func fileChooserWaitMatches(event fileChooserWaitEvent, criteria fileChooserWaitCriteria) bool {
-	return criteria.Mode == "" || event.Mode == criteria.Mode
 }
 
 func fileChooserWaitReport(observation fileChooserWaitObservation, criteria fileChooserWaitCriteria, elapsed time.Duration, timeout time.Duration) map[string]any {
