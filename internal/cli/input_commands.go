@@ -322,7 +322,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				if targetID == "" {
 					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
 				}
-				if strategy == "dom" || waitPopup || waitDownload || waitDialog || waitFileChooser || diagnosticsOut != "" || formTokenName != "" {
+				if strategy == "dom" || waitPopup || waitDownload || waitDialog || waitFileChooser || formTokenName != "" {
 					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and request or response waits", ExitUsage, []string{"cdp click --help"})
 				}
 			}
@@ -383,8 +383,15 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 			}
 
+			var writeDiagnostics func(map[string]any, string, clickResult) error
+			if strings.TrimSpace(diagnosticsOut) != "" {
+				writeDiagnostics = func(report map[string]any, selector string, click clickResult) error {
+					return writeClickDiagnostics(diagnosticsOut, selector, strategy, activate, force, stateWaitCriteria, a.clickTimeout(), click, report)
+				}
+			}
+
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, writeDiagnostics)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -768,38 +775,10 @@ func (a *app) newClickCommand() *cobra.Command {
 			if networkReport != nil {
 				addNetworkWaitToClickReport(report, network.kind, networkReport)
 			}
-			if strings.TrimSpace(diagnosticsOut) != "" {
-				diagnostics := clickDiagnostics(target, finalTarget, evidenceSelector, strategy, activate, force, waitText, waitSelector, waitURL, waitURLContains, a.clickTimeout(), result, verification)
-				diagnostics["actionability"] = actionability
-				if autoScroll != nil {
-					diagnostics["auto_scroll"] = autoScroll
-				}
-				if popupReport != nil {
-					addPopupWaitToClickReport(diagnostics, popupReport)
-				}
-				if downloadReport != nil {
-					addDownloadWaitToClickReport(diagnostics, downloadReport)
-				}
-				if dialogReport != nil {
-					addDialogWaitToClickReport(diagnostics, dialogReport)
-				}
-				if fileChooserReport != nil {
-					addFileChooserWaitToClickReport(diagnostics, fileChooserReport)
-				}
-				if networkReport != nil {
-					addNetworkWaitToClickReport(diagnostics, network.kind, networkReport)
-				}
-				report["diagnostics"] = diagnostics
-				b, err := json.MarshalIndent(diagnostics, "", "  ")
-				if err != nil {
-					return commandError("internal", "internal", fmt.Sprintf("marshal click diagnostics: %v", err), ExitInternal, []string{"cdp click button --diagnostics-out tmp/click.local.json --json"})
-				}
-				writtenPath, err := writeArtifactFile(diagnosticsOut, append(b, '\n'))
-				if err != nil {
+			if writeDiagnostics != nil {
+				if err := writeDiagnostics(report, evidenceSelector, result); err != nil {
 					return err
 				}
-				report["artifact"] = map[string]any{"type": "click-diagnostics", "path": writtenPath, "bytes": len(b) + 1}
-				report["artifacts"] = []map[string]any{{"type": "click-diagnostics", "path": writtenPath, "bytes": len(b) + 1}}
 			}
 			if popupErr != nil {
 				return popupWaitError(ctx, target.TargetID, popupCriteria, report, popupErr)
@@ -1411,7 +1390,7 @@ func (a *app) clickTimeout() time.Duration {
 	return 10 * time.Second
 }
 
-func clickDiagnostics(beforeTarget, afterTarget cdp.TargetInfo, selector, requestedStrategy string, activate bool, force bool, waitText, waitSelector, waitURL, waitURLContains string, timeout time.Duration, click clickResult, verification *waitResult) map[string]any {
+func writeClickDiagnostics(path, selector, requestedStrategy string, activate, force bool, criteria actionWaitCriteria, timeout time.Duration, click clickResult, report map[string]any) error {
 	diagnostics := map[string]any{
 		"selector":           selector,
 		"requested_strategy": requestedStrategy,
@@ -1419,10 +1398,6 @@ func clickDiagnostics(beforeTarget, afterTarget cdp.TargetInfo, selector, reques
 		"activated":          activate,
 		"force":              force,
 		"timeout":            timeout.String(),
-		"target":             pageRow(afterTarget),
-		"before_target":      pageRow(beforeTarget),
-		"after_target":       pageRow(afterTarget),
-		"page_state":         clickPageState(beforeTarget, afterTarget),
 		"click": map[string]any{
 			"clicked": click.Clicked,
 			"count":   click.Count,
@@ -1434,20 +1409,43 @@ func clickDiagnostics(beforeTarget, afterTarget cdp.TargetInfo, selector, reques
 	if click.FormPreflight != nil {
 		diagnostics["form_preflight"] = click.FormPreflight
 	}
-	if strings.TrimSpace(waitText) != "" {
-		diagnostics["wait"] = map[string]any{"kind": "text", "needle": waitText}
-	} else if strings.TrimSpace(waitSelector) != "" {
-		diagnostics["wait"] = map[string]any{"kind": "selector", "selector": waitSelector}
-	} else if strings.TrimSpace(waitURL) != "" {
-		diagnostics["wait"] = map[string]any{"kind": "url", "condition": "exact", "needle": waitURL}
-	} else if strings.TrimSpace(waitURLContains) != "" {
-		diagnostics["wait"] = map[string]any{"kind": "url", "condition": "contains", "needle": waitURLContains}
+	if strings.TrimSpace(criteria.Text) != "" {
+		diagnostics["wait"] = map[string]any{"kind": "text", "needle": criteria.Text}
+	} else if strings.TrimSpace(criteria.Selector) != "" {
+		diagnostics["wait"] = map[string]any{"kind": "selector", "selector": criteria.Selector}
+	} else if strings.TrimSpace(criteria.URL) != "" {
+		diagnostics["wait"] = map[string]any{"kind": "url", "condition": "exact", "needle": criteria.URL}
+	} else if strings.TrimSpace(criteria.URLContains) != "" {
+		diagnostics["wait"] = map[string]any{"kind": "url", "condition": "contains", "needle": criteria.URLContains}
 	}
-	if verification != nil {
-		diagnostics["verification"] = verification
+	for _, key := range []string{
+		"target", "before_target", "after_target", "page_state",
+		"parent_target_id", "frame_id", "actionability", "auto_scroll", "verification",
+		"popup", "popup_wait", "last_popup_event",
+		"download", "download_wait", "download_event", "download_progress", "last_download_event",
+		"dialog", "dialog_wait", "last_dialog_event",
+		"file_chooser", "file_chooser_wait", "last_file_chooser_event",
+		"request", "request_wait", "last_request_event", "response", "response_wait", "last_response_event",
+		"next_commands",
+	} {
+		if value, ok := report[key]; ok {
+			diagnostics[key] = value
+		}
 	}
-	return diagnostics
+	b, err := json.MarshalIndent(diagnostics, "", "  ")
+	if err != nil {
+		return commandError("internal", "internal", fmt.Sprintf("marshal click diagnostics: %v", err), ExitInternal, []string{"cdp click button --diagnostics-out tmp/click.local.json --json"})
+	}
+	data := append(b, '\n')
+	writtenPath, err := writeArtifactFile(path, data)
+	if err != nil {
+		return err
+	}
+	artifact := map[string]any{"type": "click-diagnostics", "path": writtenPath, "bytes": len(data)}
+	report["diagnostics"], report["artifact"], report["artifacts"] = diagnostics, artifact, []map[string]any{artifact}
+	return nil
 }
+
 func addInputTargetIndexFlag(cmd *cobra.Command) {
 	cmd.Flags().Int("target-index", 0, "select a 1-based page target index")
 }

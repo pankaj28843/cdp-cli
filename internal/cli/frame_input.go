@@ -42,7 +42,7 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait) error {
+func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, writeDiagnostics func(map[string]any, string, clickResult) error) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
 		if err != nil {
@@ -169,6 +169,11 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		report["after_target"], report["final_target"] = pageRow(after), pageRow(after)
 		report["page_state"] = clickPageState(target, after)
 		report["click"] = click
+		if writeDiagnostics != nil {
+			if err := writeDiagnostics(report, evidenceSelector, click); err != nil {
+				return err
+			}
+		}
 		if networkErr != nil {
 			return networkWaitError(ctx, parentID, network.kind, network.criteria, report, networkErr)
 		}

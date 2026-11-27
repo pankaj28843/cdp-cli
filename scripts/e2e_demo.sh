@@ -859,18 +859,21 @@ frame_eval "$frame_button" | jq -e '.result.result.value == true' >/dev/null
 "$binary" click 'Owned click' --by role --role button --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
   | jq -e '.ok and .click.trial and (.click.clicked | not)' >/dev/null
 frame_eval 'window.ownedClicks === undefined' | jq -e '.result.result.value == true' >/dev/null
-"$binary" click 'Owned click' --by role --role button --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '[data-done=yes]' --state-dir "$frame_state" --json \
-  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .click.clicked and .click.strategy == "raw-input" and .click.verified and .verification.matched' >/dev/null
+frame_diagnostics="$state_dir/frame-click-diagnostics.json"
+"$binary" click 'Owned click' --by role --role button --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '[data-done=yes]' --diagnostics-out "$frame_diagnostics" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" --arg path "$frame_diagnostics" '.ok and .frame_id == $frame and .click.clicked and .click.strategy == "raw-input" and .click.verified and .verification.matched and .artifact.path == $path and .diagnostics.frame_id == $frame' >/dev/null
+jq -e --arg frame "$nested_frame_id" --arg parent "$frame_parent" '.frame_id == $frame and .parent_target_id == $parent and .selector == .actionability.selector and .wait.selector == "[data-done=yes]" and .verification.matched' "$frame_diagnostics" >/dev/null
 frame_eval 'window.ownedClicks === 1 && window.ownedClickTrusted === true' | jq -e '.result.result.value == true' >/dev/null
 frame_parent_listener='window.addEventListener("message", event => { if (event.data === "frame-network-parent") fetch("/api/fail?frame-network=parent").then(response => { window.frameNetworkStatus = response.status; }); }); true'
 "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$frame_parent_listener" '{expression:$expression,returnByValue:true}')" --state-dir "$frame_state" --json \
   | jq -e '.result.result.value == true' >/dev/null
 frame_eval 'document.querySelector("#owned-click").onclick = () => parent.postMessage("frame-network-parent", location.origin); true' \
   | jq -e '.result.result.value == true' >/dev/null
-if "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-response-match-url 'frame-network=parent' --timeout 2s --state-dir "$frame_state" --json >"$state_dir/frame-network-mismatch.json"; then
+if "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-response-match-url 'frame-network=parent' --diagnostics-out "$state_dir/frame-network-diagnostics.json" --timeout 2s --state-dir "$frame_state" --json >"$state_dir/frame-network-mismatch.json"; then
   exit 1
 fi
 jq -e '.code == "timeout" and .data.click.clicked and (.data.click.verified | not) and .data.response_wait.observed_count == 0' "$state_dir/frame-network-mismatch.json" >/dev/null
+jq -e --arg frame "$nested_frame_id" '.click.clicked and .response_wait.criteria.frame_id == $frame and .response_wait.matched == false' "$state_dir/frame-network-diagnostics.json" >/dev/null
 "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params '{"expression":"window.frameNetworkStatus","returnByValue":true}' --state-dir "$frame_state" --json \
   | jq -e '.result.result.value == 503' >/dev/null
 frame_eval 'document.querySelector("#owned-click").onclick = () => fetch("/api/fail?frame-network=leaf"); true' \
