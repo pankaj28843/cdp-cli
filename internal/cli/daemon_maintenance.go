@@ -287,7 +287,7 @@ func (a *app) daemonMaintenanceOperations(ctx context.Context, opts daemonMainte
 	if err != nil {
 		return daemonMaintenanceOperations{}, err
 	}
-	lockName := "daemon-maintenance-headless"
+	lockName := headlessMaintenanceLockName
 	summaryPath := report.Artifacts["summary"]
 	seedAfter := time.Duration(report.Options.ProfileSeedIfOlderThanSeconds) * time.Second
 	healthOutDir := filepath.Join(filepath.Dir(summaryPath), "health")
@@ -394,6 +394,12 @@ func runDaemonMaintenanceFlow(ctx context.Context, report daemonMaintenanceRepor
 		phaseFail(&report, phaseName, ops.Now(), message, result)
 		report.OK = false
 		report.State = phaseName + "_failed"
+		if recovery, ok := result.(recoveryLockReport); ok {
+			report.State = recovery.Classification
+			report.Locked = true
+			report.Lock = recovery
+			report.NextCommands = nil
+		}
 		report.Status = "fail"
 		report.Action = "failed"
 		report.NextCommands = uniqueCommands(report.NextCommands, next)
@@ -429,6 +435,13 @@ func runDaemonMaintenanceFlow(ctx context.Context, report daemonMaintenanceRepor
 		return fail("acquire_lock", "lock_failed", "connection", fmt.Sprintf("acquire maintenance lock: %v", err), ExitConnection, []string{"cdp --browser-mode headless daemon health --json", "cdp cron status --json"}, nil, err)
 	}
 	if !acquired {
+		if ops.DaemonHealth != nil && existingLock.Phase != "" {
+			_, health, _ := ops.DaemonHealth(ctx)
+			if recovery, ok := health["recovery_lock"].(recoveryLockReport); ok {
+				skipRemainingPhases(&report, "acquire_lock", recovery.Classification)
+				return fail("acquire_lock", recovery.Classification, "connection", "headless recovery is blocked by a maintenance lock", ExitCheckFailed, toStringSlice(health["next_commands"]), recovery, nil)
+			}
+		}
 		phaseSkip(&report, "acquire_lock", ops.Now(), "locked", existingLock)
 		report.OK = true
 		report.State = "locked"
@@ -493,6 +506,10 @@ func runDaemonMaintenanceFlow(ctx context.Context, report daemonMaintenanceRepor
 	}
 	if healthErr != nil {
 		report.Warnings = appendStringReasons(report.Warnings, "initial_health_failed: "+healthErr.Error())
+	}
+	if recovery, ok := health["recovery_lock"].(recoveryLockReport); ok && recovery.Name != lock.Metadata.Name && recovery.Classification != staleLaunchLock {
+		skipRemainingPhases(&report, "managed_process_sweep", recovery.Classification)
+		return fail("managed_process_sweep", recovery.Classification, "connection", "headless recovery is already in progress", ExitCheckFailed, toStringSlice(health["next_commands"]), recovery, nil)
 	}
 
 	phaseStart(&report, "managed_process_sweep", ops.Now())

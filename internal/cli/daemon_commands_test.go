@@ -189,6 +189,56 @@ func TestDaemonHealthClassifiesRuntimeSocketUnreadyJSON(t *testing.T) {
 	}
 }
 
+func TestHeadlessDaemonHealthClassifiesRecoveryLock(t *testing.T) {
+	for _, tc := range []struct {
+		name, lock, phase, classification string
+		age                               time.Duration
+		pid                               int
+		running                           bool
+	}{
+		{"active launch", "daemon-keepalive-headless-browser_url-headless", "launching_managed_chrome", "launch_lock_blocking_recovery", time.Minute, os.Getpid(), true},
+		{"stuck launch", "daemon-maintenance-headless", "launching_managed_chrome", "repair_stuck", 20 * time.Minute, os.Getpid(), true},
+		{"abandoned launch", "daemon-keepalive-headless-browser_url-headless", "launching_managed_chrome", "stale_launch_lock", time.Minute, 2147483647, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			lock, _, _, err := daemon.AcquireLock(context.Background(), stateDir, tc.lock, 0, 0, daemon.LockMetadata{
+				PID: tc.pid, Phase: tc.phase, StartedAt: time.Now().Add(-tc.age).UTC().Format(time.RFC3339),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := time.Now().Add(-tc.age)
+			if err := os.Chtimes(lock.Path, changed, changed); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			code := cli.Execute(context.Background(), []string{"--browser-mode", "headless", "--state-dir", stateDir, "daemon", "health", "--json"}, &out, &stderr, cli.BuildInfo{})
+			var got struct {
+				Code   string `json:"code"`
+				Health struct {
+					Lock struct {
+						PID          int    `json:"pid"`
+						Phase        string `json:"phase"`
+						Age          int64  `json:"age_seconds"`
+						OwnerRunning *bool  `json:"owner_running"`
+					} `json:"recovery_lock"`
+				} `json:"health"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			detail := got.Health.Lock
+			if code != cli.ExitCheckFailed || got.Code != tc.classification || detail.PID != tc.pid || detail.Phase != tc.phase || detail.Age < int64(tc.age.Seconds()) || detail.OwnerRunning == nil || *detail.OwnerRunning != tc.running {
+				t.Fatalf("exit=%d classification=%q recovery lock=%+v, want %s", code, got.Code, detail, tc.classification)
+			}
+			if _, err := os.Stat(lock.Path); err != nil {
+				t.Fatalf("health must preserve the lock: %v", err)
+			}
+		})
+	}
+}
+
 func TestDaemonHealthReportsRecentCrashLogsJSON(t *testing.T) {
 	stateDir := t.TempDir()
 	logPath := daemon.RuntimeLogPathForMode(stateDir, "headless")

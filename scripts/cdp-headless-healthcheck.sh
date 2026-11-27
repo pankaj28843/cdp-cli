@@ -79,7 +79,7 @@ else
 fi
 
 maintenance_ok="$(jq -r '.ok == true' <<<"$maintenance_json")"
-maintenance_state="$(jq -r '.state // "unknown"' <<<"$maintenance_json")"
+maintenance_state="$(jq -r '.state // .data.state // "unknown"' <<<"$maintenance_json")"
 state="failed"
 action="diagnosed"
 failure="$maintenance_state"
@@ -137,11 +137,11 @@ jq -n \
       maintenance_stderr: $maintenance_stderr
     },
     failure_count: $failure_count,
-    next_commands: [
+    next_commands: (if $maintenance.data.lock.classification then $maintenance.data.next_commands else [
       "cdp --browser-mode headless daemon maintenance --json",
       "cdp --browser-mode headless daemon health --json",
       "cdp --browser-mode headless daemon logs --tail 50 --json"
-    ]
+    ] end)
   }' | tee "$summary_file"
 
 [[ "$state" == "healthy" || "$state" == "locked" ]]

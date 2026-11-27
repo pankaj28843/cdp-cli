@@ -499,6 +499,24 @@ else
 fi
 test -s "$health_log_dir/artifacts/latest.json"
 
+recovery_state_dir="$state_dir/locked-recovery"
+recovery_log_dir="$state_dir/locked-recovery-log"
+mkdir -p "$recovery_state_dir/locks"
+recovery_lock="$recovery_state_dir/locks/daemon-maintenance-headless.lock"
+printf '{"name":"daemon-maintenance-headless","pid":%s,"started_at":"2000-01-01T00:00:00Z","phase":"launching_managed_chrome"}\n' "$$" >"$recovery_lock"
+touch -t 200001010000 "$recovery_lock"
+set +e
+"$binary" --browser-mode headless --state-dir "$recovery_state_dir" daemon health --json >"$state_dir/locked-recovery-health.json"
+recovery_health_code=$?
+CDP_BIN="$binary" CDP_STATE_DIR="$recovery_state_dir" CDP_LOG_DIR="$recovery_log_dir" CDP_ARTIFACT_DIR="$recovery_log_dir/artifacts" CDP_LOCK_PATH="$recovery_log_dir/locks/headless-health.lock" bash scripts/cdp-headless-healthcheck.sh >"$state_dir/locked-recovery-cron.json" 2>"$state_dir/locked-recovery-cron.stderr"
+recovery_cron_code=$?
+set -e
+test "$recovery_health_code" -eq 1
+test "$recovery_cron_code" -eq 1
+jq -e '.ok == false and .code == "repair_stuck" and (.health.recovery_lock | .phase == "launching_managed_chrome" and .owner_running == true and .phase_age_seconds >= 600)' "$state_dir/locked-recovery-health.json" >/dev/null
+jq -e '.ok == false and .state == "failed" and .failure == "repair_stuck" and .maintenance.data.locked == true' "$state_dir/locked-recovery-cron.json" >/dev/null
+test -s "$recovery_lock"
+
 artifact_state_dir="$(mktemp -d)"
 mkdir -p "$artifact_state_dir/headless-health/20200101T000000Z" "$artifact_state_dir/browser"
 printf 'old run\n' >"$artifact_state_dir/headless-health/20200101T000000Z/summary.json"

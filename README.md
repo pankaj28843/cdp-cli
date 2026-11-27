@@ -1047,6 +1047,15 @@ another keepalive already owns that lock, and starts or repairs the selected-mod
 daemon only when the selected connection is not healthy. A healthy headed tick is
 a no-op: it does not activate Chrome, touch the remote-debugging preference, or
 spawn another hold. Headed repair is bounded by a 20-second lease.
+
+When headless is unusable, `cdp --browser-mode headless daemon health --json`
+reports a blocking launch or repair under `health.recovery_lock`, with phase,
+age, PID, and observed liveness. The failure code is
+`launch_lock_blocking_recovery` for a recent phase, `repair_stuck` after ten
+minutes without a phase update, or `stale_launch_lock` when the owner is gone,
+its identity has changed, or its lease expired. Health inspection is read-only.
+The cron healthcheck reports a blocking recovery lock as its failure reason.
+
 When a newer live hold owns the same mode-scoped runtime, an older detached
 hold retires itself with a metadata-only `hold_superseded` log event;
 transient endpoint failures remain retryable and the replacement runtime is

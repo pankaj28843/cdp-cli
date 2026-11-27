@@ -220,7 +220,7 @@ func (a *app) browserHealthSnapshot(ctx context.Context, status daemon.Status, i
 			health["next_commands"] = uniqueCommands(a.connectionRemediationCommands(), []string{modeScopedCommand(a.browserModeName(), "daemon logs --tail 50 --json")})
 		}
 		health["reasons"] = appendStringReasons(health["reasons"], daemonHealthState(status))
-		return finalizeBrowserHealth(a.browserModeName(), health)
+		return a.finalizeBrowserHealth(ctx, health)
 	}
 	if !status.RuntimeSocketReady {
 		a.applyManagedBrowserHealth(ctx, health, status.Runtime)
@@ -230,7 +230,7 @@ func (a *app) browserHealthSnapshot(ctx context.Context, status daemon.Status, i
 			health["state"] = "degraded"
 			health["code"] = headlessHealthFailureCode(status, health)
 		}
-		return finalizeBrowserHealth(a.browserModeName(), health)
+		return a.finalizeBrowserHealth(ctx, health)
 	}
 	client := daemon.RuntimeClient{Runtime: *status.Runtime}
 	budgetOpts := a.browserResourceBudgetOptions()
@@ -242,7 +242,7 @@ func (a *app) browserHealthSnapshot(ctx context.Context, status daemon.Status, i
 		health["code"] = headlessHealthFailureCode(status, health)
 		health["reasons"] = appendStringReasons(health["reasons"], "target_list_failed")
 		health["target_list_error"] = err.Error()
-		return finalizeBrowserHealth(a.browserModeName(), health)
+		return a.finalizeBrowserHealth(ctx, health)
 	}
 	health["browser_endpoint_reachable"] = true
 	health["daemon_rpc_ready"] = true
@@ -263,7 +263,7 @@ func (a *app) browserHealthSnapshot(ctx context.Context, status daemon.Status, i
 	if strings.EqualFold(status.BrowserMode, string(config.BrowserModeHeadless)) && health["state"] != "healthy" {
 		health["code"] = headlessHealthFailureCode(status, health)
 	}
-	return finalizeBrowserHealth(a.browserModeName(), health)
+	return a.finalizeBrowserHealth(ctx, health)
 }
 
 func (a *app) managedProcessLifecycleStatus(ctx context.Context, status daemon.Status) any {
@@ -761,7 +761,11 @@ func applyBudgetToHealth(health map[string]any, budget cdp.BrowserResourceBudget
 	health["reasons"] = appendStringReasons(health["reasons"], budget.Reasons()...)
 }
 
-func finalizeBrowserHealth(browserMode string, health map[string]any) map[string]any {
+func (a *app) finalizeBrowserHealth(ctx context.Context, health map[string]any) map[string]any {
+	browserMode := a.browserModeName()
+	if browserMode == string(config.BrowserModeHeadless) && health["state"] != "healthy" && !healthUsable(health) {
+		a.addHeadlessRecoveryLockHealth(ctx, health)
+	}
 	degradedReasons := appendStringReasons(health["degraded_reasons"], toStringSlice(health["reasons"])...)
 	degradedReasons = appendStringReasons(degradedReasons, toStringSlice(health["degraded_reasons"])...)
 	health["degraded_reasons"] = degradedReasons
@@ -773,7 +777,7 @@ func finalizeBrowserHealth(browserMode string, health map[string]any) map[string
 		health["usable"] = true
 		usable = true
 	}
-	if health["state"] == "degraded" {
+	if health["state"] == "degraded" && health["recovery_lock"] == nil {
 		urgency := "required"
 		command := modeScopedCommand(browserMode, "daemon keepalive --repair --json")
 		if usable {

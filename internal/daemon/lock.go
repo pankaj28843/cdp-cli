@@ -119,7 +119,7 @@ func AcquireLockWithLease(ctx context.Context, stateDir, name string, timeout, s
 		return LockHandle{}, false, LockMetadata{}, fmt.Errorf("lock lease cannot be negative")
 	}
 	name = sanitizeLockName(name)
-	path := filepath.Join(stateDir, "locks", name+".lock")
+	path := namedLockPath(stateDir, name)
 	deadline := time.Now().Add(timeout)
 
 	for {
@@ -268,6 +268,14 @@ func (h LockHandle) ownsCurrentFile() bool {
 func InspectLock(path string, staleAfter time.Duration) LockInfo {
 	info, _ := InspectLockContext(context.Background(), path, staleAfter)
 	return info
+}
+
+func InspectNamedLock(ctx context.Context, stateDir, name string, staleAfter time.Duration) (LockInfo, error) {
+	return InspectLockContext(ctx, namedLockPath(stateDir, sanitizeLockName(name)), staleAfter)
+}
+
+func namedLockPath(stateDir, name string) string {
+	return filepath.Join(stateDir, "locks", name+".lock")
 }
 
 // InspectLockContext inspects a lock without making a recovery decision after

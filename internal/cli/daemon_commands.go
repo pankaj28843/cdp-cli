@@ -593,7 +593,9 @@ func (a *app) newDaemonHealthCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "health",
 		Short: "Show safe daemon/browser health telemetry",
-		Args:  cobra.NoArgs,
+		Example: "  cdp --browser-mode headless daemon health --json\n" +
+			"  cdp schema daemon-recovery-lock --json",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -609,7 +611,10 @@ func (a *app) newDaemonHealthCommand() *cobra.Command {
 				if code == "" {
 					code = "headless_runtime_degraded"
 				}
-				nextCommands := uniqueCommands(toStringSlice(health["next_commands"]), a.connectionRemediationCommands())
+				nextCommands := toStringSlice(health["next_commands"])
+				if _, blocked := health["recovery_lock"]; !blocked {
+					nextCommands = uniqueCommands(nextCommands, a.connectionRemediationCommands())
+				}
 				data := map[string]any{
 					"state":         healthState(health),
 					"daemon":        status,
@@ -709,7 +714,7 @@ func (a *app) runDaemonHealthCheckReport(ctx context.Context, opts daemonHealthC
 	if outDir == "" {
 		outDir = filepath.Join(store.Dir, "headless-health")
 	}
-	lockName := "daemon-health-check-headless"
+	lockName := headlessHealthCheckLockName
 	lock, acquired, existingLock, err := daemon.AcquireLock(ctx, store.Dir, lockName, opts.LockTimeout, opts.StaleLockAfter, daemon.LockMetadata{Name: lockName, Phase: "checking"})
 	if err != nil {
 		return "", nil, commandError("lock_failed", "connection", fmt.Sprintf("acquire health-check lock: %v", err), ExitConnection, []string{"cdp --browser-mode headless daemon health --json"})
@@ -1480,7 +1485,7 @@ func (a *app) newDaemonKeepaliveCommand() *cobra.Command {
 			browserMode := a.browserModeName()
 			connectionName := a.connectionStateName(ctx)
 			mode := a.connectionMode()
-			lockName := "daemon-keepalive-" + browserMode + "-" + mode + "-" + connectionName
+			lockName := daemonKeepaliveLockName(browserMode, mode, connectionName)
 			lock, acquired, existingLock, err := daemon.AcquireLock(ctx, store.Dir, lockName, lockTimeout, staleLockAfter, daemon.LockMetadata{
 				Name:  lockName,
 				Phase: "checking",
@@ -1495,6 +1500,10 @@ func (a *app) newDaemonKeepaliveCommand() *cobra.Command {
 				)
 			}
 			if !acquired {
+				lockReport := recoveryLockReport{LockMetadata: existingLock}
+				if info, inspectErr := daemon.InspectLockContext(ctx, lock.Path, 0); inspectErr == nil && info.Exists {
+					lockReport = reportRecoveryLock(info, time.Now())
+				}
 				return a.render(ctx, fmt.Sprintf("keepalive\t%s\tlocked", connectionName), map[string]any{
 					"ok":           true,
 					"browser_mode": browserMode,
@@ -1503,7 +1512,7 @@ func (a *app) newDaemonKeepaliveCommand() *cobra.Command {
 					"state":        "locked",
 					"action":       "skipped",
 					"locked":       true,
-					"lock":         existingLock,
+					"lock":         lockReport,
 				})
 			}
 			defer lock.Release()
