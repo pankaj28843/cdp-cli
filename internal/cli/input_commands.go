@@ -322,7 +322,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				if targetID == "" {
 					return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp click --help"})
 				}
-				if strategy == "dom" || waitPopup || waitDownload || waitDialog || waitFileChooser || formTokenName != "" {
+				if strategy == "dom" || waitPopup || waitDownload || waitDialog || waitFileChooser {
 					return commandError("usage", "usage", "--frame requires browser mouse events and supports --trial, state waits, and request or response waits", ExitUsage, []string{"cdp click --help"})
 				}
 			}
@@ -391,7 +391,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, writeDiagnostics)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, formTokenName, writeDiagnostics)
 			}
 
 			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")

@@ -2273,7 +2273,21 @@ func rawClickPointExpression(selector, formTokenName string) string {
   const y = rect.y + rect.height / 2;
   return { url: location.href, title: document.title, selector, count: elements.length, clicked: true, strategy: "raw-input", x, y, rect: box, form_preflight: preflight, marker };
 
-  function formSubmitPreflight(button, tokenName, count) {
+  %s
+})()`, string(selectorJSON), string(formTokenNameJSON), formSubmitPreflightFunction)
+}
+
+func formSubmitPreflightExpression(selector, tokenName string) string {
+	selectorJSON, _ := json.Marshal(selector)
+	tokenJSON, _ := json.Marshal(tokenName)
+	return fmt.Sprintf(`(() => {
+  %s
+  const elements = document.querySelectorAll(%s);
+  return formSubmitPreflight(elements[0], %s, elements.length);
+})()`, formSubmitPreflightFunction, selectorJSON, tokenJSON)
+}
+
+var formSubmitPreflightFunction = fmt.Sprintf(`function formSubmitPreflight(button, tokenName, count) {
     const evidence = { ready: false, same_origin: false, post: false, hidden_token_present: false, form_data_matches: false };
     if (!(%s)(button)) return evidence;
     const form = button.form;
@@ -2307,9 +2321,7 @@ func rawClickPointExpression(selector, formTokenName string) string {
       // Return only booleans even when page code or FormData fails.
     }
     return evidence;
-  }
-})()`, string(selectorJSON), string(formTokenNameJSON), isFormSubmitControl)
-}
+  }`, isFormSubmitControl)
 
 func collectFrameSummaries(node *frameTreeNode, parent string) []frameSummary {
 	if node == nil || node.Frame == nil {

@@ -42,7 +42,7 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, writeDiagnostics func(map[string]any, string, clickResult) error) error {
+func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
 		if err != nil {
@@ -96,6 +96,18 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		if locator != nil && locator.Matches[0].ResolvedBackendNodeID != node {
 			return blocked("the locator resolved to a different element before click dispatch")
 		}
+		var preflight *formSubmitPreflight
+		if !trial && formTokenName != "" {
+			var evidence formSubmitPreflight
+			if err := evaluateJSONValueInContext(ctx, session, contextID, formSubmitPreflightExpression(selector, formTokenName), "form preflight", &evidence); err != nil {
+				return err
+			}
+			if !evidence.Ready {
+				report["form_preflight"] = evidence
+				return commandErrorWithData("form_preflight_failed", "check_failed", "form preflight failed before click dispatch", ExitCheckFailed, nil, report)
+			}
+			preflight = &evidence
+		}
 		x, y, err := frameClickPoint(ctx, session, frameID, contextID, node, boundaries)
 		if err != nil {
 			return blocked(err.Error())
@@ -127,7 +139,7 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		click := clickResult{
 			URL: actionability.URL, Title: actionability.Title, Selector: evidenceSelector,
 			Count: actionability.Count, Clicked: !trial, Trial: trial, Force: force,
-			Strategy: "raw-input", X: x, Y: y, Rect: actionability.Rect,
+			Strategy: "raw-input", X: x, Y: y, Rect: actionability.Rect, FormPreflight: preflight,
 		}
 		verified := true
 		if criteria.Has() {

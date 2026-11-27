@@ -882,6 +882,24 @@ frame_eval 'document.querySelector("#owned-click").onclick = () => fetch("/api/f
   | jq -e --arg frame "$nested_frame_id" '.ok and .click.verified and .request_wait.criteria.frame_id == $frame and .request.method == "GET"' >/dev/null
 "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-response-match-url 'frame-network=leaf' --wait-response-method GET --wait-response-status 503 --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .click.verified and .response_wait.criteria.frame_id == $frame and .response.status == 503' >/dev/null
+frame_eval '(() => {
+  const form = document.createElement("form");
+  form.method = "post";
+  form.innerHTML = "<input name=user required value=synthetic-user><input name=nonce type=hidden value=synthetic-token><button id=frame-submit>Submit fixture</button>";
+  form.onformdata = event => event.formData.set("user", "synthetic-stale");
+  form.onsubmit = event => { event.preventDefault(); window.frameSubmits = (window.frameSubmits || 0) + 1; };
+  form.querySelector("button").onclick = event => { window.frameSubmitTrusted = event.isTrusted; };
+  document.body.prepend(form);
+  return true;
+})()' | jq -e '.result.result.value == true' >/dev/null
+if "$binary" click '#frame-submit' --target "$frame_parent" --frame "$nested_frame_id" --form-submit-token nonce --state-dir "$frame_state" --json >"$state_dir/frame-form-preflight.json"; then
+  exit 1
+fi
+jq -e --arg frame "$nested_frame_id" '.code == "form_preflight_failed" and .data.frame_id == $frame and .data.form_preflight == {ready:false,same_origin:true,post:true,hidden_token_present:true,form_data_matches:false}' "$state_dir/frame-form-preflight.json" >/dev/null
+frame_eval 'document.querySelector("#frame-submit").form.onformdata = null; window.frameSubmits === undefined && window.frameSubmitTrusted === undefined' | jq -e '.result.result.value == true' >/dev/null
+"$binary" click '#frame-submit' --target "$frame_parent" --frame "$nested_frame_id" --form-submit-token nonce --state-dir "$frame_state" --json \
+  | jq -e '.ok and .click.strategy == "raw-input" and .click.form_preflight == {ready:true,same_origin:true,post:true,hidden_token_present:true,form_data_matches:true}' >/dev/null
+frame_eval 'window.frameSubmits === 1 && window.frameSubmitTrusted === true' | jq -e '.result.result.value == true' >/dev/null
 navigated_frame_url="$app_url/popup?frame-click=verified"
 navigated_frame_literal="$(jq -nc --arg url "$navigated_frame_url" '$url')"
 frame_eval "document.querySelector('#owned-click').onclick = () => { location.href = $navigated_frame_literal; }; true" \
