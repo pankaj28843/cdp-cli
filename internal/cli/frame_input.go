@@ -417,16 +417,22 @@ func frameHitIsDescendant(ctx context.Context, session *cdp.PageSession, context
 
 func waitForFrameActionVerification(ctx context.Context, client cdp.CommandClient, root *cdp.PageSession, parentID, frameID string, poll time.Duration, criteria actionWaitCriteria) (waitResult, error) {
 	return pollActionVerification(ctx, poll, criteria, func(ctx context.Context, expression, label string, result *waitResult) error {
-		for {
-			err := evaluateExactChildFrame(ctx, client, root, parentID, frameID, expression, label, result)
-			// Chromium can report a missing frame while moving it between targets.
-			if !retryableTransientCommandError(ctx, err) && (err == nil || !strings.Contains(err.Error(), "No frame for given id found")) {
-				return err
-			}
-			if err := sleepForRetryBackoff(ctx, poll, 1); err != nil {
-				return err
-			}
+		return retryFrameRead(ctx, poll, func() error {
 			*result = waitResult{}
-		}
+			return evaluateExactChildFrame(ctx, client, root, parentID, frameID, expression, label, result)
+		})
 	})
+}
+
+func retryFrameRead(ctx context.Context, poll time.Duration, read func() error) error {
+	for {
+		err := read()
+		// Chromium can report a missing frame while moving it between targets.
+		if !retryableTransientCommandError(ctx, err) && (err == nil || !strings.Contains(err.Error(), "No frame for given id found")) {
+			return err
+		}
+		if err := sleepForRetryBackoff(ctx, poll, 1); err != nil {
+			return err
+		}
+	}
 }

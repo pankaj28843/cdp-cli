@@ -812,19 +812,23 @@ func (a *app) newWaitSelectorCommand() *cobra.Command {
 }
 
 func (a *app) newWaitLocatorCommand() *cobra.Command {
-	var targetID string
+	var targetID, frameID string
 	var urlContains string
 	var titleContains string
 	var targetIndex int
 	var poll time.Duration
 	var locatorOpts locatorWaitOptions
 	cmd := &cobra.Command{
-		Use:   "locator <query>",
-		Short: "Wait until a user-facing locator matches",
-		Args:  cobra.ExactArgs(1),
+		Use:     "locator <query>",
+		Short:   "Wait until a user-facing locator matches",
+		Args:    cobra.ExactArgs(1),
+		Example: "  cdp wait locator Ready --by text --target <page-id> --frame <frame-id> --json",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
 				return err
+			}
+			if frameID != "" && (targetID == "" || urlContains != "" || titleContains != "" || targetIndex != 0) {
+				return commandError("usage", "usage", "--frame requires an exact parent --target", ExitUsage, nil)
 			}
 			if poll <= 0 {
 				return commandError("usage", "usage", "--poll must be positive", ExitUsage, []string{"cdp wait locator Ready --by text --poll 250ms --json"})
@@ -836,7 +840,7 @@ func (a *app) newWaitLocatorCommand() *cobra.Command {
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
 
-			session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+			client, session, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 			if err != nil {
 				if timeoutErr := waitAttachTimeoutError(ctx, "locator", target, err, locatorWaitRemediations(args[0], locatorOpts)); timeoutErr != nil {
 					return timeoutErr
@@ -846,7 +850,15 @@ func (a *app) newWaitLocatorCommand() *cobra.Command {
 			defer session.Close(ctx)
 
 			start := time.Now()
-			result, locator, err := waitForLocatorCondition(ctx, session, poll, args[0], locatorOpts)
+			result, locator, err := pollLocatorCondition(ctx, poll, args[0], locatorOpts, func(expression string, out *locatorFindResult) error {
+				if frameID == "" {
+					return evaluateJSONValue(ctx, session, expression, "wait locator", out)
+				}
+				return retryFrameRead(ctx, poll, func() error {
+					*out = locatorFindResult{}
+					return evaluateExactChildFrame(ctx, client, session, targetID, frameID, expression, "wait locator", out)
+				})
+			})
 			result.ElapsedMS = time.Since(start).Milliseconds()
 			result.PollInterval = poll.String()
 			report := map[string]any{
@@ -857,6 +869,9 @@ func (a *app) newWaitLocatorCommand() *cobra.Command {
 			if locator != nil {
 				report["locator"] = locator
 				report["matches"] = locator.Matches
+			}
+			if frameID != "" {
+				report["frame_id"] = frameID
 			}
 			if targetIndex > 0 {
 				report["target_index"] = targetIndex
@@ -876,6 +891,7 @@ func (a *app) newWaitLocatorCommand() *cobra.Command {
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while waiting")
 	addLocatorWaitFlags(cmd, &locatorOpts)
@@ -1356,11 +1372,18 @@ func cloneArtifactRefs(artifactRefs []map[string]any) []map[string]any {
 }
 
 func waitForLocatorCondition(ctx context.Context, session *cdp.PageSession, poll time.Duration, query string, opts locatorWaitOptions) (waitResult, *locatorFindResult, error) {
+	return pollLocatorCondition(ctx, poll, query, opts, func(expression string, out *locatorFindResult) error {
+		return evaluateJSONValue(ctx, session, expression, "wait locator", out)
+	})
+}
+
+func pollLocatorCondition(ctx context.Context, poll time.Duration, query string, opts locatorWaitOptions, read func(string, *locatorFindResult) error) (waitResult, *locatorFindResult, error) {
+	expression := locatorFindExpression(opts.By, query, opts.Role, opts.Exact, opts.IncludeHidden, opts.TestIDAttr, opts.Limit)
 	var last waitResult
 	var lastLocator *locatorFindResult
 	for {
 		var locator locatorFindResult
-		if err := evaluateJSONValue(ctx, session, locatorFindExpression(opts.By, query, opts.Role, opts.Exact, opts.IncludeHidden, opts.TestIDAttr, opts.Limit), "wait locator", &locator); err != nil {
+		if err := read(expression, &locator); err != nil {
 			return last, lastLocator, err
 		}
 		result := waitResultFromLocator(query, opts, locator)

@@ -856,8 +856,14 @@ frame_eval() {
   "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$1" --argjson contextId "$frame_world" '{expression:$expression,contextId:$contextId,returnByValue:true}')" --state-dir "$frame_state" --json
 }
 frame_field='(() => { const field = document.createElement("input"); field.id = "owned-fill"; field.setAttribute("aria-label", "Owned field"); field.value = "untouched"; field.oninput = () => field.dataset.filled = "yes"; document.body.prepend(field); return true; })()'
-frame_eval "$frame_field" | jq -e '.result.result.value' >/dev/null
 "$binary" eval "$frame_field" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
+if "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --timeout 1s --state-dir "$frame_state" --json >"$state_dir/frame-locator-timeout.json"; then
+  exit 1
+fi
+jq -e --arg frame "$nested_frame_id" '.code == "timeout" and .data.frame_id == $frame and .data.locator.count == 0' "$state_dir/frame-locator-timeout.json" >/dev/null
+frame_eval "setTimeout(() => { $frame_field }, 500); true" | jq -e '.result.result.value' >/dev/null
+"$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .wait.matched and .locator.count == 1' >/dev/null
 "$binary" fill 'Owned field' trial --by label --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .fill.trial and (.fill.filled | not)' >/dev/null
 "$binary" fill 'Owned field' synthetic --by label --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '[data-filled=yes]' --state-dir "$frame_state" --json \

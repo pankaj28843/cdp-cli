@@ -1786,6 +1786,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Fields: withCommandRetrySchemaFields([]schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the condition matched before timeout."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
+				{Name: "frame_id", Type: "string", Required: false, Description: "Exact descendant frame ID supplied to cdp wait locator --frame."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "wait", Type: "wait_result", Required: true, Description: "Kind, URL condition, CDP event method, load state and readyState when applicable, criteria, match status, eval ready predicate, last_value, attempt_count, attempts, optional attempt artifacts, bounded evidence, observed event counts, network-idle in-flight evidence and warnings, dialog handling state, file-chooser interception state, popup target discovery state, download progress state, elapsed time, timeout, and poll interval when applicable."},
 				{Name: "artifacts", Type: "array<artifact>", Required: false, Description: "Per-attempt eval readiness artifact references when cdp wait eval --out-dir is used."},
