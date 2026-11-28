@@ -1434,13 +1434,18 @@ write_non_json='new Promise((resolve, reject) => {
     const tx = db.transaction("settings", "readwrite");
     tx.oncomplete = () => { db.close(); resolve(true); };
     tx.onerror = () => { db.close(); reject(tx.error); };
-    tx.objectStore("settings").put(new Map([["key", "value"]]), "non-json");
+    const store = tx.objectStore("settings");
+    store.put(new Map([["key", "value"]]), "non-json");
+    store.put({large: 1n}, "bigint");
+    const cyclic = {};
+    cyclic.self = cyclic;
+    store.put(cyclic, "cyclic");
   };
 })'
 "$binary" eval "$write_non_json" --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --await-promise --json \
   | jq -e '.ok and .result.value == true' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
-  | jq -e '.ok and .storage.json_lossless == false and any(.storage.records[]; .key == "non-json")' >/dev/null
+  | jq -e '.ok and .storage.json_lossless == false and ([.storage.records[] | select(has("value") | not) | .key] == ["bigint", "cyclic", "non-json"]) and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
 "$binary" storage indexeddb delete cdp-demo-db settings agent --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.deleted == true' >/dev/null
 "$binary" storage indexeddb clear cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

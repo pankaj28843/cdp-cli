@@ -2340,7 +2340,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the IndexedDB command completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "Explicit 1-based page index; workers do not consume indexes."},
-				{Name: "storage", Type: "indexeddb_result", Required: true, Description: "Database/store metadata, record values, dump pagination, json_lossless, restore preview and apply fields, mutation booleans, and counts."},
+				{Name: "storage", Type: "indexeddb_result", Required: true, Description: "Database/store metadata, record values, dump pagination, json_lossless (fields that cannot round-trip as JSON are omitted), restore preview and apply fields, mutation booleans, and counts."},
 			},
 		},
 		"storage-service-worker-restore": {

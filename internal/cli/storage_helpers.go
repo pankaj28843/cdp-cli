@@ -781,12 +781,13 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
         }
         const row = {};
         if (!valuesOnly) {
-          row.key = cursor.key;
+          if (isJSONLossless(cursor.key)) row.key = cursor.key;
+          else jsonLossless = false;
         }
         if (!keysOnly) {
-          row.value = cursor.value;
+          if (isJSONLossless(cursor.value)) row.value = cursor.value;
+          else jsonLossless = false;
         }
-        jsonLossless = jsonLossless && isJSONLossless(row.key) && isJSONLossless(row.value);
         records.push(row);
         lastKey = cursor.key;
         cursor.continue();
