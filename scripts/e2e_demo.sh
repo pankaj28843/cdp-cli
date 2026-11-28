@@ -1372,6 +1372,14 @@ fi
 "$binary" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --timeout 10s --json >/dev/null
 "$binary" storage snapshot --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota --redact safe --out "$state_dir/storage.local.json" --json \
   | jq -e --arg path "$state_dir/storage.local.json" --arg scope "$app_url/" '.ok == true and .artifact.path == $path and .storage.redact == "safe" and (.snapshot.local_storage.entries[] | select(.key == "feature" and .value == "<redacted>")) and (.snapshot.indexeddb[] | select(.name == "cdp-demo-db" and (.stores[] | select(.name == "settings")))) and (.snapshot.cache_storage[] | select(.name == "cdp-demo-cache")) and (.snapshot.service_workers[] | select(.scope_url == $scope))' >/dev/null
+web_snapshot="$state_dir/storage-combined.local.json"
+"$binary" storage export --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --out "$web_snapshot" --json >/dev/null
+for backend in localStorage sessionStorage; do
+  "$binary" storage set "$backend" restore-extra temporary --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
+done
+combined_restore=(storage import --only localStorage,sessionStorage --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --from "$web_snapshot" --replace --json)
+"$binary" "${combined_restore[@]}" | jq -e '.ok and .dry_run and .backends == ["localStorage","sessionStorage"] and .applied == 0 and .remove_candidates == 2' >/dev/null
+"$binary" "${combined_restore[@]}" --apply | jq -e '.ok and .applied == .entries and .removed == 2' >/dev/null
 require_artifact "$state_dir/storage.local.json"
 if "$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$state_dir/storage.local.json" --apply --json >"$state_dir/storage-restore-rejected.json"; then
   exit 1

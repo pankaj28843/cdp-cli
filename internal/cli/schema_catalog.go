@@ -2369,12 +2369,13 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"storage-restore": {
 			Name:        "storage-restore",
-			Description: "Preview, merge, or replace one Web Storage backend from an unredacted snapshot into an exact same-origin page.",
+			Description: "Preview, merge, or replace selected Web Storage backends from an unredacted snapshot into an exact same-origin page.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the preview or application completed."},
 				{Name: "target_id", Type: "string", Required: true, Description: "Exact destination page target ID."},
 				{Name: "origin", Type: "string", Required: true, Description: "Required origin from the snapshot."},
-				{Name: "backend", Type: "string", Required: true, Description: "localStorage or sessionStorage."},
+				{Name: "backend", Type: "string", Required: false, Description: "Web Storage backend selected by positional argument."},
+				{Name: "backends", Type: "array<string>", Required: false, Description: "Web Storage backends selected through --only."},
 				{Name: "dry_run", Type: "boolean", Required: true, Description: "True when no writes were requested."},
 				{Name: "entries", Type: "integer", Required: true, Description: "Number of entries in the selected snapshot backend."},
 				{Name: "applied", Type: "integer", Required: true, Description: "Number of completed writes. A browser rejection can leave earlier writes applied."},
