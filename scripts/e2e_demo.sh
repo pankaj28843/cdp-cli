@@ -590,6 +590,11 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
 "$binary" locator find 'Visible ARIA button name' --by role --role button --exact --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok and .locator.strict and .locator.matches[0].selector_hint == "div#locator-aria-tooltip-demo"' >/dev/null
 "$binary" eval 'document.querySelector("#locator-aria-tooltip-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
+
+"$binary" eval 'document.body.insertAdjacentHTML("beforeend", "<a id=locator-link-tooltip-demo href=# title=Tooltip>Visible link name</a>")' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" locator find 'Visible link name' --by role --role link --exact --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .locator.strict and .locator.matches[0].selector_hint == "a#locator-link-tooltip-demo"' >/dev/null
+"$binary" eval 'document.querySelector("#locator-link-tooltip-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 # Image submit controls expose their alt text as a button name.
 "$binary" eval 'document.body.insertAdjacentHTML("beforeend", "<input id=locator-image-submit type=image alt=Continue>")' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" locator find "Continue" --by role --role button --exact --state-dir "$state_dir/cdp-state" --json \

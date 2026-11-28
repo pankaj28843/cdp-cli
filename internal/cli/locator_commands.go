@@ -452,6 +452,6 @@ func accessibleNameHelpersJS() string {
   const labelText = (el) => norm(el.labels && el.labels.length ? Array.from(el.labels).map((label) => label.innerText || label.textContent || "").join(" ") : "");
   const accessibleName = (el) => norm(labelledBy(el) || norm(el.getAttribute("aria-label")) || labelText(el) ||
     el.getAttribute("alt") || (el.matches('input:is([type=button], [type=submit], [type=reset])') ? el.getAttribute("value") : "") ||
-    ((el.matches("button") || norm(el.getAttribute("role")).split(" ")[0] === "button") ? norm(el.innerText ?? el.textContent) : "") ||
+    ((el.matches("button, a[href], area[href]") || ["button", "link"].includes(norm(el.getAttribute("role")).split(" ")[0])) ? norm(el.innerText ?? el.textContent) : "") ||
     el.getAttribute("title") || el.getAttribute("placeholder") || el.innerText || el.textContent || "");`
 }
