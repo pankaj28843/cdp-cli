@@ -12,10 +12,10 @@ import (
 
 func (a *app) newStorageRestoreCommand() *cobra.Command {
 	var targetID, path string
-	var apply bool
+	var apply, replace bool
 	cmd := &cobra.Command{
 		Use:   "restore <localStorage|sessionStorage>",
-		Short: "Preview or merge a local Web Storage snapshot into an exact target",
+		Short: "Preview or restore a local Web Storage snapshot into an exact target",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			backend, err := normalizeWebStorageBackend(args[0])
@@ -54,6 +54,11 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			pending := entries[:0]
 			if apply {
 				pending = entries
+			} else if replace {
+				pending = make([]storageRestoreEntry, len(entries))
+				for i, entry := range entries {
+					pending[i].Key = entry.Key
+				}
 			}
 			input, err := json.Marshal(pending)
 			if err != nil {
@@ -61,22 +66,36 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			}
 			expression := fmt.Sprintf(`(() => {
 				if (location.origin !== %s) return {origin_matches: false, applied: 0};
-				let applied = 0;
+				let applied = 0, removed = 0, remove_candidates = 0;
 				try {
-					const storage = window.%s;
-					for (const {key, value} of %s) {
-						storage.setItem(key, value);
-						applied++;
+					const storage = window.%s, entries = %s;
+					let extra = [];
+					if (%t) {
+						const captured = new Set(entries.map(({key}) => key));
+						extra = Object.keys(storage).filter(key => !captured.has(key));
+						remove_candidates = extra.length;
 					}
-					return {origin_matches: true, applied};
+					if (%t) {
+						for (const {key, value} of entries) {
+							storage.setItem(key, value);
+							applied++;
+						}
+						for (const key of extra) {
+							storage.removeItem(key);
+							removed++;
+						}
+					}
+					return {origin_matches: true, applied, removed, remove_candidates};
 				} catch {
-					return {origin_matches: true, applied, failed: true};
+					return {origin_matches: true, applied, removed, remove_candidates, failed: true};
 				}
-			})()`, jsStringLiteral(origin), backend.JSName, input)
+			})()`, jsStringLiteral(origin), backend.JSName, input, replace, apply)
 			var result struct {
-				OriginMatches bool `json:"origin_matches"`
-				Applied       int  `json:"applied"`
-				Failed        bool `json:"failed"`
+				OriginMatches    bool `json:"origin_matches"`
+				Applied          int  `json:"applied"`
+				Removed          int  `json:"removed"`
+				RemoveCandidates int  `json:"remove_candidates"`
+				Failed           bool `json:"failed"`
 			}
 			if err := evaluateJSONValueInContext(ctx, session, contextID, expression, "storage restore", &result); err != nil {
 				return err
@@ -84,7 +103,8 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			report := map[string]any{
 				"ok": result.OriginMatches && !result.Failed, "target_id": targetID,
 				"origin": origin, "backend": backend.Output, "dry_run": !apply,
-				"entries": len(entries), "applied": result.Applied,
+				"entries": len(entries), "applied": result.Applied, "removed": result.Removed,
+				"remove_candidates": result.RemoveCandidates,
 			}
 			if !result.OriginMatches {
 				return commandErrorWithData("storage_origin_mismatch", "check_failed", "page origin differs from the snapshot origin", ExitCheckFailed, nil, report)
@@ -92,12 +112,17 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			if result.Failed {
 				return commandErrorWithData("storage_restore_failed", "check_failed", "browser rejected a Web Storage operation", ExitCheckFailed, nil, report)
 			}
-			return a.render(ctx, fmt.Sprintf("storage restore applied %d of %d entries", result.Applied, len(entries)), report)
+			human := fmt.Sprintf("storage restore applied %d of %d entries", result.Applied, len(entries))
+			if replace {
+				human += fmt.Sprintf(", removed %d of %d extra entries", result.Removed, result.RemoveCandidates)
+			}
+			return a.render(ctx, human, report)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "exact destination page target ID")
 	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp storage snapshot file")
-	cmd.Flags().BoolVar(&apply, "apply", false, "write captured keys to the selected backend (default is preview)")
+	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
+	cmd.Flags().BoolVar(&replace, "replace", false, "remove destination keys absent from the snapshot after captured writes succeed")
 	return cmd
 }
 

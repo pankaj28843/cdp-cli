@@ -2368,7 +2368,7 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"storage-restore": {
 			Name:        "storage-restore",
-			Description: "Preview or merge one Web Storage backend from an unredacted snapshot into an exact same-origin page.",
+			Description: "Preview, merge, or replace one Web Storage backend from an unredacted snapshot into an exact same-origin page.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the preview or application completed."},
 				{Name: "target_id", Type: "string", Required: true, Description: "Exact destination page target ID."},
@@ -2377,6 +2377,8 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "dry_run", Type: "boolean", Required: true, Description: "True when no writes were requested."},
 				{Name: "entries", Type: "integer", Required: true, Description: "Number of entries in the selected snapshot backend."},
 				{Name: "applied", Type: "integer", Required: true, Description: "Number of completed writes. A browser rejection can leave earlier writes applied."},
+				{Name: "remove_candidates", Type: "integer", Required: true, Description: "Number of extra destination keys identified in replace mode."},
+				{Name: "removed", Type: "integer", Required: true, Description: "Number of completed removals after captured writes."},
 			},
 		},
 		"storage-diff": {

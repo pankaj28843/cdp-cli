@@ -644,6 +644,7 @@ func commandExamples(path string) []string {
 		"cdp storage restore": {
 			"cdp storage restore localStorage --from tmp/app-storage.local.json --target TARGET_ID --json",
 			"cdp storage restore localStorage --from tmp/app-storage.local.json --target TARGET_ID --apply --json",
+			"cdp storage restore localStorage --from tmp/app-storage.local.json --target TARGET_ID --replace --apply --json",
 		},
 		"cdp storage diff": {
 			"cdp storage diff --left tmp/before.local.json --right tmp/after.local.json --json",

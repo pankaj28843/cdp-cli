@@ -1314,6 +1314,7 @@ fi
   | jq -e '.ok == true and .storage.found == true and .storage.value == "disabled"' >/dev/null
 storage_restore_source="$state_dir/storage-restore.local.json"
 "$binary" storage snapshot --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage --out "$storage_restore_source" --json >/dev/null
+"$binary" storage set localStorage restore-extra extra --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
 "$binary" storage set localStorage feature changed --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
 "$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$storage_restore_source" --json \
   | jq -e '.ok and .dry_run and .entries > 0 and .applied == 0' >/dev/null
@@ -1325,6 +1326,14 @@ storage_restore_source="$state_dir/storage-restore.local.json"
 "$binary" eval 'Storage.prototype.setItem = window.fixtureSetItem; true' --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
   | jq -e '.storage.value == "disabled"' >/dev/null
+"$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$storage_restore_source" --replace --json \
+  | jq -e '.ok and .dry_run and .remove_candidates == 1 and .removed == 0 and .applied == 0' >/dev/null
+"$binary" storage get localStorage restore-extra --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
+  | jq -e '.storage.found and .storage.value == "extra"' >/dev/null
+"$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$storage_restore_source" --replace --apply --json \
+  | jq -e '.ok and (.dry_run | not) and .remove_candidates == 1 and .removed == 1 and .applied == .entries' >/dev/null
+"$binary" storage get localStorage restore-extra --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
+  | jq -e '.ok and ((.storage.found // false) == false)' >/dev/null
 "$binary" storage set localStorage debug_bundle_sentinel preserved --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json >/dev/null
 "$binary" storage indexeddb put cdp-demo-db settings debug-bundle-sentinel '{"preserved":true}' --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json >/dev/null
 "$binary" storage cookies set --state-dir "$state_dir/cdp-state" --url "$app_url" --name debug_bundle_sentinel --value preserved --json >/dev/null

@@ -783,7 +783,7 @@ for storage_schema in storage storage-cache storage-indexeddb storage-service-wo
   "$binary" schema "$storage_schema" --json \
     | jq -e '.ok == true and (.schema.description | contains("target-index")) and (.schema.fields | map(.name) | index("target_index")) and (.schema.fields[] | select(.name == "target_index" and .type == "integer"))' >/dev/null
 done
-"$binary" describe --command "storage restore" --json | jq -e '.ok and (.commands.examples | any(contains("--apply"))) and (.commands.flags | map(.name) | index("from"))' >/dev/null
+"$binary" describe --command "storage restore" --json | jq -e '.ok and (.commands.examples | any(contains("--apply"))) and (.commands.flags | map(.name) | index("from")) and (.commands.flags | map(.name) | index("replace"))' >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
 "$binary" schema storage-diff --json \
   | jq -e '.ok == true and ([.schema.fields[] | select(.name == "target_index")] | length == 0)' >/dev/null
