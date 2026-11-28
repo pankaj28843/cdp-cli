@@ -306,6 +306,7 @@ func conversationViaBrowser(
 					"candidate_browser_context_http",
 					"headed_browser_fetch",
 				)
+				nextData.includeTurns = config.IncludeTurns
 				nextFailure := fetchFailure
 				if fetchFailure != nil {
 					nextData.StatusCode = fetchFailure.statusCode

@@ -761,6 +761,17 @@ return visible text with formatting removed.
 
 Use `claude` or `grok` in place of `chatgpt` to export those providers’ stored answers.
 
+For ChatGPT, add `--turns` to export visible user and assistant text from the
+stored active branch, in order. The field is available when the stored branch
+can be read and verified. It excludes attachments and tool messages.
+
+```bash
+(umask 077
+ set -o pipefail
+ cdp workflow agent chatgpt conversations detail CONVERSATION_ID --fresh --turns --json |
+   jq -er 'select(.ok and .data.turns) | .data.turns[] | "## \(.role)\n\n\(.text)\n"' > conversation.md)
+```
+
 For Gemini, opt in to the terminal answer's native Copy control. The daemon
 captures its text on the owned read tab without submitting a prompt.
 

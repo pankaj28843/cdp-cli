@@ -691,10 +691,11 @@ func (a *app) newWorkflowAgentChatGPTConversationsListCommand() *cobra.Command {
 }
 
 func (a *app) newWorkflowAgentChatGPTConversationsDetailCommand() *cobra.Command {
-	return &cobra.Command{
+	var turns bool
+	cmd := &cobra.Command{
 		Use:     "detail CONVERSATION_ID",
 		Short:   "Read one exact hydrated ChatGPT conversation",
-		Example: "  cdp workflow agent chatgpt conversations detail CONVERSATION_ID --json",
+		Example: "  cdp workflow agent chatgpt conversations detail CONVERSATION_ID --turns --json",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := a.commandContextWithDefault(cmd, 45*time.Second)
@@ -710,6 +711,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsDetailCommand() *cobra.Command
 					*unavailable,
 				)
 			}
+			config.IncludeTurns = turns
 			result := chatgpt.DetailConversation(ctx, config, args[0])
 			return a.renderWebAgentResult(
 				ctx,
@@ -718,6 +720,8 @@ func (a *app) newWorkflowAgentChatGPTConversationsDetailCommand() *cobra.Command
 			)
 		},
 	}
+	cmd.Flags().BoolVar(&turns, "turns", false, "include active-branch user and assistant text when the stored conversation is available")
+	return cmd
 }
 
 func (a *app) newWorkflowAgentChatGPTConversationsAwaitCommand() *cobra.Command {

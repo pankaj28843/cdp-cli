@@ -406,6 +406,8 @@ grep -q -- '--provider gemini,grok' <<<"$aggregate_capabilities_help"
 "$binary" schema browser-window-marker --json | jq -e '.ok == true and .schema.name == "browser-window-marker" and (.schema.fields | map(.name) | index("marker"))' >/dev/null
 "$binary" schema window-marker --json | jq -e '.ok == true and .schema.name == "window-marker" and (.schema.fields | map(.name) | index("active_session_count")) and (.schema.fields | map(.name) | index("host_id_present")) and ([.schema.fields[] | select(.name == "host_id")] | length == 0)' >/dev/null
 "$binary" schema webagent-operation --json | jq -e '.ok == true and .schema.name == "webagent-operation" and (.schema.fields | map(.name) | index("cleanup")) and (.schema.fields | map(.name) | index("evidence"))' >/dev/null
+"$binary" describe --command "workflow agent chatgpt conversations detail" --json | jq -e '.commands.flags[] | select(.name == "turns" and .type == "bool")' >/dev/null
+"$binary" schema chatgpt-conversation-detail --json | jq -e '.ok and any(.schema.fields[]; .name == "turns" and .required == false)' >/dev/null
 "$binary" schema chatgpt-ask --json | jq -e '.ok == true and (.schema.fields | map(.name) | index("input_attachments")) and (.schema.description | contains("one batch") and contains("human_required"))' >/dev/null
 "$binary" workflow agent chatgpt ask --help | grep -Fq -- '--file mobile.png --file desktop.png --file contract.md'
 "$binary" workflow agent chatgpt ask --help | grep -Fq -- '--clear-owned-restored-draft-from prior-result.json'

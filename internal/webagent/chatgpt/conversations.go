@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,6 +73,7 @@ type ReadConfig struct {
 	Now             func() time.Time
 	Wait            func(context.Context, time.Duration) error
 	AwaitDelays     []time.Duration
+	IncludeTurns    bool
 }
 
 type ConversationSummary struct {
@@ -102,6 +104,13 @@ type ConversationDetailData struct {
 	CompletionReason string                   `json:"completion_reason,omitempty"`
 	ReadMode         string                   `json:"read_mode"`
 	Metadata         map[string]any           `json:"metadata"`
+	Turns            []ConversationTurn       `json:"turns,omitempty"`
+	includeTurns     bool
+}
+
+type ConversationTurn struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
 }
 
 type ConversationAttachment struct {
@@ -937,6 +946,7 @@ func fetchConversationDetail(
 		"candidate_http",
 		"",
 	)
+	data.includeTurns = config.IncludeTurns
 	path := "/backend-api/conversation/" + url.PathEscape(conversationID)
 	request, err := newChatGPTRequest(
 		ctx,
@@ -1089,6 +1099,9 @@ func parseConversationDetailPayload(
 			statusCode: statusCode,
 		}
 	}
+	if data.includeTurns {
+		data.Turns = extractConversationTurns(payload)
+	}
 	extracted := extractConversationText(payload)
 	data.Text = extracted.text
 	data.Attachments = extracted.attachments
@@ -1138,6 +1151,42 @@ const (
 	conversationActivityActive   conversationActivityState = "active"
 	conversationActivityUnknown  conversationActivityState = "unknown"
 )
+
+// extractConversationTurns returns visible text only after verifying the entire active ancestry.
+func extractConversationTurns(payload map[string]any) []ConversationTurn {
+	mapping, _ := payload["mapping"].(map[string]any)
+	current, _ := payload["current_node"].(string)
+	seen := make(map[string]bool)
+	var turns []ConversationTurn
+	for current != "" {
+		node, valid := mapping[current].(map[string]any)
+		if !valid || seen[current] {
+			return nil
+		}
+		seen[current] = true
+		message, _ := node["message"].(map[string]any)
+		role := messageRole(message)
+		if (role == "user" || role == "assistant") && message["channel"] != "analysis" && terminalAssistantEnvelopeValid(message) {
+			text := messageText(message, false)
+			if strings.TrimSpace(text) != "" && (role == "user" || !deepResearchControlPayload(text)) {
+				turns = append(turns, ConversationTurn{Role: role, Text: text})
+			}
+		}
+		parent, exists := node["parent"]
+		if !exists {
+			return nil
+		}
+		if parent == nil {
+			break
+		}
+		current, valid = parent.(string)
+		if !valid || current == "" {
+			return nil
+		}
+	}
+	slices.Reverse(turns)
+	return turns
+}
 
 func extractConversationText(payload map[string]any) extractedConversation {
 	result := extractedConversation{

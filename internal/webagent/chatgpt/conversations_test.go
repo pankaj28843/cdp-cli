@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -3481,5 +3482,44 @@ func TestExtractConversationTextPreservesProviderMarkdownWhitespace(t *testing.T
 	})
 	if got.completionState != "terminal" || got.text != markdown {
 		t.Fatalf("state = %q, text = %q", got.completionState, got.text)
+	}
+}
+
+func TestConversationTurnsFollowVisibleActiveBranch(t *testing.T) {
+	var payload map[string]any
+	err := json.Unmarshal([]byte(`{
+	  "current_node":"answer",
+	  "mapping":{
+	    "root":{"parent":null},
+	    "first":{"parent":"root","message":{"author":{"role":"user"},"content":{"content_type":"text","parts":["first"]}}},
+	    "older":{"parent":"first","message":{"author":{"role":"assistant"},"content":{"content_type":"text","parts":["older"]}}},
+	    "alternate":{"parent":"first","message":{"author":{"role":"assistant"},"content":{"content_type":"text","parts":["alternate"]}}},
+	    "prompt":{"parent":"older","message":{"author":{"role":"user"},"content":{"content_type":"text","parts":["follow-up"]}}},
+	    "analysis":{"parent":"prompt","message":{"author":{"role":"assistant"},"channel":"analysis","content":{"content_type":"text","parts":["internal"]}}},
+	    "hidden":{"parent":"analysis","message":{"author":{"role":"assistant"},"metadata":{"is_visually_hidden_from_conversation":true},"content":{"content_type":"text","parts":["hidden"]}}},
+	    "answer":{"parent":"hidden","message":{"author":{"role":"assistant"},"content":{"content_type":"text","parts":["    code\n"]}}}
+	  }
+	}`), &payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := newConversationDetailData("conversation", "", "")
+	got, _ := parseConversationDetailPayload(data, payload, 200)
+	if got.Turns != nil {
+		t.Fatal("default detail included turns")
+	}
+	data.includeTurns = true
+	got, _ = parseConversationDetailPayload(data, payload, 200)
+	want := []ConversationTurn{{"user", "first"}, {"assistant", "older"}, {"user", "follow-up"}, {"assistant", "    code\n"}}
+	if !slices.Equal(got.Turns, want) {
+		t.Fatalf("turns = %#v, want %#v", got.Turns, want)
+	}
+	root := payload["mapping"].(map[string]any)["root"].(map[string]any)
+	for _, parent := range []string{"", "missing", "answer"} {
+		root["parent"] = parent
+		got, _ = parseConversationDetailPayload(data, payload, 200)
+		if got.Turns != nil {
+			t.Fatalf("invalid parent %q produced turns", parent)
+		}
 	}
 }

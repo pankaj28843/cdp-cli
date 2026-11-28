@@ -88,6 +88,16 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "receipt_path", Type: "string", Required: true, Description: "Path to the new owner-only receipt usable by ask --clear-owned-restored-draft-from."},
 			},
 		},
+		"chatgpt-conversation-detail": {
+			Name:        "chatgpt-conversation-detail",
+			Description: "ChatGPT conversation detail data inside the webagent-operation envelope.",
+			Fields: []schemaField{
+				{Name: "conversation_id", Type: "string", Required: true, Description: "Exact conversation ID."},
+				{Name: "text", Type: "string", Required: true, Description: "Current answer text."},
+				{Name: "read_mode", Type: "string", Required: true, Description: "Source of the detail read."},
+				{Name: "turns", Type: "array<object>", Description: "With --turns and a valid stored active branch, ordered visible text entries with role (user or assistant) and text."},
+			},
+		},
 		"chatgpt-ask": {
 			Name:        "chatgpt-ask",
 			Description: "ChatGPT ask result data inside the webagent-operation envelope. Repeated --file flags assign all inputs in one batch before one Send. A preserved unrelated draft returns chatgpt_restored_draft_detected with error class human_required.",
