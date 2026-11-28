@@ -2712,7 +2712,7 @@ func observeExpression(selector string, limit int) string {
   const marker = "__cdp_cli_observe__";
   const selector = %s;
   const limit = %d;
-  const normalize = (value) => (value || "").replace(/\s+/g, " ").trim();
+  const norm = (value) => (value || "").replace(/\s+/g, " ").trim();
   const cssEscape = (value) => {
     if (window.CSS && CSS.escape) return CSS.escape(value);
     return String(value).replace(/[^a-zA-Z0-9_-]/g, "\\$&");
@@ -2734,22 +2734,7 @@ func observeExpression(selector string, limit int) string {
     }
     return tag;
   };
-  const nameFor = (element) => {
-    const labelledBy = element.getAttribute("aria-labelledby") || "";
-    if (labelledBy) {
-      const labelled = labelledBy.split(/\s+/).map((id) => document.getElementById(id)).filter(Boolean).map((el) => normalize(el.innerText || el.textContent)).filter(Boolean).join(" ");
-      if (labelled) return labelled;
-    }
-    const id = element.id || "";
-    if (id) {
-      const label = document.querySelector('label[for="' + cssEscape(id) + '"]');
-      if (label) {
-        const text = normalize(label.innerText || label.textContent);
-        if (text) return text;
-      }
-    }
-    return normalize(element.getAttribute("aria-label") || element.getAttribute("alt") || element.getAttribute("title") || element.innerText || element.textContent || element.value || "");
-  };
+  %s
   const selectorFor = (element) => {
     const tag = element.tagName.toLowerCase();
     if (element.id) return tag + "#" + cssEscape(element.id);
@@ -2773,13 +2758,13 @@ func observeExpression(selector string, limit int) string {
     const style = window.getComputedStyle(element);
     const visible = rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
     if (!visible) continue;
-    const text = normalize(element.innerText || element.textContent || "").slice(0, 240);
+    const text = norm(element.innerText || element.textContent || "").slice(0, 240);
     interactive.push({
       ref: "obs:" + interactive.length,
       index,
       tag: element.tagName.toLowerCase(),
       role: roleFor(element),
-      name: nameFor(element).slice(0, 240),
+      name: accessibleName(element).slice(0, 240),
       selector: selectorFor(element),
       text,
       href: element.href || "",
@@ -2792,7 +2777,7 @@ func observeExpression(selector string, limit int) string {
   const warnings = [];
   if (elements.length > interactive.length && limit > 0 && interactive.length >= limit) warnings.push("result limited; rerun with --limit 0 for all visible candidates");
   return { url: location.href, title: document.title, selector, count: interactive.length, interactive, warnings, marker };
-})()`, string(selectorJSON), limit)
+})()`, string(selectorJSON), limit, accessibleNameHelpersJS())
 }
 
 func textExpression(selector string, limit, minChars int) string {
