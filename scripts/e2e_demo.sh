@@ -585,6 +585,13 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
 "$binary" locator find "Visible button name" --by role --role button --exact --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok and .locator.strict and .locator.matches[0].selector_hint == "button#locator-tooltip-demo"' >/dev/null
 "$binary" eval 'document.querySelector("#locator-tooltip-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
+# Image submit controls expose their alt text as a button name.
+"$binary" eval 'document.body.insertAdjacentHTML("beforeend", "<input id=locator-image-submit type=image alt=Continue>")' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" locator find "Continue" --by role --role button --exact --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .locator.strict and .locator.matches[0].selector_hint == "input#locator-image-submit"' >/dev/null
+"$binary" observe --selector '#locator-image-submit' --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and (.interactive | length == 1 and .[0].role == "button" and .[0].name == "Continue")' >/dev/null
+"$binary" eval 'document.querySelector("#locator-image-submit").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 # Explicit ARIA names take precedence over the native label.
 "$binary" eval 'document.body.insertAdjacentHTML("beforeend", String.raw`<div id="locator-label-demo"><label for="locator-named-input">Native demo</label><span id="locator-referenced-label">Referenced demo</span><input id="locator-named-input" aria-label="ARIA demo" aria-labelledby="locator-referenced-label"></div>`)' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" locator find "Referenced demo" --by label --exact --state-dir "$state_dir/cdp-state" --json \

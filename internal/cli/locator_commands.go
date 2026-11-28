@@ -322,7 +322,7 @@ func locatorFindExpression(by, query, role string, exact, includeHidden bool, te
     if (tag === "select") return el.multiple ? "listbox" : "combobox";
     if (tag === "img") return "img";
     if (tag === "input") {
-      if (["button", "submit", "reset"].includes(type)) return "button";
+      if (["button", "submit", "reset", "image"].includes(type)) return "button";
       if (type === "checkbox") return "checkbox";
       if (type === "radio") return "radio";
       if (type === "range") return "slider";

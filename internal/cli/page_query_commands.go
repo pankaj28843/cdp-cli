@@ -2729,7 +2729,7 @@ func observeExpression(selector string, limit int) string {
     if (tag === "textarea") return "textbox";
     if (tag === "input") {
       const type = (element.getAttribute("type") || "text").toLowerCase();
-      if (["button", "submit", "reset"].includes(type)) return "button";
+      if (["button", "submit", "reset", "image"].includes(type)) return "button";
       if (type === "checkbox") return "checkbox";
       if (type === "radio") return "radio";
       return "textbox";
