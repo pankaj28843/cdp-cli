@@ -1465,6 +1465,29 @@ cookie_restore=(storage import --only cookies,indexeddb "${cookie_scope[@]}" --f
   | jq -e '.ok == true and (.storage.caches[] | select(.name == "cdp-demo-cache" and (.requests[] | select(.url | contains("/api/cached")))))' >/dev/null
 "$binary" storage cache get cdp-demo-cache "$app_url/api/cached" --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.found == true and .storage.response.content_type == "application/json" and (.storage.body.text | contains("\"cached\":true"))' >/dev/null
+cache_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json)
+"$binary" eval 'caches.open("cdp-demo-cache").then(c => c.put(new Request(location.origin + "/binary", {headers: {"x-fixture": "v1"}}), new Response(new Uint8Array([0, 255, 42]), {status: 201, headers: {"x-fixture": "saved", "Vary": "x-fixture"}})))' "${cache_scope[@]}" >/dev/null
+cache_snapshot="$state_dir/cache-snapshot.local.json"
+"$binary" storage export "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --out "$cache_snapshot" | jq -e '.snapshot.cache_dump.complete and any(.snapshot.cache_dump.entries[]; .body == "AP8q")' >/dev/null
+"$binary" storage export "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --cache-max-bytes 1 --out "$state_dir/cache-partial.local.json" | jq -e '.snapshot.cache_dump | .complete == false and .reason == "byte_limit"' >/dev/null
+"$binary" storage cache put keep-cache "$app_url/untouched" keep "${cache_scope[@]}" >/dev/null
+"$binary" storage cache put cdp-demo-cache "$app_url/extra-cache-entry" delete "${cache_scope[@]}" >/dev/null
+if "$binary" storage import --only cache "${cache_scope[@]}" --from "$state_dir/cache-partial.local.json" --replace --apply >"$state_dir/cache-rejected.json"; then
+  echo "partial cache snapshot was accepted" >&2
+  exit 1
+fi
+jq -e '.code == "invalid_cache_dump" and (.message | contains("snapshot.cache_dump.reason"))' "$state_dir/cache-rejected.json" >/dev/null
+jq '.snapshot.cache_dump.entries[0].body = "!"' "$cache_snapshot" >"$state_dir/cache-invalid.local.json"
+if "$binary" storage import --only cache "${cache_scope[@]}" --from "$state_dir/cache-invalid.local.json" --replace --apply >"$state_dir/cache-invalid.json"; then
+  echo "invalid cache entry was accepted" >&2
+  exit 1
+fi
+jq -e '.code == "cache_restore_failed" and .data.cache.failure == "invalid_entry" and .data.cache.applied == 0 and .data.cache.cleared == false and (.message | contains("preview again without --apply"))' "$state_dir/cache-invalid.json" >/dev/null
+cache_restore=(storage import --only cache "${cache_scope[@]}" --from "$cache_snapshot" --replace)
+"$binary" "${cache_restore[@]}" | jq -e '.ok and .dry_run and .cache.applied == 0 and .cache.cleared == false' >/dev/null
+"$binary" "${cache_restore[@]}" --apply | jq -e '.ok and .cache.applied == .cache.count and .cache.cleared' >/dev/null
+"$binary" storage cache list "${cache_scope[@]}" | jq -e 'any(.storage.caches[]; .name == "keep-cache") and all(.storage.caches[].requests[]; (.url | endswith("/extra-cache-entry") | not))' >/dev/null
+"$binary" eval 'caches.open("cdp-demo-cache").then(async c => { const r = await c.match(new Request(location.origin + "/binary", {headers: {"x-fixture": "v1"}})); return [r.status, r.headers.get("x-fixture"), ...new Uint8Array(await r.arrayBuffer())]; })' "${cache_scope[@]}" | jq -e '.result.value == [201,"saved",0,255,42]' >/dev/null
 "$binary" storage cache put cdp-demo-cache "$app_url/api/agent" '{"agent":true}' --content-type application/json --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.found == true and .storage.created == true and .storage.body_source == "inline"' >/dev/null
 "$binary" storage cache delete cdp-demo-cache "$app_url/api/agent" --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

@@ -2360,7 +2360,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the storage snapshot completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "Explicit 1-based page index; workers do not consume indexes and storage values are not part of this evidence."},
-				{Name: "snapshot", Type: "storage_snapshot", Required: true, Description: "Origin, localStorage, sessionStorage, cookies, IndexedDB metadata, optional indexeddb_dump records with fidelity and pagination markers, Cache Storage request metadata, service worker registrations, and quota data; --redact safe replaces storage and cookie values with <redacted>."},
+				{Name: "snapshot", Type: "storage_snapshot", Required: true, Description: "Origin, localStorage, sessionStorage, cookies, IndexedDB metadata, optional indexeddb_dump records with fidelity and pagination markers, Cache Storage request metadata and optional cache_dump response bytes and headers, service worker registrations, and quota data; --redact safe replaces storage and cookie values with <redacted>."},
 				{Name: "storage", Type: "storage_snapshot_summary", Required: true, Description: "Snapshot options, redaction mode, warning, and collector errors."},
 				{Name: "storage.artifact_safety", Type: "artifact_safety", Required: true, Description: "Shared artifact safety metadata: redaction mode, shareability classification, unsafe opt-in warning, and changed sensitive fields."},
 				{Name: "artifact", Type: "artifact", Required: false, Description: "JSON artifact metadata when --out is used."},
@@ -2369,7 +2369,7 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"storage-restore": {
 			Name:        "storage-restore",
-			Description: "Preview, merge, or replace selected Web Storage, IndexedDB, and cookies from an unredacted snapshot into an exact same-origin page. IndexedDB runs first in its own transaction.",
+			Description: "Preview, merge, or replace selected Web Storage, IndexedDB, cookies, and Cache Storage from an unredacted snapshot into an exact same-origin page. IndexedDB runs first in its own transaction.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the preview or application completed."},
 				{Name: "target_id", Type: "string", Required: true, Description: "Exact destination page target ID."},
@@ -2378,6 +2378,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "backends", Type: "array<string>", Required: false, Description: "Storage backends selected through --only."},
 				{Name: "indexeddb", Type: "object", Required: false, Description: "IndexedDB store identity, captured count, existing count, and committed record count when selected."},
 				{Name: "cookies", Type: "object", Required: false, Description: "Cookie count, applied count, replacement candidates, and completed removals within the snapshot URL scope."},
+				{Name: "cache", Type: "object", Required: false, Description: "Named cache restore counts, whether replacement cleared the destination cache, and failure reason."},
 				{Name: "dry_run", Type: "boolean", Required: true, Description: "True when no writes were requested."},
 				{Name: "entries", Type: "integer", Required: true, Description: "Number of selected Web Storage entries."},
 				{Name: "applied", Type: "integer", Required: true, Description: "Number of completed writes. A browser rejection can leave earlier writes applied."},

@@ -219,8 +219,8 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var include string
 	var outPath string
 	var redact string
-	var database, store string
-	var indexedDBLimit int
+	var database, store, cacheName string
+	var indexedDBLimit, cacheBytes int
 	cmd := &cobra.Command{
 		Use:     "snapshot",
 		Aliases: []string{"export"},
@@ -245,6 +245,9 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			if indexedDBLimit < 1 || (cmd.Flags().Changed("indexeddb-limit") && database == "") {
 				return commandError("usage", "usage", "--indexeddb-limit must be positive and requires --indexeddb-database and --indexeddb-store.", ExitUsage, []string{"cdp storage snapshot --help"})
 			}
+			if (cacheName != "" && redact != "none") || cacheBytes < 1 || cacheBytes > 8*1024*1024 || (cmd.Flags().Changed("cache-max-bytes") && cacheName == "") {
+				return commandError("usage", "usage", "Pass --cache-name with --redact none and set --cache-max-bytes between 1 and 8388608.", ExitUsage, []string{"cdp storage export --help"})
+			}
 			ctx, cancel := a.commandContextWithDefault(cmd, 10*time.Second)
 			defer cancel()
 			session, target, targetIndex, err := a.attachStoragePageSession(ctx, cmd, targetID, urlContains, titleContains)
@@ -266,9 +269,19 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				}
 				snapshot.Dump = &dump
 			}
+			if cacheName != "" {
+				var dump cacheRestoreDump
+				if err := evaluateJSONValueInContext(ctx, session, 0, cacheCaptureExpression(cacheName, cacheBytes), "cache export", &dump); err != nil {
+					return err
+				}
+				if dump.Origin != snapshot.Origin {
+					return commandError("storage_origin_mismatch", "check_failed", "Page origin changed during cache export. Select the intended page and retry.", ExitCheckFailed, []string{"cdp pages --json"})
+				}
+				snapshot.CacheDump = &dump
+			}
 			redactor := artifacts.NewRedactor(redact)
 			applyStorageRedaction(&snapshot, redactor)
-			artifactWarning := "storage snapshot may include cookies, tokens, Web Storage values, and IndexedDB records; keep this artifact local"
+			artifactWarning := "storage snapshot may include cookies, tokens, Web Storage values, IndexedDB records, and cached responses. Keep this artifact local"
 			artifactSafety := redactor.Metadata(strings.TrimSpace(outPath) != "", artifactWarning)
 			meta := map[string]any{
 				"include":          setKeys(includeSet),
@@ -309,6 +322,8 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
 	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture records from this IndexedDB store")
 	cmd.Flags().IntVar(&indexedDBLimit, "indexeddb-limit", 500, "maximum IndexedDB records to capture")
+	cmd.Flags().StringVar(&cacheName, "cache-name", "", "capture up to 500 restorable requests and responses from this cache")
+	cmd.Flags().IntVar(&cacheBytes, "cache-max-bytes", 1024*1024, "total cache response body byte budget, up to 8 MiB")
 	return cmd
 }
 

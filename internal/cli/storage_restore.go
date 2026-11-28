@@ -20,8 +20,8 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 		Use:     "restore [localStorage|sessionStorage]",
 		Aliases: []string{"import"},
 		Short:   "Preview or restore application storage into an exact page target",
-		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage and cookies. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope.",
-		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cookies,indexeddb --target PAGE_ID --from snapshot.local.json --json",
+		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope.",
+		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names := args
@@ -35,9 +35,12 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				return commandError("usage", "usage", "Select a backend such as localStorage, or pass --only localStorage,sessionStorage,indexeddb.", ExitUsage, []string{"cdp storage restore --help"})
 			}
 			var backends []webStorageBackend
-			var includeIndexedDB, includeCookies bool
+			var includeIndexedDB, includeCookies, includeCache bool
 			for _, name := range names {
 				switch strings.ToLower(strings.TrimSpace(name)) {
+				case "cache", "cachestorage", "cache_storage":
+					includeCache = true
+					continue
 				case "cookies":
 					includeCookies = true
 					continue
@@ -47,7 +50,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				}
 				backend, err := normalizeWebStorageBackend(name)
 				if err != nil {
-					return commandError("usage", "usage", "Select localStorage, sessionStorage, indexeddb, or cookies.", ExitUsage, []string{"cdp storage restore --help"})
+					return commandError("usage", "usage", "Select localStorage, sessionStorage, indexeddb, cookies, or cache.", ExitUsage, []string{"cdp storage restore --help"})
 				}
 				if !slices.Contains(backends, backend) {
 					backends = append(backends, backend)
@@ -95,6 +98,17 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 					return commandError("invalid_storage_snapshot", "usage", "Cookie and storage origins differ. Export all selected backends from the same page.", ExitUsage, []string{"cdp storage export --help"})
 				}
 				origin = cookies.origin
+			}
+			var cache cacheRestoreDump
+			if includeCache {
+				cache, err = decodeCacheRestore(data)
+				if err != nil {
+					return commandError("invalid_cache_dump", "usage", err.Error(), ExitUsage, []string{"cdp storage export --help"})
+				}
+				if origin != "" && origin != cache.Origin {
+					return commandError("invalid_cache_dump", "usage", "Cache and storage origins differ. Export all selected backends from the same page.", ExitUsage, []string{"cdp storage export --help"})
+				}
+				origin = cache.Origin
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -188,7 +202,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				"entries": total, "applied": result.Applied, "removed": result.Removed,
 				"remove_candidates": result.RemoveCandidates,
 			}
-			if !includeCookies && len(backends) == 1 && !cmd.Flags().Changed("only") {
+			if len(backends) == 1 && !cmd.Flags().Changed("only") {
 				report["backend"] = backends[0].Output
 			} else {
 				selected := make([]string, 0, len(names))
@@ -200,6 +214,9 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				}
 				if includeCookies {
 					selected = append(selected, "cookies")
+				}
+				if includeCache {
+					selected = append(selected, "cache")
 				}
 				report["backends"] = selected
 			}
@@ -246,6 +263,25 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				}
 				human += fmt.Sprintf(", applied %d of %d cookies", cookieReport["applied"], len(cookies.writes))
 			}
+			if includeCache {
+				var restored cacheRestoreResult
+				if err := evaluateJSONValueInContext(ctx, session, contextID, cacheRestoreExpression(cache, apply, replace), "cache restore", &restored); err != nil {
+					return err
+				}
+				report["cache"] = restored
+				if restored.Failure != "" {
+					report["ok"] = false
+					message := "Inspect the named cache with cdp storage cache list. Check cache.applied and cache.cleared before retrying, since a failed restore can leave partial changes."
+					switch restored.Failure {
+					case "origin":
+						message = "The target navigated to a different origin. Select a page on the snapshot origin and preview again without --apply."
+					case "invalid_entry":
+						message = "An entry cannot be restored. Export a fresh snapshot with cdp storage export --cache-name NAME and preview again without --apply."
+					}
+					return commandErrorWithData("cache_restore_failed", "check_failed", message, ExitCheckFailed, []string{"cdp storage cache list --help", "cdp storage export --help"}, report)
+				}
+				human += fmt.Sprintf(", applied %d of %d cache entries", restored.Applied, restored.Count)
+			}
 			return a.render(ctx, human, report)
 		},
 	}
@@ -253,7 +289,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp storage snapshot file")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "replace selected storage, requiring a complete IndexedDB dump and using the snapshot URL for cookie scope")
-	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated backends to restore: localStorage, sessionStorage, indexeddb, cookies")
+	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated backends to restore: localStorage, sessionStorage, indexeddb, cookies, cache")
 	indexedDB := a.newStorageIndexedDBRestoreCommand()
 	indexedDB.Use = "indexeddb"
 	indexedDB.Example = "  cdp storage restore indexeddb --target PAGE_ID --from snapshot.local.json --apply --json"

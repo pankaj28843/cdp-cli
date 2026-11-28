@@ -25,6 +25,7 @@ type storageSnapshot struct {
 	ServiceWorkers []serviceWorkerRegistration `json:"service_workers,omitempty"`
 	Quota          map[string]any              `json:"quota,omitempty"`
 	Dump           *indexedDBOperationResult   `json:"indexeddb_dump,omitempty"`
+	CacheDump      *cacheRestoreDump           `json:"cache_dump,omitempty"`
 }
 
 type storageAreaSnapshot struct {
