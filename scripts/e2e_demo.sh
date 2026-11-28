@@ -1381,7 +1381,22 @@ fi
 "$binary" storage indexeddb put cdp-demo-db settings agent null --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.created == true and .storage.value_source == "inline"' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --out "$state_dir/indexeddb-dump.local.json" --json >/dev/null
-jq -e '.ok and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' "$state_dir/indexeddb-dump.local.json" >/dev/null
+jq -e '.ok and .storage.json_lossless == true and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' "$state_dir/indexeddb-dump.local.json" >/dev/null
+write_non_json='new Promise((resolve, reject) => {
+  const open = indexedDB.open("cdp-demo-db");
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const db = open.result;
+    const tx = db.transaction("settings", "readwrite");
+    tx.oncomplete = () => { db.close(); resolve(true); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.objectStore("settings").put(new Map([["key", "value"]]), "non-json");
+  };
+})'
+"$binary" eval "$write_non_json" --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --await-promise --json \
+  | jq -e '.ok and .result.value == true' >/dev/null
+"$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
+  | jq -e '.ok and .storage.json_lossless == false and any(.storage.records[]; .key == "non-json")' >/dev/null
 "$binary" storage indexeddb delete cdp-demo-db settings agent --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.deleted == true' >/dev/null
 "$binary" storage indexeddb clear cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

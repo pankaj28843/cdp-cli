@@ -632,6 +632,7 @@ func (a *app) newStorageIndexedDBDumpCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "dump <database> <store>",
 		Short: "Dump a bounded range of IndexedDB records",
+		Long:  "Dump a bounded range of IndexedDB records. json_lossless reports whether the returned page includes both keys and values and JSON preserves their types and structure.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			direction = strings.ToLower(strings.TrimSpace(direction))

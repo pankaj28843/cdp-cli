@@ -230,15 +230,16 @@ func TestStorageIndexedDBDumpJSON(t *testing.T) {
 	var got struct {
 		OK      bool `json:"ok"`
 		Storage struct {
-			Operation  string `json:"operation"`
-			Database   string `json:"database"`
-			Store      string `json:"store"`
-			Count      int    `json:"count"`
-			Limit      int    `json:"limit"`
-			PageSize   int    `json:"page_size"`
-			HasMore    bool   `json:"has_more"`
-			NextCursor string `json:"next_cursor"`
-			Records    []struct {
+			Operation    string `json:"operation"`
+			Database     string `json:"database"`
+			Store        string `json:"store"`
+			Count        int    `json:"count"`
+			Limit        int    `json:"limit"`
+			PageSize     int    `json:"page_size"`
+			HasMore      bool   `json:"has_more"`
+			NextCursor   string `json:"next_cursor"`
+			JSONLossless *bool  `json:"json_lossless"`
+			Records      []struct {
 				Key   string          `json:"key"`
 				Value json.RawMessage `json:"value"`
 			} `json:"records"`
@@ -252,6 +253,9 @@ func TestStorageIndexedDBDumpJSON(t *testing.T) {
 	}
 	if !got.OK || got.Storage.Operation != "dump" || got.Storage.Database != "cdp-demo-db" || got.Storage.Store != "settings" || got.Storage.Count != 2 || got.Storage.Limit != 2 || got.Storage.PageSize != 2 || !got.Storage.HasMore || got.Storage.NextCursor == "" || got.Artifact.Path != outPath {
 		t.Fatalf("indexeddb dump = %+v, want paginated dump artifact", got)
+	}
+	if got.Storage.JSONLossless == nil || !*got.Storage.JSONLossless {
+		t.Fatal("dump should preserve browser-reported JSON fidelity")
 	}
 	if len(got.Storage.Records) != 2 || got.Storage.Records[0].Key != "feature" {
 		t.Fatalf("indexeddb dump records = %+v, want keys and values", got.Storage.Records)
