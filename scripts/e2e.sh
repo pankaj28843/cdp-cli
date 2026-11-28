@@ -800,6 +800,11 @@ done
 printf '%s\n' '{"cookies":[],"origins":[]}' >"$state_dir/context-preview.json"
 "$binary" storage import --new-context --from "$state_dir/context-preview.json" --json \
   | jq -e '.ok and .dry_run and .origin_count == 0 and .cookie_count == 0 and (has("browser_context_id") | not)' >/dev/null
+printf '%s\n' '{"cookies":[],"origins":[],"credentials":[{}]}' >"$state_dir/context-credentials.json"
+if "$binary" storage import --new-context --from "$state_dir/context-credentials.json" --apply --json >"$state_dir/context-credentials-error.json"; then
+  exit 1
+fi
+jq -e '.code == "invalid_playwright_state" and (.message | contains("virtual WebAuthn credentials"))' "$state_dir/context-credentials-error.json" >/dev/null
 "$binary" schema storage-context-restore --json | jq -e '.schema.fields | any(.name == "browser_context_id" and (.required | not))' >/dev/null
 "$binary" storage import --help | grep -F -- "--playwright-origin" >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
@@ -968,6 +973,16 @@ grep -Fq 'validated non-empty JSON and HTML' <<<"$lighthouse_help"
 "$binary" schema workflow-console-errors --json | jq -e '.ok == true and .schema.name == "workflow-console-errors" and (.schema.fields | map(.name) | index("target_index"))' >/dev/null
 "$binary" schema workflow-network-failures --json | jq -e '.ok == true and .schema.name == "workflow-network-failures" and (.schema.fields | map(.name) | index("target_index"))' >/dev/null
 "$binary" schema workflow-submit-search --json | jq -e '.ok == true and .schema.name == "workflow-submit-search" and (.schema.fields | map(.name) | index("target_index")) and (.schema.fields | map(.name) | index("stop_state"))' >/dev/null
+for workflow in verify perf a11y console-errors network-failures; do
+  plan_args=()
+  case "$workflow" in verify|perf|a11y) plan_args=(https://example.test);; esac
+  "$binary" workflow "$workflow" "${plan_args[@]}" --state-dir "$state_dir/diagnostic-plan-state" --dry-run --json \
+    | jq -e --arg workflow "$workflow" '.ok and .dry_run and .workflow == $workflow and (.source_commands | any(. == "Target.attachToTarget"))' >/dev/null
+done
+"$binary" workflow verify --target-index 2 --dry-run --out "$state_dir/unused-plan-report.json" --json \
+  | jq -e '.source_commands | first == "Target.getTargets (page index 2)" and (any(startswith("Target.closeTarget")) | not)' >/dev/null
+test ! -e "$state_dir/unused-plan-report.json"
+"$binary" schema workflow-diagnostic-plan --json | jq -e '.schema.fields | any(.name == "source_commands")' >/dev/null
 "$binary" schema workflow-form-smoke --json | jq -e '.ok == true and .schema.name == "workflow-form-smoke"' >/dev/null
 "$binary" workflow form-smoke --url https://example.com/login --dry-run --json \
   | jq -e '.ok == true and .dry_run == true and .workflow == "form-smoke" and (.source_commands | length == 4) and (has("target") | not)' >/dev/null

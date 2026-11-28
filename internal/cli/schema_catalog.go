@@ -2712,6 +2712,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Name:        "workflow-console-errors",
 			Description: "Focused console error and warning summary.",
 			Fields: []schemaField{
+				{Name: "executed_commands", Type: "array<string>", Description: "CDP methods attempted during the workflow in order, including session cleanup."},
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when workflow collection completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
@@ -2761,6 +2762,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Name:        "workflow-a11y",
 			Description: "Focused accessibility signal collection with basic console/network evidence; accepts a mutually exclusive 1-based page --target-index and an optional URL for indexed navigation. URL-created pages report bounded exact-target cleanup before session release; indexed pages remain caller-owned.",
 			Fields: []schemaField{
+				{Name: "executed_commands", Type: "array<string>", Description: "CDP methods attempted during the workflow in order, including session cleanup."},
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the accessibility workflow completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Created or selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for existing-page selection when --target-index was supplied; workers do not consume indexes."},
@@ -2775,6 +2777,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Name:        "workflow-perf",
 			Description: "Collected performance metrics, real streamed trace evidence, and honest compact insights from a page-load window; accepts a mutually exclusive 1-based page --target-index and an optional URL for indexed navigation. URL-created pages report bounded exact-target cleanup before session release; indexed pages remain caller-owned.",
 			Fields: []schemaField{
+				{Name: "executed_commands", Type: "array<string>", Description: "CDP methods attempted during the workflow in order, including session cleanup."},
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the workflow completed, even if some collectors were partial."},
 				{Name: "target", Type: "page", Required: true, Description: "Created or selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for existing-page selection when --target-index was supplied; workers do not consume indexes."},
@@ -2818,6 +2821,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Name:        "workflow-verify",
 			Description: "Focused URL verification evidence with console and failed network requests; accepts a mutually exclusive 1-based page --target-index and an optional URL for indexed navigation. URL-created pages report bounded exact-target cleanup before session release; indexed pages remain caller-owned.",
 			Fields: []schemaField{
+				{Name: "executed_commands", Type: "array<string>", Description: "CDP methods attempted during the workflow in order, including session cleanup."},
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the verification workflow completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Created or selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for existing-page selection when --target-index was supplied; workers do not consume indexes."},
@@ -2829,10 +2833,21 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "Trigger, created_page ownership, requested URL, wait, truncation, collector status, and next commands."},
 			},
 		},
+		"workflow-diagnostic-plan": {
+			Name:        "workflow-diagnostic-plan",
+			Description: "Browser-free operation plan for diagnostic workflows invoked with --dry-run.",
+			Fields: []schemaField{
+				{Name: "ok", Type: "boolean", Required: true, Description: "True when the plan was generated."},
+				{Name: "dry_run", Type: "boolean", Required: true, Description: "True for the browser-free plan."},
+				{Name: "workflow", Type: "string", Required: true, Description: "Diagnostic workflow name."},
+				{Name: "source_commands", Type: "array<string>", Required: true, Description: "Ordered CDP and local operations."},
+			},
+		},
 		"workflow-form-smoke": {
 			Name:        "workflow-form-smoke",
 			Description: "Checks submit-control actionability on a disposable page without entering values or submitting the form.",
 			Fields: []schemaField{
+				{Name: "executed_commands", Type: "array<string>", Description: "CDP methods attempted during the workflow in order, including session cleanup."},
 				{Name: "ok", Type: "boolean", Required: true, Description: "True for a dry run or one actionable matching submit control."},
 				{Name: "workflow", Type: "string", Required: true, Description: "Workflow name form-smoke."},
 				{Name: "dry_run", Type: "boolean", Required: true, Description: "True when only the command sequence was planned."},
@@ -2880,6 +2895,7 @@ func schemaCatalog() map[string]schemaInfo {
 			Name:        "workflow-network-failures",
 			Description: "Focused failed and HTTP error network request summary.",
 			Fields: []schemaField{
+				{Name: "executed_commands", Type: "array<string>", Description: "CDP methods attempted during the workflow in order, including session cleanup."},
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when workflow collection completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},

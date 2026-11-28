@@ -17,11 +17,13 @@ func (a *app) newWorkflowPerfCommand() *cobra.Command {
 	var traceMaxBytes int
 	var traceRedact string
 	var targetIndex int
+	var dryRun bool
 	cmd := &cobra.Command{
-		Use:   "perf [url]",
-		Short: "Collect post-load performance metrics",
-		Long:  "Collect post-load performance metrics. URL-only runs own one disposable page and report bounded exact-target cleanup; --target-index runs retain the caller-owned page.",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "perf [url]",
+		Short:   "Collect post-load performance metrics",
+		Long:    "Collect post-load performance metrics. URL-only runs own one disposable page and report bounded exact-target cleanup; --target-index runs retain the caller-owned page.",
+		Example: "  cdp workflow perf https://example.test --dry-run --json",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			if wait < 0 || traceMaxBytes <= 0 || traceMaxBytes > 64*1024*1024 {
 				return commandError("usage", "usage", "--wait must be non-negative and --trace-max-bytes must be between 1 and 67108864", ExitUsage, []string{"cdp workflow perf 'https://example.com' --wait 5s --trace-max-bytes 16777216 --json"})
@@ -34,12 +36,20 @@ func (a *app) newWorkflowPerfCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if dryRun {
+				collect := []string{"Performance.getMetrics", "Tracing.end", "IO.read (trace stream)", "IO.close (trace stream)"}
+				if tracePath != "" {
+					collect = append(collect, "Write trace to "+shellQuote(tracePath))
+				}
+				return a.renderDiagnosticPlan(cmd, rawURL, targetIndex, wait, []string{"Performance.enable", "Tracing.start"}, collect)
+			}
 			fallback := wait + 10*time.Second
 			if fallback < 30*time.Second {
 				fallback = 30 * time.Second
 			}
 			ctx, cancel := a.commandContextWithDefault(cmd, fallback)
 			defer cancel()
+			ctx, commands := withDiagnosticCommandLog(ctx)
 
 			client, closeClient, err := a.browserEventCDPClient(ctx)
 			if err != nil {
@@ -133,10 +143,12 @@ func (a *app) newWorkflowPerfCommand() *cobra.Command {
 				}
 			}
 
+			cleanup := cleanupGuard.cleanup()
+			closeRenderedExtractSession(session, nil)
 			report := map[string]any{
 				"ok":          true,
 				"target":      pageRow(target),
-				"cleanup":     cleanupGuard.cleanup(),
+				"cleanup":     cleanup,
 				"performance": map[string]any{"metrics": performance, "count": len(performance)},
 				"insights":    trace.Insights,
 				"trace": map[string]any{
@@ -158,8 +170,8 @@ func (a *app) newWorkflowPerfCommand() *cobra.Command {
 					},
 				},
 			}
+			report["executed_commands"] = commands.snapshot()
 			addWorkflowTargetIndex(report, targetIndex)
-			cleanup := cleanupGuard.cleanup()
 			if cleanup.Error != "" {
 				return diagnosticWorkflowErrorWithCleanup("perf", nil, cleanup)
 			}
@@ -176,6 +188,7 @@ func (a *app) newWorkflowPerfCommand() *cobra.Command {
 			return a.render(ctx, human, report)
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the planned operations without connecting to Chrome")
 	cmd.Flags().DurationVar(&wait, "wait", 5*time.Second, "how long to collect evidence before sampling metrics")
 	cmd.Flags().StringVar(&tracePath, "trace", "", "optional path for the streamed JSON performance trace artifact")
 	cmd.Flags().IntVar(&traceMaxBytes, "trace-max-bytes", 16*1024*1024, "positive maximum trace artifact bytes (up to 64 MiB)")
@@ -188,11 +201,13 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 	var wait time.Duration
 	var limit int
 	var targetIndex int
+	var dryRun bool
 	cmd := &cobra.Command{
-		Use:   "a11y [url]",
-		Short: "Run a focused accessibility workflow",
-		Long:  "Run a focused accessibility workflow. URL-only runs own one disposable page and report bounded exact-target cleanup; --target-index runs retain the caller-owned page.",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "a11y [url]",
+		Short:   "Run a focused accessibility workflow",
+		Long:    "Run a focused accessibility workflow. URL-only runs own one disposable page and report bounded exact-target cleanup; --target-index runs retain the caller-owned page.",
+		Example: "  cdp workflow a11y https://example.test --dry-run --json",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			if wait < 0 {
 				return commandError("usage", "usage", "--wait must be non-negative", ExitUsage, []string{"cdp workflow a11y 'https://example.com' --wait 5s --json"})
@@ -204,12 +219,16 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if dryRun {
+				return a.renderDiagnosticPlan(cmd, rawURL, targetIndex, wait, []string{"Runtime.enable", "Log.enable", "Network.enable"}, []string{"Runtime.evaluate (accessibility signals)"})
+			}
 			fallback := wait + 10*time.Second
 			if fallback < 30*time.Second {
 				fallback = 30 * time.Second
 			}
 			ctx, cancel := a.commandContextWithDefault(cmd, fallback)
 			defer cancel()
+			ctx, commands := withDiagnosticCommandLog(ctx)
 
 			client, closeClient, err := a.browserEventCDPClient(ctx)
 			if err != nil {
@@ -290,10 +309,12 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 			}
 			issueCount := a11ySignals.ImagesWithoutAlt + a11ySignals.FormControlsWithoutName + a11ySignals.HeadingSkips + a11ySignals.FocusableWithoutLabel
 
+			cleanup := cleanupGuard.cleanup()
+			closeRenderedExtractSession(session, nil)
 			report := map[string]any{
 				"ok":       true,
 				"target":   pageRow(target),
-				"cleanup":  cleanupGuard.cleanup(),
+				"cleanup":  cleanup,
 				"requests": failedRequests,
 				"messages": errorMessages,
 				"a11y": map[string]any{
@@ -317,8 +338,8 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 					"partial":            len(collectorErrors) > 0,
 				},
 			}
+			report["executed_commands"] = commands.snapshot()
 			addWorkflowTargetIndex(report, targetIndex)
-			cleanup := cleanupGuard.cleanup()
 			if cleanup.Error != "" {
 				return diagnosticWorkflowErrorWithCleanup("a11y", nil, cleanup)
 			}
@@ -331,6 +352,7 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 			return a.render(ctx, human, report)
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the planned operations without connecting to Chrome")
 	cmd.Flags().DurationVar(&wait, "wait", 5*time.Second, "how long to collect evidence before sampling signals")
 	cmd.Flags().IntVar(&limit, "limit", 100, "maximum number of events per collector; use 0 for no limit")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "use the 1-based existing page index; workers do not consume indexes")

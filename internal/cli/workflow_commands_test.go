@@ -1080,8 +1080,9 @@ func TestWorkflowConsoleErrorsJSON(t *testing.T) {
 	}
 
 	var got struct {
-		OK       bool `json:"ok"`
-		Workflow struct {
+		ExecutedCommands []string `json:"executed_commands"`
+		OK               bool     `json:"ok"`
+		Workflow         struct {
 			Name  string `json:"name"`
 			Count int    `json:"count"`
 		} `json:"workflow"`
@@ -1096,6 +1097,11 @@ func TestWorkflowConsoleErrorsJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("workflow console-errors output is invalid JSON: %v", err)
 	}
+	wantCommands := []string{"Target.getTargets", "Target.attachToTarget", "Runtime.enable", "Log.enable", "Target.detachFromTarget"}
+	if !reflect.DeepEqual(got.ExecutedCommands, wantCommands) {
+		t.Fatalf("executed commands = %v, want %v", got.ExecutedCommands, wantCommands)
+	}
+
 	if !got.OK || got.Workflow.Name != "console-errors" || got.Workflow.Count != 3 || got.Messages[0].Level != "error" {
 		t.Fatalf("workflow console-errors = %+v, want error summary", got)
 	}

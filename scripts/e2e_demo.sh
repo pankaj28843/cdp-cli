@@ -475,7 +475,7 @@ fi
 jq -e '.ok == false and .code == "timeout" and .data.wait.kind == "eval" and .data.wait.ready == false and .data.wait.matched == false and .data.wait.last_value.terminalCondition == "loading" and .data.wait.attempt_count >= 1 and .data.wait.evidence.ready == false' <<<"$semantic_timeout_output" >/dev/null
 form_smoke_path="$state_dir/form-smoke.json"
 "$binary" workflow form-smoke --url "$app_url/form-smoke" --out "$form_smoke_path" --state-dir "$state_dir/cdp-state" --json \
-  | jq -e --arg path "$form_smoke_path" '.ok == true and .dry_run == false and .actionability.trial == true and .actionability.actionable == true and .actionability.count == 1 and .cleanup.target_gone == true and .cleanup.target_id == .target.id and .artifact.path == $path' >/dev/null
+  | jq -e --arg path "$form_smoke_path" '.ok == true and .dry_run == false and .actionability.trial == true and .actionability.actionable == true and .actionability.count == 1 and .cleanup.target_gone == true and .cleanup.target_id == .target.id and .artifact.path == $path and (.executed_commands | (index("Page.navigate") < index("Target.closeTarget")) and last == "Target.detachFromTarget")' >/dev/null
 jq -e '(. | tostring | contains("synthetic-secret") | not) and .cleanup.target_gone == true' "$form_smoke_path" >/dev/null
 set +e
 form_smoke_ambiguous="$("$binary" workflow form-smoke --url "$app_url/form-smoke" --submit-selector 'form input, form button' --out "$form_smoke_path" --state-dir "$state_dir/cdp-state" --json)"

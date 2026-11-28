@@ -1665,6 +1665,9 @@ func (a *app) browserEventCDPClient(ctx context.Context) (browserEventClient, fu
 	if err != nil {
 		return nil, nil, err
 	}
+	if log, ok := ctx.Value(diagnosticCommandLogKey{}).(*diagnosticCommandLog); ok {
+		client = client.WithMethodObserver(log.add)
+	}
 	leased, _, err := client.BeginLease(ctx, daemon.DefaultInvocationLeaseTTL)
 	if err == nil {
 		return leased, browserLeaseCleanup(leased), nil

@@ -16,11 +16,13 @@ func (a *app) newWorkflowVerifyCommand() *cobra.Command {
 	var limit int
 	var outPath string
 	var targetIndex int
+	var dryRun bool
 	cmd := &cobra.Command{
-		Use:   "verify [url]",
-		Short: "Inspect a page and collect basic verification evidence",
-		Long:  "Inspect a page and collect basic verification evidence. URL-only runs own one disposable page and report bounded exact-target cleanup; --target-index runs retain the caller-owned page.",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "verify [url]",
+		Short:   "Inspect a page and collect basic verification evidence",
+		Long:    "Inspect a page and collect basic verification evidence. URL-only runs own one disposable page and report bounded exact-target cleanup; --target-index runs retain the caller-owned page.",
+		Example: "  cdp workflow verify https://example.test --dry-run --json",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			if wait < 0 {
 				return commandError("usage", "usage", "--wait must be non-negative", ExitUsage, []string{"cdp workflow verify 'https://example.com' --wait 2s --json"})
@@ -32,12 +34,20 @@ func (a *app) newWorkflowVerifyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if dryRun {
+				var publish []string
+				if outPath != "" {
+					publish = []string{"Write verification report to " + shellQuote(outPath)}
+				}
+				return a.renderDiagnosticPlan(cmd, rawURL, targetIndex, wait, []string{"Runtime.enable", "Log.enable", "Network.enable"}, []string{"Summarize console errors and failed requests"}, publish...)
+			}
 			fallback := wait + 10*time.Second
 			if fallback < 30*time.Second {
 				fallback = 30 * time.Second
 			}
 			ctx, cancel := a.commandContextWithDefault(cmd, fallback)
 			defer cancel()
+			ctx, commands := withDiagnosticCommandLog(ctx)
 
 			client, closeClient, err := a.browserEventCDPClient(ctx)
 			if err != nil {
@@ -110,10 +120,12 @@ func (a *app) newWorkflowVerifyCommand() *cobra.Command {
 			requests = failedRequests
 			messages = errorMessages
 
+			cleanup := cleanupGuard.cleanup()
+			closeRenderedExtractSession(session, nil)
 			report := map[string]any{
 				"ok":       true,
 				"target":   pageRow(target),
-				"cleanup":  cleanupGuard.cleanup(),
+				"cleanup":  cleanup,
 				"requests": requests,
 				"messages": messages,
 				"workflow": map[string]any{
@@ -135,8 +147,8 @@ func (a *app) newWorkflowVerifyCommand() *cobra.Command {
 					},
 				},
 			}
+			report["executed_commands"] = commands.snapshot()
 			addWorkflowTargetIndex(report, targetIndex)
-			cleanup := cleanupGuard.cleanup()
 			var artifactErr error
 			if strings.TrimSpace(outPath) != "" {
 				b, err := json.MarshalIndent(report, "", "  ")
@@ -164,6 +176,7 @@ func (a *app) newWorkflowVerifyCommand() *cobra.Command {
 			return a.render(ctx, human, report)
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the planned operations without connecting to Chrome")
 	cmd.Flags().DurationVar(&wait, "wait", 5*time.Second, "how long to collect evidence after navigation")
 	cmd.Flags().IntVar(&limit, "limit", 100, "maximum number of events to return; use 0 for no limit")
 	cmd.Flags().StringVar(&outPath, "out", "", "optional path for the JSON verification report artifact")

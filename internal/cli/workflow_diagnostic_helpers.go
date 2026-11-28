@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/spf13/cobra"
@@ -43,6 +45,61 @@ func diagnosticWorkflowTargetCommand(workflow, rawURL string, targetIndex int, t
 		return fmt.Sprintf("cdp workflow %s --target-index %d --json", workflow, targetIndex)
 	}
 	return fmt.Sprintf("cdp workflow %s --target %s --json", workflow, targetID)
+}
+
+type diagnosticCommandLogKey struct{}
+
+type diagnosticCommandLog struct {
+	mu      sync.Mutex
+	methods []string
+}
+
+func withDiagnosticCommandLog(ctx context.Context) (context.Context, *diagnosticCommandLog) {
+	log := &diagnosticCommandLog{}
+	return context.WithValue(ctx, diagnosticCommandLogKey{}, log), log
+}
+
+func (l *diagnosticCommandLog) add(method string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.methods = append(l.methods, method)
+}
+
+func (l *diagnosticCommandLog) snapshot() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string{}, l.methods...)
+}
+
+func (a *app) renderDiagnosticPlan(cmd *cobra.Command, rawURL string, targetIndex int, wait time.Duration, setup, collect []string, final ...string) error {
+	plan := []string{"Target.getTargets (resolve selected page)"}
+	if targetIndex > 0 {
+		plan[0] = fmt.Sprintf("Target.getTargets (page index %d)", targetIndex)
+	}
+	for _, name := range []string{"target", "url-contains", "title-contains"} {
+		if cmd.Flags().Changed(name) {
+			value, _ := cmd.Flags().GetString(name)
+			plan[0] += " --" + name + " " + shellQuote(value)
+		}
+	}
+	if rawURL != "" && targetIndex == 0 {
+		plan = []string{"Target.createTarget (owned about:blank page)"}
+	}
+	plan = append(plan, "Target.attachToTarget")
+	plan = append(plan, setup...)
+	if rawURL != "" {
+		plan = append(plan, "Page.navigate "+shellQuote(rawURL))
+	}
+	plan = append(plan, fmt.Sprintf("Collect for %s", wait))
+	plan = append(plan, collect...)
+	if rawURL != "" && targetIndex == 0 {
+		plan = append(plan, "Target.closeTarget (owned page only)")
+	}
+	plan = append(plan, final...)
+	plan = append(plan, "Target.detachFromTarget")
+	return a.render(cmd.Context(), strings.Join(plan, "\n"), map[string]any{
+		"ok": true, "dry_run": true, "workflow": cmd.Name(), "source_commands": plan,
+	})
 }
 
 func diagnosticWorkflowErrorWithCleanup(workflow string, primary error, cleanup renderedExtractCleanupResult) error {

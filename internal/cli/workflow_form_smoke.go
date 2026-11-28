@@ -41,6 +41,7 @@ func (a *app) newWorkflowFormSmokeCommand() *cobra.Command {
 
 			ctx, cancel := a.commandContextWithDefault(cmd, 30*time.Second)
 			defer cancel()
+			ctx, commands := withDiagnosticCommandLog(ctx)
 			client, closeClient, err := a.browserEventCDPClient(ctx)
 			if err != nil {
 				return err
@@ -73,6 +74,8 @@ func (a *app) newWorkflowFormSmokeCommand() *cobra.Command {
 			prepareActionability(&check, "click", true, false)
 			target.URL, target.Title = check.URL, check.Title
 			cleanup := cleanupGuard.cleanup()
+			closeRenderedExtractSession(session, nil)
+			report["executed_commands"] = commands.snapshot()
 			if cleanup.Error != "" {
 				return diagnosticWorkflowErrorWithCleanup("form-smoke", nil, cleanup)
 			}

@@ -143,8 +143,15 @@ func (e *RPCError) Error() string {
 }
 
 type RuntimeClient struct {
-	Runtime Runtime
-	LeaseID string
+	Runtime       Runtime
+	LeaseID       string
+	observeMethod func(string)
+}
+
+// WithMethodObserver returns a client that reports each attempted CDP method.
+func (c RuntimeClient) WithMethodObserver(observe func(string)) RuntimeClient {
+	c.observeMethod = observe
+	return c
 }
 
 const (
@@ -932,6 +939,9 @@ func (c RuntimeClient) Call(ctx context.Context, method string, params any, resu
 }
 
 func (c RuntimeClient) CallSession(ctx context.Context, sessionID, method string, params any, result any) error {
+	if c.observeMethod != nil {
+		c.observeMethod(method)
+	}
 	raw, err := CallRuntimeWithOwner(ctx, c.Runtime, c.LeaseID, sessionID, method, params)
 	if err != nil {
 		return err
@@ -964,7 +974,8 @@ func (c RuntimeClient) BeginLease(ctx context.Context, ttl time.Duration) (Runti
 	if strings.TrimSpace(info.LeaseID) == "" {
 		return RuntimeClient{}, LeaseInfo{}, fmt.Errorf("daemon returned an empty invocation lease id")
 	}
-	return RuntimeClient{Runtime: c.Runtime, LeaseID: info.LeaseID}, info, nil
+	c.LeaseID = info.LeaseID
+	return c, info, nil
 }
 
 func (c RuntimeClient) RenewLease(ctx context.Context, ttl time.Duration) (LeaseInfo, error) {

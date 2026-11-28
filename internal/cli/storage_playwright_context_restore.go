@@ -46,11 +46,15 @@ func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string
 		return nil, nil, err
 	}
 	var state struct {
-		Origins []playwrightContextOrigin
-		Cookies []map[string]any
+		Origins     []playwrightContextOrigin
+		Cookies     []map[string]any
+		Credentials []json.RawMessage
 	}
 	if json.Unmarshal(data, &state) != nil || state.Origins == nil || state.Cookies == nil {
 		return nil, nil, fmt.Errorf("Playwright state needs origins and cookies arrays")
+	}
+	if len(state.Credentials) > 0 {
+		return nil, nil, fmt.Errorf("Playwright state contains virtual WebAuthn credentials; use the originating Playwright workflow to restore them")
 	}
 	seen := map[string]bool{}
 	for _, entry := range state.Origins {

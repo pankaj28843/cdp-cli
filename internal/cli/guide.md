@@ -547,8 +547,8 @@ Add `--apply` to restore cookies and every listed origin into a fresh isolated
 context. Use the returned `browser_context_id` with `open --browser-context`.
 The preview validates file metadata without launching Chrome. Chrome validates
 IndexedDB contents and storage constraints during application. An application
-failure disposes the new context. Partitioned cookies and virtual WebAuthn
-require separate tooling.
+failure disposes the new context. Imports reject partitioned cookies and
+nonempty virtual WebAuthn credentials before creating a context.
 
 Export the cookies in an isolated context and storage for explicitly selected
 origins with `storage export --format playwright --browser-context CONTEXT_ID
@@ -620,6 +620,12 @@ page is navigated before collection. Both forms preserve the caller-owned
 page and add `target_index` to JSON evidence. Without an index, a URL remains
 required and keeps the workflow-owned disposable-page behavior. Invalid and
 out-of-range indexes fail before attachment or collector/trace setup.
+
+Use `--dry-run` with `workflow verify`, `workflow perf`, `workflow a11y`,
+`workflow console-errors`, or `workflow network-failures` to preview the
+ordered browser operations and local output steps without opening Chrome
+or writing an artifact. Live JSON reports include `executed_commands` with the CDP
+methods attempted, including session cleanup. The log contains method names only.
 
 ## Responsive-audit existing-page selection
 
