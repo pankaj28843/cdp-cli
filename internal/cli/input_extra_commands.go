@@ -1670,8 +1670,8 @@ func (a *app) newA11ySnapshotCommand() *cobra.Command {
 	var targetID, urlContains, titleContains, selector string
 	var targetIndex int
 	var depth, limit int
-	var includeIgnored bool
-	cmd := &cobra.Command{Use: "snapshot", Short: "Generate a bounded ARIA snapshot from the accessibility tree", RunE: func(cmd *cobra.Command, args []string) error {
+	var includeIgnored, refs bool
+	cmd := &cobra.Command{Use: "snapshot", Short: "Generate a bounded ARIA snapshot from the accessibility tree", Example: "  cdp a11y snapshot --target <target-id> --refs --json", RunE: func(cmd *cobra.Command, args []string) error {
 		if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
 			return err
 		}
@@ -1688,7 +1688,16 @@ func (a *app) newA11ySnapshotCommand() *cobra.Command {
 			return err
 		}
 		defer session.Close(ctx)
-		snapshot, err := collectA11ySnapshot(ctx, session, selector, depth, limit, includeIgnored)
+		var references map[int]int
+		var loaderID string
+		if refs {
+			references = make(map[int]int)
+			loaderID, err = snapshotLoaderID(ctx, session)
+			if err != nil {
+				return err
+			}
+		}
+		snapshot, err := collectA11ySnapshot(ctx, session, selector, depth, limit, includeIgnored, references)
 		if err != nil {
 			return err
 		}
@@ -1701,6 +1710,21 @@ func (a *app) newA11ySnapshotCommand() *cobra.Command {
 			"lines":     snapshot.Lines,
 			"text":      snapshot.Text,
 			"truncated": snapshot.Truncated,
+		}
+		if refs {
+			currentLoaderID, err := snapshotLoaderID(ctx, session)
+			if err != nil {
+				return err
+			}
+			if loaderID != currentLoaderID {
+				return commandError("snapshot_document_changed", "page", "Page navigated during snapshot collection. Take a fresh snapshot.", ExitConnection, []string{"cdp a11y snapshot --refs --json"})
+			}
+			tokens := make(map[int]string, len(references))
+			for line, nodeID := range references {
+				tokens[line] = fmt.Sprintf("%s:%s:%d", target.TargetID, loaderID, nodeID)
+			}
+			report["references"] = tokens
+			report["loader_id"] = loaderID
 		}
 		if targetIndex > 0 {
 			report["target_index"] = targetIndex
@@ -1715,5 +1739,17 @@ func (a *app) newA11ySnapshotCommand() *cobra.Command {
 	cmd.Flags().IntVar(&depth, "depth", 4, "maximum accessibility tree depth to include")
 	cmd.Flags().IntVar(&limit, "limit", 100, "maximum snapshot lines to return")
 	cmd.Flags().BoolVar(&includeIgnored, "include-ignored", false, "include ignored accessibility nodes")
+	cmd.Flags().BoolVar(&refs, "refs", false, "include click references keyed by 1-based snapshot line in JSON")
 	return cmd
+}
+
+func snapshotLoaderID(ctx context.Context, session *cdp.PageSession) (string, error) {
+	var tree frameTreeResponse
+	if err := execSessionJSON(ctx, session, "Page.getFrameTree", nil, &tree); err != nil {
+		return "", fmt.Errorf("read snapshot document identity: %w", err)
+	}
+	if tree.FrameTree == nil || tree.FrameTree.Frame == nil || tree.FrameTree.Frame.LoaderID == "" {
+		return "", commandError("snapshot_document_unavailable", "page", "Chrome did not report the main frame loader ID. Take a fresh snapshot.", ExitConnection, []string{"cdp a11y snapshot --refs --json"})
+	}
+	return tree.FrameTree.Frame.LoaderID, nil
 }

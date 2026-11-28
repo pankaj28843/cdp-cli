@@ -360,25 +360,7 @@ func locatorFindExpression(by, query, role string, exact, includeHidden bool, te
     }
     return parts.join(" > ") || tag;
   };
-  const resolvedNodeSelector = (el) => {
-    const parts = [];
-    let node = el;
-    while (node && node.nodeType === Node.ELEMENT_NODE) {
-      const tag = node.tagName.toLowerCase();
-      const parent = node.parentElement;
-      if (!parent) {
-        parts.unshift(tag);
-      } else {
-        const siblings = Array.from(parent.children).filter((child) => child.tagName === node.tagName);
-        const index = siblings.indexOf(node) + 1;
-        parts.unshift(siblings.length > 1 ? tag + ":nth-of-type(" + index + ")" : tag);
-      }
-      const candidate = parts.join(" > ");
-      if (document.querySelectorAll(candidate).length === 1) return candidate;
-      node = parent;
-    }
-    return parts.join(" > ");
-  };
+  const resolvedNodeSelector = `+resolvedNodeSelectorJS+`;
   const matchesText = (value) => exact ? lower(value) === queryLower : lower(value).includes(queryLower);
   const all = () => Array.from(document.querySelectorAll("body *"));
   const controls = () => Array.from(document.querySelectorAll("input, textarea, select, [contenteditable=''], [contenteditable='true']"));
@@ -446,3 +428,23 @@ func accessibleNameHelpersJS() string {
     el.getAttribute("alt") || (el.matches('input:is([type=button], [type=submit], [type=reset])') ? el.getAttribute("value") : "") ||
     el.getAttribute("title") || el.getAttribute("placeholder") || el.innerText || el.textContent || "");`
 }
+
+const resolvedNodeSelectorJS = `(el) => {
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === Node.ELEMENT_NODE) {
+      const tag = node.tagName.toLowerCase();
+      const parent = node.parentElement;
+      if (!parent) {
+        parts.unshift(tag);
+      } else {
+        const siblings = Array.from(parent.children).filter((child) => child.tagName === node.tagName);
+        const index = siblings.indexOf(node) + 1;
+        parts.unshift(siblings.length > 1 ? tag + ":nth-of-type(" + index + ")" : tag);
+      }
+      const candidate = parts.join(" > ");
+      if (document.querySelectorAll(candidate).length === 1) return candidate;
+      node = parent;
+    }
+    return parts.join(" > ");
+  }`

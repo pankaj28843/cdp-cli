@@ -2004,7 +2004,7 @@ func a11yNodesTruncated(rawNodes []map[string]any, depth, limit int, includeIgno
 	return len(nodes) > limit
 }
 
-func collectA11ySnapshot(ctx context.Context, session *cdp.PageSession, selector string, depth, limit int, includeIgnored bool) (a11ySnapshotResult, error) {
+func collectA11ySnapshot(ctx context.Context, session *cdp.PageSession, selector string, depth, limit int, includeIgnored bool, references map[int]int) (a11ySnapshotResult, error) {
 	selector = strings.TrimSpace(selector)
 	if selector == "" {
 		selector = "body"
@@ -2015,7 +2015,7 @@ func collectA11ySnapshot(ctx context.Context, session *cdp.PageSession, selector
 	}
 	nodes := normalizeA11yNodes(rawNodes, depth, limit, includeIgnored)
 	truncated := a11yNodesTruncated(rawNodes, depth, limit, includeIgnored)
-	lines := ariaSnapshotLines(nodes)
+	lines := ariaSnapshotLines(nodes, references)
 	text := strings.Join(lines, "\n")
 	if text != "" {
 		text += "\n"
@@ -2080,7 +2080,7 @@ func queryDOMNodeID(ctx context.Context, session *cdp.PageSession, selector, exa
 	return query.NodeID, nil
 }
 
-func ariaSnapshotLines(nodes []a11yNode) []string {
+func ariaSnapshotLines(nodes []a11yNode, references map[int]int) []string {
 	minDepth := -1
 	for _, node := range nodes {
 		if !ariaSnapshotIncludeNode(node) {
@@ -2103,6 +2103,11 @@ func ariaSnapshotLines(nodes []a11yNode) []string {
 			depth = 0
 		}
 		lines = append(lines, strings.Repeat("  ", depth)+ariaSnapshotLine(node))
+		if references != nil && !node.Ignored && ariaSnapshotRole(node.Role) != "text" {
+			if id, ok := node.Raw["backendDOMNodeId"].(float64); ok && id > 0 {
+				references[len(lines)] = int(id)
+			}
+		}
 	}
 	return lines
 }

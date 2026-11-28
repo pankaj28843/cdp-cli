@@ -152,6 +152,7 @@ type frameTreeNode struct {
 }
 
 type frameInfo struct {
+	LoaderID       string `json:"loaderId"`
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	URL            string `json:"url"`
@@ -177,6 +178,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	var strategy, formTokenName string
 	var locatorOpts locatorActionOptions
 	var selection locatorPositionFlags
+	var snapshotRef bool
 	var activate bool
 	var waitText string
 	var waitSelector string
@@ -220,9 +222,10 @@ func (a *app) newClickCommand() *cobra.Command {
 	var trial bool
 	var force bool
 	cmd := &cobra.Command{
-		Use:   "click <selector-or-locator>",
-		Short: "Click the first matching element by CSS selector or strict locator",
-		Args:  cobra.ExactArgs(1),
+		Use:     "click <selector-or-locator>",
+		Example: "  cdp click <reference> --snapshot-ref --target <target-id> --json",
+		Short:   "Click the first matching element by CSS selector or strict locator",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
 				return err
@@ -316,6 +319,13 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 			if err := selection.normalize(cmd, &locatorOpts); err != nil {
 				return err
+			}
+
+			if snapshotRef && (targetID == "" || frameID != "" || strategy == "raw-input" ||
+				waitPopup || waitDownload || waitDialog || waitFileChooser || waitRequest || waitResponse ||
+				selection.first || cmd.Flags().Changed("nth") || cmd.Flags().Changed("by") ||
+				cmd.Flags().Changed("role") || cmd.Flags().Changed("exact") || cmd.Flags().Changed("include-hidden") || cmd.Flags().Changed("test-id-attr")) {
+				return commandError("invalid_snapshot_reference_options", "usage", "--snapshot-ref requires --target and a main-document DOM click or trial. Omit locator flags and event waits.", ExitUsage, []string{"cdp click --help"})
 			}
 
 			stateWaitCriteria := actionWaitCriteria{Text: waitText, Selector: waitSelector, URL: waitURL, URLContains: waitURLContains}
@@ -453,7 +463,17 @@ func (a *app) newClickCommand() *cobra.Command {
 				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, fileChooser, dialog, formTokenName, writeDiagnostics)
 			}
 
-			selector, locator, err := resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
+			var selector string
+			var locator *locatorFindResult
+			var snapshotObject string
+			if snapshotRef {
+				selector, snapshotObject, err = resolveSnapshotClick(ctx, session, args[0])
+				if snapshotObject != "" {
+					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "cdp-snapshot-click"}, nil)
+				}
+			} else {
+				selector, locator, err = resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
+			}
 			if err != nil {
 				return err
 			}
@@ -611,7 +631,14 @@ func (a *app) newClickCommand() *cobra.Command {
 					return err
 				}
 			}
-			result, err := performClickWithDispatch(ctx, session, selector, clickStrategy, formTokenName, runClick)
+			var result clickResult
+			if snapshotRef {
+				err = callSnapshotObject(ctx, session, snapshotObject,
+					"function(){ if (!this.isConnected || document.querySelector("+jsStringLiteral(selector)+") !== this) return null; return "+clickExpression(selector)+"; }", &result)
+				result.Strategy = "dom"
+			} else {
+				result, err = performClickWithDispatch(ctx, session, selector, clickStrategy, formTokenName, runClick)
+			}
 			if err != nil {
 				return err
 			}
@@ -813,6 +840,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto uses a DOM click by default and browser mouse events for event waits. dom uses element.click(). raw-input sends browser mouse events")
 	cmd.Flags().StringVar(&formTokenName, "form-submit-token", "", "use browser mouse events after boolean-only same-origin POST preflight with the named hidden input")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs for a main-document DOM click")
 	selection.bind(cmd)
 	cmd.Flags().BoolVar(&activate, "activate", false, "bring the target page to the foreground before clicking")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")

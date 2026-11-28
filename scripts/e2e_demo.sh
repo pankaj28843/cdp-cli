@@ -561,6 +561,11 @@ require_artifact "$state_dir/page-load.local.json"
   | jq -e '.ok == true and (.text.text | contains("CDP CLI Demo Ready"))' >/dev/null
 "$binary" a11y snapshot --selector body --depth 5 --limit 80 --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .snapshot.selector == "body" and .snapshot.source == "cdp-accessibility-tree" and .snapshot.line_count >= 1 and (.snapshot.lines | length) == .snapshot.line_count and (.snapshot.text | contains("Click target")) and (.text | contains("button"))' >/dev/null
+snapshot_refs="$("$binary" a11y snapshot --refs --depth 5 --limit 80 --state-dir "$state_dir/cdp-state" --json)"
+snapshot_ref="$(jq -er '. as $snapshot | ($snapshot.lines | to_entries[] | select(.value | contains("- button \"Click target\"")) | (.key + 1 | tostring)) as $line | $snapshot.references[$line]' <<<"$snapshot_refs")"
+snapshot_target="$(jq -er '.target.id' <<<"$snapshot_refs")"
+"$binary" click "$snapshot_ref" --snapshot-ref --target "$snapshot_target" --trial --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok == true and .click.trial == true and .click.clicked == false' >/dev/null
 "$binary" assert aria-snapshot --expected '- button "Click target"' --selector body --depth 5 --limit 80 --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/aria-pass.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.selector == "body" and .assertion.mode == "contains" and .assertion.expected == "- button \"Click target\"" and (.assertion.actual_lines | index("- button \"Click target\"")) and .assertion.line_count == .snapshot.line_count and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms"' >/dev/null
 jq -e '.matched == true and .attempts >= 1 and .actual_line_count >= 1 and (has("diff") | not)' "$state_dir/aria-pass.json" >/dev/null
