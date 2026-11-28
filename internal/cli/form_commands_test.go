@@ -720,6 +720,18 @@ func TestAssertSensitiveAttributeTimeoutRedactsValues(t *testing.T) {
 	}
 }
 
+func TestAssertPasswordValueAttributeRedactsValues(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{{"targetId": "page-1", "type": "page", "url": "https://example.test/app"}})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"assert", "attribute", "#password", "value", "synthetic-password", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitOK || strings.Contains(out.String()+errOut.String(), "synthetic-password") {
+		t.Fatalf("assert password value attribute exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
+	}
+}
+
 func TestAssertClassByRoleLocatorJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{{"targetId": "page-1", "type": "page", "url": "https://example.test/app", "title": "Example App"}})
 	defer server.Close()

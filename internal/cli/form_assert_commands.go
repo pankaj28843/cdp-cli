@@ -123,6 +123,7 @@ type assertCountItem struct {
 }
 
 type assertAttributeResult struct {
+	sensitive        bool
 	Selector         string               `json:"selector"`
 	Attribute        string               `json:"attribute"`
 	AttributePresent bool                 `json:"attribute_present"`
@@ -1772,7 +1773,7 @@ func (a *app) runAssertAttributeCommand(cmd *cobra.Command, query, attribute, ex
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForAttributeAssertion(assertionCtx, session, query, attribute, expected, mode, locatorOpts, poll, start)
-	if sensitiveAssertionAttribute(attribute, got.Expected) || sensitiveAssertionAttribute(attribute, got.Actual) {
+	if got.sensitive || sensitiveAssertionAttribute(attribute, got.Expected) || sensitiveAssertionAttribute(attribute, got.Actual) {
 		got.Expected, got.Actual = artifacts.Redacted, artifacts.Redacted
 		if got.Diff != nil {
 			got.Diff.ExpectedSnippet, got.Diff.ActualSnippet = "", ""
@@ -1880,10 +1881,16 @@ func waitForAttributeAssertion(ctx context.Context, session *cdp.PageSession, qu
 			locator = &got
 			lastLocator = locator
 			if got.Error != nil {
-				return last, locator, "", commandError("invalid_locator", "usage", fmt.Sprintf("assert attribute locator %s %q: %s", opts.By, query, got.Error.Message), ExitUsage, attributeAssertionRemediations(query, attribute, expected, normalizedMode, "", opts))
+				remediationExpected := expected
+				if last.sensitive {
+					remediationExpected = artifacts.Redacted
+				}
+				return last, locator, "", commandError("invalid_locator", "usage", fmt.Sprintf("assert attribute locator %s %q: %s", opts.By, query, got.Error.Message), ExitUsage, attributeAssertionRemediations(query, attribute, remediationExpected, normalizedMode, "", opts))
 			}
 			if got.Count != 1 || len(got.Matches) != 1 || strings.TrimSpace(got.Matches[0].SelectorHint) == "" || got.Matches[0].SelectorAmbiguous {
-				last = attributeAssertionPendingResult(query, attribute, expected, normalizedMode, got.Count, attempts, start, poll)
+				pending := attributeAssertionPendingResult(query, attribute, expected, normalizedMode, got.Count, attempts, start, poll)
+				pending.sensitive = last.sensitive
+				last = pending
 				lastSelector = ""
 				if done, err := waitForNextAssertionPoll(ctx, poll); done {
 					return last, lastLocator, lastSelector, err
@@ -1898,6 +1905,7 @@ func waitForAttributeAssertion(ctx context.Context, session *cdp.PageSession, qu
 			return last, lastLocator, lastSelector, err
 		}
 		result := assertAttributeResultFromProbe(selector, attribute, expected, normalizedMode, got, attempts, start, poll)
+		result.sensitive = last.sensitive || got.Sensitive
 		if got.Error != nil {
 			return result, locator, selector, invalidSelectorError(selector, got.Error, "cdp assert attribute button data-state ready --json")
 		}
@@ -1975,6 +1983,7 @@ type assertAttributeProbeResult struct {
 	Attribute        string     `json:"attribute"`
 	AttributePresent bool       `json:"attribute_present"`
 	Value            string     `json:"value"`
+	Sensitive        bool       `json:"sensitive"`
 	Count            int        `json:"count"`
 	Error            *evalError `json:"error,omitempty"`
 }
@@ -3982,7 +3991,9 @@ func assertAttributeExpression(selector, attribute string) string {
   }
   const element = elements[0];
   const present = element.hasAttribute(attributeName);
-  return { url: location.href, title: document.title, selector, attribute: attributeName, attribute_present: present, value: present ? String(element.getAttribute(attributeName) || "") : "", count: elements.length, marker };
+  const sensitive = element.localName === "input" && attributeName.toLowerCase() === "value" &&
+    (element.type === "password" || element.type === "hidden");
+  return { url: location.href, title: document.title, selector, attribute: attributeName, attribute_present: present, sensitive, value: present ? String(element.getAttribute(attributeName) || "") : "", count: elements.length, marker };
 })()`, jsStringLiteral(selector), jsStringLiteral(attribute))
 }
 

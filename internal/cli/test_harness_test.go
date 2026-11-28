@@ -2194,6 +2194,10 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 		selector := expressionStringArg(req.Expression, "const selector = ")
 		attributeName := expressionStringArg(req.Expression, "const attributeName = ")
 		value := "pending"
+		sensitive := selector == "#password" && attributeName == "value"
+		if sensitive {
+			value = "synthetic-password"
+		}
 		if selector == "button#checkout" && attributeName == "data-state" && fakeDelayedAssertAttributeAttempts.Add(1) >= 3 {
 			value = "ready"
 		}
@@ -2207,6 +2211,7 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 					"attribute":         attributeName,
 					"attribute_present": true,
 					"value":             value,
+					"sensitive":         sensitive,
 					"count":             1,
 				},
 			},

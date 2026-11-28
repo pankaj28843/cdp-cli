@@ -620,6 +620,11 @@ jq -e '.assertion == "name" and .matched and .count > 0 and .attempts > 0 and (h
   | jq -e '.ok == true and .action == "filled" and .fill.force == true and .fill.filled == true and .actionability.force == true and .actionability.actionable == true and (.actionability.skipped_checks | index("visible")) and .actionability.checks.visible.required == false and .actionability.checks.visible.skipped == true and .actionability.checks.visible.passed == false and .actionability.checks.editable.passed == true' >/dev/null
 "$binary" assert value "#hidden-agent-input" "forced hidden value" --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .assertion.actual == "forced hidden value"' >/dev/null
+"$binary" eval 'const input = document.createElement("input"); input.id = "attribute-hidden"; input.type = "hidden"; input.value = "synthetic-password"; document.body.append(input)' --state-dir "$state_dir/cdp-state" --json >/dev/null
+for selector in '#unnamed-password' '#attribute-hidden'; do
+  "$binary" assert attribute "$selector" value synthetic-password --timeout 2s --state-dir "$state_dir/cdp-state" --json \
+    | jq -e '.matched and .expected == "<redacted>" and .actual == .expected and .assertion.actual == .actual' >/dev/null
+done
 for expected in synthetic-password synthetic-mismatch; do
   value_status=0
   "$binary" assert value '#unnamed-password' "$expected" --timeout 500ms --poll 100ms --state-dir "$state_dir/cdp-state" --json >"$state_dir/password-assertion.json" || value_status=$?
