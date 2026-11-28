@@ -802,7 +802,14 @@ func (a *app) renderWebAgentResult(ctx context.Context, human string, result web
 		)
 	}
 	captureConversationRead(ctx, human, result)
-	if result.Error != nil && (result.Error.ErrClass == "provider" || result.Error.ErrClass == "capability") {
+	errClass := ""
+	if result.Error != nil {
+		errClass = result.Error.ErrClass
+		if original := result.Evidence.OperationFailure; errClass == "cleanup" && original != nil {
+			errClass = original.ErrClass
+		}
+	}
+	if errClass == "provider" || errClass == "capability" {
 		const guidance = "If the workflow no longer matches the web app, start with cdp --help. " +
 			"Use $dev-browser to inspect the current form and controls on the exact tab in the same browser mode and connection. " +
 			"If the workflow tab closed, use a fresh owned tab for inspection. " +

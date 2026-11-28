@@ -162,6 +162,25 @@ func TestRenderWebAgentFailurePreservesEnvelopeAndNonzeroExit(t *testing.T) {
 			t.Errorf("missing %q from %v", command, got.NextCommands)
 		}
 	}
+
+	out.Reset()
+	result.PreserveOperationFailure()
+	result.Error = &webagent.OperationError{
+		Code: "claude_exact_target_cleanup_failed", ErrClass: "cleanup", Message: "Exact target cleanup failed",
+	}
+	if err := a.renderWebAgentResult(context.Background(), "Exact target cleanup failed", result); !errors.As(err, &rendered) {
+		t.Fatalf("render error = %v, want renderedResultExit", err)
+	}
+	got = webagent.Result{}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Error == nil || got.Error.Code != result.Error.Code || got.Error.RetrySafe ||
+		got.Evidence.OperationFailure == nil || *got.Evidence.OperationFailure != *result.Evidence.OperationFailure ||
+		!strings.HasPrefix(got.Error.Message, result.Error.Message) ||
+		!slices.Contains(got.NextCommands, "cdp protocol --help") {
+		t.Fatalf("cleanup failure lost its primary error or workflow recovery: %+v", got)
+	}
 }
 
 func TestRenderWebAgentResultPreservesAttachmentOnlyChatGPTDetail(
