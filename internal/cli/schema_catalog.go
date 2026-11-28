@@ -751,6 +751,18 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "next_commands", Type: "array<string>", Required: true, Description: "Safe remediation commands for managed headless runtime setup and repair."},
 			},
 		},
+		"browser-firefox-extension-proof": {
+			Name:        "browser-firefox-extension-proof",
+			Description: "Temporary Firefox add-on action proof from an isolated local daemon worker.",
+			Fields: []schemaField{
+				{Name: "ok", Type: "boolean", Required: true, Description: "True after action proof, screenshot publication, add-on removal, and session cleanup."},
+				{Name: "extension_id", Type: "string", Required: true, Description: "Exact temporary Firefox add-on ID."},
+				{Name: "native_action_verified", Type: "boolean", Required: true, Description: "The native toolbar action was clicked and the page predicate became true."},
+				{Name: "console_matched", Type: "boolean", Required: true, Description: "The exact console marker appeared in the owned page."},
+				{Name: "extension_removed", Type: "boolean", Required: true, Description: "Firefox no longer lists the temporary add-on."},
+				{Name: "screenshot_path", Type: "string", Required: true, Description: "Path to the owner-only PNG."},
+			},
+		},
 		"browser-mode": {
 			Name:        "browser-mode",
 			Description: "Effective browser runtime mode after applying flag, environment, config, and default precedence.",

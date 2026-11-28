@@ -27,6 +27,7 @@ func (a *app) newBrowserCommand() *cobra.Command {
 	cmd.AddCommand(a.newBrowserModeCommand())
 	cmd.AddCommand(a.newBrowserProfileCommand())
 	cmd.AddCommand(a.newBrowserMarkerCommand())
+	cmd.AddCommand(a.newBrowserFirefoxExtensionProofCommand())
 	return cmd
 }
 

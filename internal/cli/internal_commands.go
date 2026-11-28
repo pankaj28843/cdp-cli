@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/pankaj28843/cdp-cli/internal/browser"
@@ -22,6 +23,9 @@ const (
 func ExecuteInternal(ctx context.Context, args []string, stdout, stderr io.Writer) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
+	}
+	if len(args) == 1 && args[0] == internalFirefoxProofCommand {
+		return executeFirefoxProofWorker(ctx, os.Stdin, stdout), true
 	}
 	if args[0] != internalRemoteDebuggingApprovalCommand && args[0] != internalRemoteDebuggingCheckboxCommand {
 		return 0, false

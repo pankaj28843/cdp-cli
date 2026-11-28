@@ -412,6 +412,8 @@ grep -q -- '--provider gemini,grok' <<<"$aggregate_capabilities_help"
 "$binary" describe --command "workflow agent chatgpt ask" --json | jq -e '.commands.flags[] | select(.name == "clear-owned-restored-draft-from" and .type == "string")' >/dev/null
 "$binary" workflow agent chatgpt reconcile-cleanup --help | grep -Fq -- "--close-receipt close.json --out reconciled.json"
 "$binary" workflow agent chatgpt reconcile-cleanup --help | grep -Fq -- "--image-receipt image.json"
+"$binary" browser firefox-extension-proof --help | grep -Fq -- "--geckodriver"
+"$binary" schema browser-firefox-extension-proof --json | jq -e '.ok == true and (.schema.fields | any(.name == "native_action_verified"))' >/dev/null
 "$binary" schema webagent-capabilities --json | jq -e '.ok == true and .schema.name == "webagent-capabilities" and (.schema.fields | map(.name) | index("operations"))' >/dev/null
 # Shared read cache is discoverable for every conversation provider; await stays fresh.
 for provider in chatgpt claude gemini grok perplexity tripadvisor; do
