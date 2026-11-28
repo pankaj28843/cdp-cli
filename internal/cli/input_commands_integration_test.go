@@ -979,7 +979,7 @@ func TestClickStillRejectsMultipleSemanticMatches(t *testing.T) {
 	}
 }
 
-func TestClickExplicitLocatorPosition(t *testing.T) {
+func TestInputExplicitLocatorPosition(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "url": "https://example.test/app"},
 	})
@@ -988,14 +988,18 @@ func TestClickExplicitLocatorPosition(t *testing.T) {
 
 	for _, tc := range []struct {
 		name  string
+		input []string
 		flags []string
 		index int
 	}{
-		{"first", []string{"--first"}, 0},
-		{"second", []string{"--nth", "1"}, 1},
+		{"click first", []string{"click", "Duplicate menuitem"}, []string{"--first"}, 0},
+		{"click second", []string{"click", "Duplicate menuitem"}, []string{"--nth", "1"}, 1},
+		{"fill first", []string{"fill", "Duplicate menuitem", "example"}, []string{"--first"}, 0},
+		{"fill second", []string{"fill", "Duplicate menuitem", "example"}, []string{"--nth", "1"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"click", "Duplicate menuitem", "--by", "role", "--role", "menuitem", "--exact", "--trial", "--json"}, tc.flags...)
+			args := append(tc.input, "--by", "role", "--role", "menuitem", "--exact", "--trial", "--json")
+			args = append(args, tc.flags...)
 			var out, stderr bytes.Buffer
 			code := cli.Execute(context.Background(), args, &out, &stderr, cli.BuildInfo{})
 			if code != cli.ExitOK {

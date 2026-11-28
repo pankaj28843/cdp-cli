@@ -2904,6 +2904,7 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 		}
 		if selector == "main > div:nth-of-type(1)" || selector == "main > div:nth-of-type(2)" {
 			tag, role, name = "div", "menuitem", "Duplicate menuitem"
+			editable, supportsEditing = true, true
 		}
 		if selector == "main > div:nth-of-type(2) > div:nth-of-type(2)" {
 			tag = "div"

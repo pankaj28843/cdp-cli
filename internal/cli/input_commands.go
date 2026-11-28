@@ -176,8 +176,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	var titleContains string
 	var strategy, formTokenName string
 	var locatorOpts locatorActionOptions
-	var first bool
-	var nth int
+	var selection locatorPositionFlags
 	var activate bool
 	var waitText string
 	var waitSelector string
@@ -315,14 +314,8 @@ func (a *app) newClickCommand() *cobra.Command {
 			if trial && strings.TrimSpace(diagnosticsOut) != "" {
 				return commandError("usage", "usage", "--trial returns actionability diagnostics inline; omit --diagnostics-out", ExitUsage, []string{"cdp click 'Search' --by role --role button --trial --json"})
 			}
-			if cmd.Flags().Changed("nth") {
-				if first || nth < 0 || nth >= locatorOpts.Limit {
-					return commandError("usage", "usage", "--nth must be nonnegative, below --locator-limit, and used without --first", ExitUsage, []string{"cdp click --help"})
-				}
-				locatorOpts.Position = nth + 1
-			}
-			if first {
-				locatorOpts.Position = 1
+			if err := selection.apply(cmd, &locatorOpts); err != nil {
+				return err
 			}
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
@@ -823,8 +816,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto uses a DOM click by default and browser mouse events for event waits. dom uses element.click(). raw-input sends browser mouse events")
 	cmd.Flags().StringVar(&formTokenName, "form-submit-token", "", "use browser mouse events after boolean-only same-origin POST preflight with the named hidden input")
 	addLocatorActionFlags(cmd, &locatorOpts)
-	cmd.Flags().BoolVar(&first, "first", false, "explicitly select the first locator match")
-	cmd.Flags().IntVar(&nth, "nth", 0, "explicitly select a zero-based locator match")
+	selection.bind(cmd)
 	cmd.Flags().BoolVar(&activate, "activate", false, "bring the target page to the foreground before clicking")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
 	cmd.Flags().StringVar(&waitSelector, "wait-selector", "", "verify by waiting until this CSS selector matches")
@@ -988,6 +980,29 @@ func addLocatorActionFlags(cmd *cobra.Command, opts *locatorActionOptions) {
 	cmd.Flags().BoolVar(&opts.Exact, "exact", false, "require exact normalized text/name/attribute match for locator actions/assertions")
 	cmd.Flags().BoolVar(&opts.IncludeHidden, "include-hidden", false, "include hidden locator matches before action/assertion")
 	cmd.Flags().IntVar(&opts.Limit, "locator-limit", 20, "maximum locator matches to inspect before action/assertion")
+}
+
+type locatorPositionFlags struct {
+	first bool
+	nth   int
+}
+
+func (f *locatorPositionFlags) bind(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&f.first, "first", false, "explicitly select the first locator match")
+	cmd.Flags().IntVar(&f.nth, "nth", 0, "explicitly select a zero-based locator match")
+}
+
+func (f locatorPositionFlags) apply(cmd *cobra.Command, opts *locatorActionOptions) error {
+	if cmd.Flags().Changed("nth") {
+		if f.first || f.nth < 0 || f.nth >= opts.Limit {
+			return commandError("usage", "usage", "--nth must be nonnegative, below --locator-limit, and used without --first", ExitUsage, []string{"cdp " + cmd.Name() + " --help"})
+		}
+		opts.Position = f.nth + 1
+	}
+	if f.first {
+		opts.Position = 1
+	}
+	return nil
 }
 
 func normalizeLocatorActionOptions(opts *locatorActionOptions) error {
@@ -1506,6 +1521,7 @@ func (a *app) newFillCommand() *cobra.Command {
 	var urlContains string
 	var titleContains string
 	var locatorOpts locatorActionOptions
+	var selection locatorPositionFlags
 	var trial bool
 	var force bool
 	var waitText string
@@ -1520,6 +1536,9 @@ func (a *app) newFillCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 			if err != nil {
+				return err
+			}
+			if err := selection.apply(cmd, &locatorOpts); err != nil {
 				return err
 			}
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
@@ -1669,6 +1688,7 @@ func (a *app) newFillCommand() *cobra.Command {
 	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target, also scopes verification waits")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
+	selection.bind(cmd)
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without changing the value")
 	cmd.Flags().BoolVar(&force, "force", false, "skip non-essential fill actionability checks and record skipped checks in JSON")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
