@@ -535,7 +535,6 @@ func fetchConversationDetail(
 		return data, nil
 	}
 	assistant := payload.Responses[assistantIndex]
-	text := strings.TrimSpace(assistant.Message)
 	data.Metadata["model"] = assistant.Model
 	data.Metadata["partial"] = assistant.Partial
 	data.Metadata["stream_error_count"] = len(assistant.StreamErrors)
@@ -550,7 +549,7 @@ func fetchConversationDetail(
 	if assistant.Partial != nil &&
 		!*assistant.Partial &&
 		len(assistant.StreamErrors) > 0 {
-		data.Text = text
+		data.Text = strings.TrimSpace(assistant.Message)
 		data.CompletionState = "provider_stream_error"
 		return data, &readFailure{
 			code:       "grok_provider_stream_error",
@@ -562,8 +561,8 @@ func fetchConversationDetail(
 	if assistant.Partial != nil &&
 		!*assistant.Partial &&
 		len(assistant.StreamErrors) == 0 &&
-		text != "" {
-		data.Text = text
+		strings.TrimSpace(assistant.Message) != "" {
+		data.Text = assistant.Message
 		data.CompletionState = "terminal"
 	}
 	return data, nil

@@ -96,7 +96,7 @@ func TestFetchConversationDetailReturnsCanonicalStoredMessage(t *testing.T) {
 	const (
 		conversationID = "conversation-safe-id"
 		prompt         = "Review the exact provider workflow."
-		answer         = "## Highest risk\n\nA rendered false positive."
+		answer         = "    indented code\n\n## Highest risk\n\nA hard break  \n"
 	)
 	client := &http.Client{
 		Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {

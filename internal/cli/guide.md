@@ -748,8 +748,8 @@ cdp --browser-mode headed daemon keepalive --auto-connect --probe passive --json
 
 ### Export a stored answer as Markdown
 
-ChatGPT and Claude conversation detail preserve provider text on successful
-HTTP reads. Check the read mode before exporting, since rendered fallback can
+ChatGPT, Claude, and Grok conversation detail preserve provider text on
+successful HTTP reads. Check the read mode before exporting, since rendered fallback can
 return visible text with formatting removed.
 
 ```bash
@@ -759,7 +759,7 @@ return visible text with formatting removed.
    jq -ej 'select(.ok and .data.read_mode == "observed_stable_http" and .data.completion_state == "terminal") | .data.text | select(length > 0)' > answer.md)
 ```
 
-Use `claude` in place of `chatgpt` to export a stored Claude answer.
+Use `claude` or `grok` in place of `chatgpt` to export those providers’ stored answers.
 
 For Gemini, opt in to the terminal answer's native Copy control. The daemon
 captures its text on the owned read tab without submitting a prompt.
