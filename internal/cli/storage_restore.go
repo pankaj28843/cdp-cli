@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/spf13/cobra"
 )
 
@@ -32,25 +34,11 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			session, target, err := a.attachPageSession(ctx, targetID, "", "")
+			session, _, contextID, err := a.attachStorageRestore(ctx, targetID)
 			if err != nil {
 				return err
 			}
 			defer session.Close(ctx)
-			if target.TargetID != targetID {
-				return targetNotFound("storage restore requires the exact page target ID")
-			}
-			var frames frameTreeResponse
-			if err := execSessionJSON(ctx, session, "Page.getFrameTree", map[string]any{}, &frames); err != nil {
-				return targetStageError(ctx, targetID, "frame_tree", "storage restore", err, nil)
-			}
-			if frames.FrameTree == nil || frames.FrameTree.Frame == nil || frames.FrameTree.Frame.ID == "" {
-				return targetNotFound("storage restore could not identify the main frame")
-			}
-			contextID, err := createIsolatedWorld(ctx, session, frames.FrameTree.Frame.ID)
-			if err != nil {
-				return targetStageError(ctx, targetID, "execution_context", "storage restore", err, nil)
-			}
 			pending := entries[:0]
 			if apply {
 				pending = entries
@@ -178,4 +166,33 @@ func readWebStorageRestore(path string, backend webStorageBackend) (string, []st
 		seen[*entry.Key] = true
 	}
 	return origin, area.Entries, nil
+}
+
+func (a *app) attachStorageRestore(ctx context.Context, targetID string) (*cdp.PageSession, cdp.TargetInfo, int, error) {
+	session, target, err := a.attachPageSession(ctx, targetID, "", "")
+	if err != nil {
+		return nil, target, 0, err
+	}
+	attached := false
+	defer func() {
+		if !attached {
+			session.Close(ctx)
+		}
+	}()
+	if target.TargetID != targetID {
+		return nil, target, 0, targetNotFound("storage restore requires the exact page target ID")
+	}
+	var frames frameTreeResponse
+	if err := execSessionJSON(ctx, session, "Page.getFrameTree", map[string]any{}, &frames); err != nil {
+		return nil, target, 0, targetStageError(ctx, targetID, "frame_tree", "storage restore", err, nil)
+	}
+	if frames.FrameTree == nil || frames.FrameTree.Frame == nil || frames.FrameTree.Frame.ID == "" {
+		return nil, target, 0, targetNotFound("storage restore could not identify the main frame")
+	}
+	contextID, err := createIsolatedWorld(ctx, session, frames.FrameTree.Frame.ID)
+	if err != nil {
+		return nil, target, 0, targetStageError(ctx, targetID, "execution_context", "storage restore", err, nil)
+	}
+	attached = true
+	return session, target, contextID, nil
 }

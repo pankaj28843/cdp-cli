@@ -1401,6 +1401,19 @@ write_non_json='new Promise((resolve, reject) => {
   | jq -e '.ok == true and .storage.deleted == true' >/dev/null
 "$binary" storage indexeddb clear cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.cleared >= 1' >/dev/null
+indexeddb_restore=(storage indexeddb restore --target "$collector_target_id" --from "$state_dir/indexeddb-dump.local.json" --state-dir "$state_dir/cdp-state" --json)
+"$binary" "${indexeddb_restore[@]}" | jq -e '.ok and .storage.dry_run and .storage.applied == 0' >/dev/null
+"$binary" storage indexeddb put cdp-demo-db settings restore-sentinel true --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
+jq -e '.storage.records += [{"key":null,"value":1}] | .storage.count += 1' "$state_dir/indexeddb-dump.local.json" >"$state_dir/indexeddb-invalid.local.json"
+if "$binary" "${indexeddb_restore[@]}" --from "$state_dir/indexeddb-invalid.local.json" --replace --apply >"$state_dir/indexeddb-aborted.json"; then
+  exit 1
+fi
+jq -e '.code == "indexeddb_restore_aborted" and .data.storage.applied == 0' "$state_dir/indexeddb-aborted.json" >/dev/null
+"$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
+  | jq -e '.ok and .storage.count == 1 and .storage.records[0].key == "restore-sentinel"' >/dev/null
+"$binary" "${indexeddb_restore[@]}" --replace --apply | jq -e '.ok and (.storage.applied > 0)' >/dev/null
+"$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
+  | jq -e '.ok and all(.storage.records[]; .key != "restore-sentinel") and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
 "$binary" storage cache list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and (.storage.caches[] | select(.name == "cdp-demo-cache" and (.requests[] | select(.url | contains("/api/cached")))))' >/dev/null
 "$binary" storage cache get cdp-demo-cache "$app_url/api/cached" --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

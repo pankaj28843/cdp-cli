@@ -513,6 +513,7 @@ func (a *app) newStorageIndexedDBCommand() *cobra.Command {
 	cmd.AddCommand(a.newStorageIndexedDBGetCommand())
 	cmd.AddCommand(a.newStorageIndexedDBPutCommand())
 	cmd.AddCommand(a.newStorageIndexedDBDumpCommand())
+	cmd.AddCommand(a.newStorageIndexedDBRestoreCommand())
 	cmd.AddCommand(a.newStorageIndexedDBDeleteCommand())
 	cmd.AddCommand(a.newStorageIndexedDBClearCommand())
 	return cmd

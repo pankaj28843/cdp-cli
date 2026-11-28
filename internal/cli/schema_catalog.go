@@ -2334,12 +2334,12 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"storage-indexeddb": {
 			Name:        "storage-indexeddb",
-			Description: "IndexedDB list/get/put/dump/delete/clear result with optional page-only 1-based --target-index selection.",
+			Description: "IndexedDB list/get/put/dump/restore/delete/clear result with optional page-only 1-based --target-index selection.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the IndexedDB command completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "Explicit 1-based page index; workers do not consume indexes."},
-				{Name: "storage", Type: "indexeddb_result", Required: true, Description: "Database/store metadata, record values, dump pagination and json_lossless fields, mutation booleans, and counts."},
+				{Name: "storage", Type: "indexeddb_result", Required: true, Description: "Database/store metadata, record values, dump pagination, json_lossless, restore preview and apply fields, mutation booleans, and counts."},
 			},
 		},
 		"storage-service-workers": {
