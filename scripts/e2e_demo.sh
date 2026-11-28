@@ -2257,6 +2257,10 @@ restored_context=$("${context_cdp[@]}" storage import --new-context --from "$sta
 "${context_cdp[@]}" storage export --format playwright --browser-context "$restored_context" --origin "$app_url" --origin "$context_second_origin" --indexeddb --opfs --redact none --out "$state_dir/restored-state.json" >/dev/null
 diff -u <(jq -S . "$state_dir/context-state.json") <(jq -S . "$state_dir/restored-state.json")
 "${context_cdp[@]}" protocol exec Target.disposeBrowserContext --params "$(jq -nc --arg id "$restored_context" '{browserContextId:$id}')" | jq -e '.ok' >/dev/null
+# Chromium omits default ports from committed origins and request URLs.
+"${context_cdp[@]}" storage export --format playwright --browser-context "$isolated_context" --origin https://storage.invalid:443 --origin https://storage.invalid --redact none --out "$state_dir/default-port-state.json" \
+  | jq -e '.ok and .storage.origin_count == 1' >/dev/null
+jq -e '[.origins[].origin] == ["https://storage.invalid"]' "$state_dir/default-port-state.json" >/dev/null
 context_list_before=$("${context_cdp[@]}" protocol exec Target.getBrowserContexts | jq -c '.result.browserContextIds | sort')
 jq '.origins[1].indexedDB = [{"name":"invalid","version":1,"stores":[{"name":"data","indexes":[],"records":[{}]}]}]' "$state_dir/context-state.json" >"$state_dir/invalid-context-state.json"
 if "${context_cdp[@]}" storage import --new-context --from "$state_dir/invalid-context-state.json" --apply >"$state_dir/invalid-context-result.json"; then

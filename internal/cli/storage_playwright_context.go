@@ -154,7 +154,11 @@ func (a *app) exportPlaywrightContext(ctx context.Context, contextID string, ori
 			(parsed.Path != "" && parsed.Path != "/") || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" {
 			return commandError("usage", "usage", "--origin must be an HTTP(S) origin without credentials, path, query, or fragment.", ExitUsage, []string{"cdp storage export --help"})
 		}
-		origin := parsed.Scheme + "://" + strings.ToLower(parsed.Host)
+		host := strings.ToLower(parsed.Host)
+		if port := parsed.Port(); (parsed.Scheme == "http" && port == "80") || (parsed.Scheme == "https" && port == "443") {
+			host = strings.TrimSuffix(host, ":"+port)
+		}
+		origin := parsed.Scheme + "://" + host
 		if !seen[origin] {
 			selected = append(selected, origin)
 			seen[origin] = true
