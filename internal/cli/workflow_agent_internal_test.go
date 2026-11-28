@@ -181,6 +181,33 @@ func TestRenderWebAgentFailurePreservesEnvelopeAndNonzeroExit(t *testing.T) {
 		!slices.Contains(got.NextCommands, "cdp protocol --help") {
 		t.Fatalf("cleanup failure lost its primary error or workflow recovery: %+v", got)
 	}
+
+	out.Reset()
+	result.Provider = webagent.ProviderChatGPT
+	result.Stage = webagent.StageActionDispatched
+	result.Evidence.OperationFailure = nil
+	result.Evidence.BrowserMode = "headed"
+	result.Evidence.Target = &webagent.TargetEvidence{TargetID: "pending-page", Owned: true, Created: true}
+	result.Action = &webagent.ActionEvidence{Dispatch: webagent.DispatchPerformed, AttemptCount: 1, RawInputCount: 1, PendingPersisted: true}
+	result.Cleanup = webagent.CleanupEvidence{State: webagent.CleanupPending, TargetID: "pending-page", Required: true}
+	result.Error = &webagent.OperationError{
+		Code: "chatgpt_submission_identity_unproven", ErrClass: "completion", Message: "Submission identity unproved",
+	}
+	result.NextCommands = []string{}
+	if err := a.renderWebAgentResult(context.Background(), "Submission identity unproved", result); !errors.As(err, &rendered) {
+		t.Fatalf("render error = %v, want renderedResultExit", err)
+	}
+	got = webagent.Result{}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Error == nil || got.Error.RetrySafe ||
+		!strings.Contains(got.Error.Message, "evidence.target.target_id") ||
+		!strings.Contains(got.Error.Message, "$dev-browser") ||
+		!slices.Contains(got.NextCommands, "cdp protocol --help") {
+		t.Fatalf("submission identity failure lacks safe inspection guidance: %+v", got)
+	}
+
 }
 
 func TestRenderWebAgentResultPreservesAttachmentOnlyChatGPTDetail(

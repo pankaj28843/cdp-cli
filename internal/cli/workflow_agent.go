@@ -809,13 +809,19 @@ func (a *app) renderWebAgentResult(ctx context.Context, human string, result web
 			errClass = original.ErrClass
 		}
 	}
-	if errClass == "provider" || errClass == "capability" {
-		const guidance = "If the workflow no longer matches the web app, start with cdp --help. " +
+	unconfirmedSubmission := errClass == "completion" && result.Action != nil && !result.Action.RetrySafe &&
+		result.Conversation == nil && result.Cleanup.State == webagent.CleanupPending &&
+		result.Evidence.Target != nil && result.Evidence.Target.TargetID != ""
+	if errClass == "provider" || errClass == "capability" || unconfirmedSubmission {
+		guidance := "If the workflow no longer matches the web app, start with cdp --help. " +
 			"Use $dev-browser to inspect the current form and controls on the exact tab in the same browser mode and connection. " +
 			"If the workflow tab closed, use a fresh owned tab for inspection. " +
 			"Preserve pending work and never resend an acknowledged or unknown submission. " +
 			"Use $manage-feature-request to record recurring gaps with the command, error code, and sanitized observations. " +
 			"For unsupported operations, use cdp protocol --help to discover and run native Chrome DevTools Protocol methods through cdp."
+		if unconfirmedSubmission {
+			guidance = "Keep the pending tab open and inspect evidence.target.target_id read-only to reconcile the attempted Send. " + guidance
+		}
 		failure := *result.Error
 		failure.Message += " " + guidance
 		result.Error = &failure
