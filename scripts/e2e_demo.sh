@@ -571,6 +571,15 @@ jq -e '.assertion == "class" and .matched and .count > 0 and .attempts > 0 and (
 "$binary" assert value "Agent input" "locator filled value" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "input#agent-input" and .assertion.selector == "input#agent-input"' >/dev/null
 jq -e '.assertion == "value" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+# Validation must run even when a locator never resolves.
+for mode in bogus regex; do
+  assert_status=0
+  "$binary" assert value 'Absent synthetic field' '[' --by label --mode "$mode" --timeout 500ms --state-dir "$state_dir/cdp-state" --json >"$state_dir/assert-invalid-mode.json" || assert_status=$?
+  test "$assert_status" -eq 2
+  code=invalid_assert_mode
+  if [[ "$mode" == regex ]]; then code=invalid_regex; fi
+  jq -e --arg code "$code" '.code == $code' "$state_dir/assert-invalid-mode.json" >/dev/null
+done
 "$binary" assert focused "Agent input" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.focused == true and .assertion.focused_count == 1 and .assertion.active_selector == "input#agent-input" and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "input#agent-input" and .assertion.selector == "input#agent-input"' >/dev/null
 jq -e '.assertion == "focused" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null

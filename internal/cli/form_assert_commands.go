@@ -499,42 +499,27 @@ type assertionStateDiff struct {
 }
 
 func stringAssertionDiff(actual, expected, mode string) *assertionStringDiff {
-	normalizedMode := normalizeAssertMode(mode)
 	diff := &assertionStringDiff{
-		Mode:           normalizedMode,
+		Mode:           mode,
 		ExpectedLength: runeLength(expected),
 		ActualLength:   runeLength(actual),
 	}
-	switch normalizedMode {
+	switch mode {
 	case "contains":
-		if strings.Contains(actual, expected) {
-			return nil
-		}
 		diff.Reason = "missing_substring"
-		diff.ExpectedSnippet = compactAssertionSnippet(expected)
-		diff.ActualSnippet = compactAssertionSnippet(actual)
 	case "regex":
-		matched, err := regexp.MatchString(expected, actual)
-		if err == nil && matched {
-			return nil
-		}
 		diff.Reason = "regex_not_matched"
-		if err != nil {
-			diff.Reason = "invalid_regex"
-		}
-		diff.ExpectedSnippet = compactAssertionSnippet(expected)
-		diff.ActualSnippet = compactAssertionSnippet(actual)
 	default:
-		if actual == expected {
-			return nil
-		}
 		prefix, suffix := commonStringAffixes(expected, actual)
 		diff.Reason = "different"
 		diff.PrefixLength = prefix
 		diff.SuffixLength = suffix
 		diff.ExpectedSnippet = assertionMismatchSnippet(expected, prefix)
 		diff.ActualSnippet = assertionMismatchSnippet(actual, prefix)
+		return diff
 	}
+	diff.ExpectedSnippet = compactAssertionSnippet(expected)
+	diff.ActualSnippet = compactAssertionSnippet(actual)
 	return diff
 }
 
@@ -1011,6 +996,10 @@ func (a *app) runAssertValueCommand(cmd *cobra.Command, query, expected, mode st
 func waitForValueAssertion(ctx context.Context, session *cdp.PageSession, query, expected, mode string, opts locatorActionOptions, poll time.Duration, start time.Time) (assertValueResult, *locatorFindResult, string, error) {
 	attempts := 0
 	last := assertValueResult{Selector: query, Expected: expected, Mode: normalizeAssertMode(mode), PollInterval: poll.String()}
+	matchActual, err := compileAssertionMatcher(expected, last.Mode)
+	if err != nil {
+		return last, nil, "", err
+	}
 	var lastLocator *locatorFindResult
 	lastSelector := query
 	for {
@@ -1050,10 +1039,7 @@ func waitForValueAssertion(ctx context.Context, session *cdp.PageSession, query,
 		if got.Control != nil {
 			actual = got.Control.Value
 		}
-		passed, err := assertionMatch(actual, expected, mode)
-		if err != nil {
-			return last, lastLocator, lastSelector, err
-		}
+		passed := matchActual(actual)
 		if got.Count == 0 {
 			passed = false
 		}
@@ -1154,6 +1140,10 @@ func (a *app) runAssertTextCommand(cmd *cobra.Command, query, expected, mode str
 func waitForTextAssertion(ctx context.Context, session *cdp.PageSession, query, expected, mode string, opts locatorActionOptions, useLocatorQuery bool, poll time.Duration, start time.Time) (assertTextResult, *locatorFindResult, string, error) {
 	attempts := 0
 	last := assertTextResult{Selector: query, Expected: expected, Mode: normalizeAssertMode(mode), PollInterval: poll.String()}
+	matchActual, err := compileAssertionMatcher(expected, last.Mode)
+	if err != nil {
+		return last, nil, "", err
+	}
 	var lastLocator *locatorFindResult
 	lastSelector := query
 	for {
@@ -1189,10 +1179,7 @@ func waitForTextAssertion(ctx context.Context, session *cdp.PageSession, query, 
 		if got.Error != nil {
 			return assertTextResultFromText(selector, expected, mode, got, attempts, start, poll), locator, selector, invalidSelectorError(selector, got.Error, "cdp assert text expected --json")
 		}
-		passed, err := assertionMatch(got.Text, expected, mode)
-		if err != nil {
-			return last, lastLocator, lastSelector, err
-		}
+		passed := matchActual(got.Text)
 		if got.Count == 0 {
 			passed = false
 		}
@@ -1303,6 +1290,10 @@ func waitForPageAssertion(ctx context.Context, session *cdp.PageSession, field, 
 	attempts := 0
 	normalizedMode := normalizeAssertMode(mode)
 	last := assertPageResult{Field: field, Expected: expected, Mode: normalizedMode, PollInterval: poll.String()}
+	matchActual, err := compileAssertionMatcher(expected, last.Mode)
+	if err != nil {
+		return last, err
+	}
 	for {
 		attempts++
 		var info assertPageInfo
@@ -1313,10 +1304,7 @@ func waitForPageAssertion(ctx context.Context, session *cdp.PageSession, field, 
 		if field == "title" {
 			actual = info.Title
 		}
-		passed, err := assertionMatch(actual, expected, normalizedMode)
-		if err != nil {
-			return last, err
-		}
+		passed := matchActual(actual)
 		last = assertPageResult{
 			Field:        field,
 			Expected:     expected,
@@ -1829,6 +1817,10 @@ func waitForAttributeAssertion(ctx context.Context, session *cdp.PageSession, qu
 	attempts := 0
 	normalizedMode := normalizeAssertMode(mode)
 	last := assertAttributeResult{Selector: query, Attribute: attribute, Expected: expected, Mode: normalizedMode, PollInterval: poll.String()}
+	matchActual, err := compileAssertionMatcher(expected, last.Mode)
+	if err != nil {
+		return last, nil, "", err
+	}
 	var lastLocator *locatorFindResult
 	lastSelector := query
 	for {
@@ -1864,10 +1856,7 @@ func waitForAttributeAssertion(ctx context.Context, session *cdp.PageSession, qu
 		if got.Error != nil {
 			return result, locator, selector, invalidSelectorError(selector, got.Error, "cdp assert attribute button data-state ready --json")
 		}
-		passed, err := assertionMatch(got.Value, expected, normalizedMode)
-		if err != nil {
-			return last, lastLocator, lastSelector, err
-		}
+		passed := matchActual(got.Value)
 		result.Passed = got.Count == 1 && got.AttributePresent && passed
 		if !result.Passed && got.Count == 1 && got.AttributePresent && got.Error == nil {
 			result.Diff = stringAssertionDiff(got.Value, expected, result.Mode)
@@ -2195,6 +2184,10 @@ func waitForCSSAssertion(ctx context.Context, session *cdp.PageSession, query, p
 	attempts := 0
 	normalizedMode := normalizeAssertMode(mode)
 	last := assertCSSResult{Selector: query, Property: property, Expected: expected, Mode: normalizedMode, PollInterval: poll.String()}
+	matchActual, err := compileAssertionMatcher(expected, last.Mode)
+	if err != nil {
+		return last, nil, "", err
+	}
 	var lastLocator *locatorFindResult
 	lastSelector := query
 	for {
@@ -2230,10 +2223,7 @@ func waitForCSSAssertion(ctx context.Context, session *cdp.PageSession, query, p
 		if got.Error != nil {
 			return result, locator, selector, invalidSelectorError(selector, got.Error, "cdp assert css button color blue --json")
 		}
-		passed, err := assertionMatch(got.Actual, expected, normalizedMode)
-		if err != nil {
-			return last, lastLocator, lastSelector, err
-		}
+		passed := matchActual(got.Actual)
 		result.Passed = got.Count == 1 && passed
 		if !result.Passed && got.Count == 1 && got.Error == nil {
 			result.Diff = stringAssertionDiff(got.Actual, expected, result.Mode)
@@ -2332,6 +2322,10 @@ func waitForAccessibleAssertion(ctx context.Context, session *cdp.PageSession, f
 	attempts := 0
 	normalizedMode := normalizeAssertMode(mode)
 	last := assertAccessibleResult{Query: query, Selector: query, Field: field, Expected: expected, Mode: normalizedMode, PollInterval: poll.String()}
+	matchActual, err := compileAssertionMatcher(expected, last.Mode)
+	if err != nil {
+		return last, nil, "", err
+	}
 	var lastLocator *locatorFindResult
 	lastSelector := query
 	for {
@@ -2356,11 +2350,7 @@ func waitForAccessibleAssertion(ctx context.Context, session *cdp.PageSession, f
 			if selector != "" && !match.SelectorAmbiguous {
 				result.Selector = selector
 				result.Actual = accessibleFieldValue(match, field)
-				passed, err := assertionMatch(result.Actual, expected, normalizedMode)
-				if err != nil {
-					return last, lastLocator, lastSelector, err
-				}
-				result.Passed = passed
+				result.Passed = matchActual(result.Actual)
 				if !result.Passed {
 					result.Diff = stringAssertionDiff(result.Actual, expected, result.Mode)
 				}
@@ -2654,11 +2644,11 @@ func ariaSnapshotAssertionMatch(actualText string, actualLines []string, expecte
 		}
 		return true, nil, nil
 	case "regex":
-		passed, err := assertionMatch(actualText, expectedText, normalizedMode)
+		matchActual, err := compileAssertionMatcher(expectedText, normalizedMode)
 		if err != nil {
 			return false, nil, err
 		}
-		if passed {
+		if matchActual(actualText) {
 			return true, nil, nil
 		}
 		return false, &assertAriaSnapshotDiff{Mode: normalizedMode, Reason: "regex_no_match", ExpectedIndex: -1, ActualIndex: -1, ExpectedLine: expectedText, ExpectedLineCount: len(expectedLines), ActualLineCount: len(actualLines)}, nil
@@ -3852,20 +3842,20 @@ func locatorAssertionFlagSuffix(opts locatorActionOptions) string {
 	return suffix
 }
 
-func assertionMatch(actual, expected, mode string) (bool, error) {
+func compileAssertionMatcher(expected, mode string) (func(string) bool, error) {
 	switch normalizeAssertMode(mode) {
 	case "exact":
-		return actual == expected, nil
+		return func(actual string) bool { return actual == expected }, nil
 	case "contains":
-		return strings.Contains(actual, expected), nil
+		return func(actual string) bool { return strings.Contains(actual, expected) }, nil
 	case "regex":
 		re, err := regexp.Compile(expected)
 		if err != nil {
-			return false, commandError("invalid_regex", "usage", err.Error(), ExitUsage, []string{"cdp assert text --mode regex 'Welcome|Hello' --json"})
+			return nil, commandError("invalid_regex", "usage", err.Error(), ExitUsage, []string{"cdp assert text --mode regex 'Welcome|Hello' --json"})
 		}
-		return re.MatchString(actual), nil
+		return re.MatchString, nil
 	default:
-		return false, commandError("invalid_assert_mode", "usage", "--mode must be exact, contains, or regex", ExitUsage, []string{"cdp assert value input expected --mode exact --json"})
+		return nil, commandError("invalid_assert_mode", "usage", "--mode must be exact, contains, or regex", ExitUsage, []string{"cdp assert value input expected --mode exact --json"})
 	}
 }
 
