@@ -2729,6 +2729,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "messages", Type: "array<console_message>", Required: true, Description: "Error and warning console/log messages."},
+				{Name: "since", Type: "string", Description: "Positive lookback duration applied to Chrome-retained and live messages before the result limit."},
 				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "Workflow name, count, wait, truncation, and suggested next commands."},
 			},
 		},

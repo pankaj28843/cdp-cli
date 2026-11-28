@@ -852,7 +852,7 @@ func commandExamples(path string) []string {
 			"cdp workflow perf 'https://example.com' --target-index 2 --wait 5s --json",
 		},
 		"cdp workflow console-errors": {
-			"cdp workflow console-errors --wait 2s --json",
+			"cdp workflow console-errors --since 2m --wait 0s --json",
 			"cdp workflow console-errors --url-contains localhost --json",
 			"cdp workflow console-errors --target-index 2 --wait 2s --json",
 		},

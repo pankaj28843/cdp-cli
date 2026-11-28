@@ -38,7 +38,7 @@ type consoleMessageArg struct {
 	UnserializableValue string          `json:"unserializable_value,omitempty"`
 }
 
-func collectConsoleMessages(ctx context.Context, client browserEventClient, sessionID string, wait time.Duration, limit int, errorsOnly bool, typeSet map[string]bool, afterEnable ...func() error) ([]consoleMessage, bool, error) {
+func collectConsoleMessages(ctx context.Context, client browserEventClient, sessionID string, wait time.Duration, limit int, errorsOnly bool, typeSet map[string]bool, notBefore time.Time, afterEnable ...func() error) ([]consoleMessage, bool, error) {
 	if err := client.CallSession(ctx, sessionID, "Runtime.enable", map[string]any{}, nil); err != nil {
 		return nil, false, err
 	}
@@ -51,6 +51,8 @@ func collectConsoleMessages(ctx context.Context, client browserEventClient, sess
 		}
 	}
 
+	// CDP console timestamps use milliseconds since the Unix epoch.
+	cutoff := float64(notBefore.UnixMilli())
 	var messages []consoleMessage
 	truncated := false
 	addEventMessages := func(events []cdp.Event) {
@@ -59,7 +61,7 @@ func collectConsoleMessages(ctx context.Context, client browserEventClient, sess
 				continue
 			}
 			msg, ok := consoleMessageFromEvent(event)
-			if !ok || !keepConsoleMessage(msg, errorsOnly, typeSet) {
+			if !ok || !keepConsoleMessage(msg, errorsOnly, typeSet) || (!notBefore.IsZero() && msg.Timestamp < cutoff) {
 				continue
 			}
 			if limit > 0 && len(messages) >= limit {

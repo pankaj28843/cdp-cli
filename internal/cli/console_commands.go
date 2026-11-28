@@ -57,7 +57,7 @@ func (a *app) newConsoleCommand() *cobra.Command {
 			typeSet := parseCSVSet(types)
 			var removeReady func()
 			var readyErr error
-			messages, truncated, err := collectConsoleMessages(ctx, client, session.SessionID, wait, limit, errorsOnly, typeSet, func() error {
+			messages, truncated, err := collectConsoleMessages(ctx, client, session.SessionID, wait, limit, errorsOnly, typeSet, time.Time{}, func() error {
 				removeReady, readyErr = publishCollectorReadiness(readyFile, target.TargetID, session.SessionID, []string{"Log", "Runtime"})
 				return readyErr
 			})

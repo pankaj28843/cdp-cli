@@ -990,6 +990,8 @@ for workflow in verify perf a11y console-errors network-failures; do
   "$binary" workflow "$workflow" "${plan_args[@]}" --state-dir "$state_dir/diagnostic-plan-state" --dry-run --json \
     | jq -e --arg workflow "$workflow" '.ok and .dry_run and .workflow == $workflow and (.source_commands | any(. == "Target.attachToTarget"))' >/dev/null
 done
+"$binary" workflow console-errors --since 2m --wait 0s --dry-run --json \
+  | jq -e '.ok and .dry_run and (.source_commands | any(contains("since 2m"))) ' >/dev/null
 "$binary" workflow a11y --target-index 1 --interactive-only --dry-run --json \
   | jq -e '.ok and .dry_run and (.source_commands | any(contains("interactive accessibility signals")))' >/dev/null
 "$binary" workflow verify --target-index 2 --dry-run --out "$state_dir/unused-plan-report.json" --json \

@@ -16,7 +16,7 @@ func (a *app) newWorkflowConsoleErrorsCommand() *cobra.Command {
 	var titleContains string
 	var targetIndex int
 	var dryRun bool
-	var wait time.Duration
+	var wait, since time.Duration
 	var limit int
 	cmd := &cobra.Command{
 		Use:     "console-errors",
@@ -27,11 +27,19 @@ func (a *app) newWorkflowConsoleErrorsCommand() *cobra.Command {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
 				return err
 			}
-			if wait < 0 || limit < 0 {
-				return commandError("usage", "usage", "--wait and --limit must be non-negative", ExitUsage, []string{"cdp workflow console-errors --wait 2s --json"})
+			if wait < 0 || since < 0 || limit < 0 {
+				return commandError("usage", "usage", "--wait, --since, and --limit must be non-negative", ExitUsage, []string{"cdp workflow console-errors --wait 2s --json"})
 			}
 			if dryRun {
-				return a.renderDiagnosticPlan(cmd, "", targetIndex, wait, []string{"Runtime.enable", "Log.enable"}, []string{"Summarize console errors and warnings"})
+				actions := []string{"Summarize console errors and warnings"}
+				if since > 0 {
+					actions[0] += " since " + durationString(since) + " before collection"
+				}
+				return a.renderDiagnosticPlan(cmd, "", targetIndex, wait, []string{"Runtime.enable", "Log.enable"}, actions)
+			}
+			var notBefore time.Time
+			if since > 0 {
+				notBefore = time.Now().Add(-since)
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -42,7 +50,7 @@ func (a *app) newWorkflowConsoleErrorsCommand() *cobra.Command {
 			}
 			defer session.Close(ctx)
 
-			messages, truncated, err := collectConsoleMessages(ctx, client, session.SessionID, wait, limit, true, nil)
+			messages, truncated, err := collectConsoleMessages(ctx, client, session.SessionID, wait, limit, true, nil, notBefore)
 			if err != nil {
 				return commandError(
 					"connection_failed",
@@ -70,6 +78,9 @@ func (a *app) newWorkflowConsoleErrorsCommand() *cobra.Command {
 					},
 				},
 			}
+			if since > 0 {
+				report["since"] = durationString(since)
+			}
 			report["executed_commands"] = commands.snapshot()
 			addWorkflowTargetIndex(report, targetIndex)
 			return a.render(ctx, strings.Join(lines, "\n"), report)
@@ -82,6 +93,7 @@ func (a *app) newWorkflowConsoleErrorsCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the planned operations without connecting to Chrome")
 	cmd.Flags().DurationVar(&wait, "wait", time.Second, "how long to collect console/log events")
 	cmd.Flags().IntVar(&limit, "limit", 50, "maximum number of messages to return; use 0 for no limit")
+	cmd.Flags().DurationVar(&since, "since", 0, "include errors and warnings from this duration before collection, within Chrome’s retained history")
 	return cmd
 }
 

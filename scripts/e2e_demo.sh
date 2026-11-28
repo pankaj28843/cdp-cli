@@ -871,6 +871,16 @@ require_artifact "$action_capture_dir/action-capture.action.console.json"
 require_artifact "$action_capture_dir/action-capture.manifest.json"
 "$binary" workflow console-errors --target-index 1 --wait 250ms --limit 1 --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .target_index == 1 and .target.id != "" and .workflow.name == "console-errors" and .workflow.count == (.messages | length)' >/dev/null
+console_history_page="$("$binary" open 'data:text/html,<title>Console history probe</title>' --new-tab --state-dir "$state_dir/cdp-state" --json | jq -er '.page.id')"
+console_history_args=(--target "$console_history_page" --state-dir "$state_dir/cdp-state" --json)
+"$binary" eval 'console.error("old synthetic console error"); true' "${console_history_args[@]}" >/dev/null
+sleep 4
+"$binary" eval 'console.warn("recent synthetic console warning"); true' "${console_history_args[@]}" >/dev/null
+"$binary" workflow console-errors --wait 0s "${console_history_args[@]}" \
+  | jq -e '[.messages[].text] | index("old synthetic console error") != null' >/dev/null
+"$binary" workflow console-errors --since 3s --wait 0s --limit 1 "${console_history_args[@]}" \
+  | jq -e '.ok and .since == "3s" and (.workflow.truncated | not) and [.messages[].text] == ["recent synthetic console warning"]' >/dev/null
+"$binary" page close "${console_history_args[@]}" | jq -e '.target_gone' >/dev/null
 "$binary" workflow network-failures --target-index 1 --wait 250ms --limit 1 --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .target_index == 1 and .target.id != "" and .workflow.name == "network-failures" and .workflow.count == (.requests | length)' >/dev/null
 "$binary" fill "#agent-input" "filled value" --wait-text "Suggestion ready: filled value" --state-dir "$state_dir/cdp-state" --json \
