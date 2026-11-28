@@ -654,6 +654,7 @@ func (a *app) newWaitTextCommand() *cobra.Command {
 			}
 			result.ElapsedMS = time.Since(start).Milliseconds()
 			result.PollInterval = poll.String()
+			redactActionURLs(&target.URL)
 			report := map[string]any{
 				"ok":     true,
 				"target": pageRow(target),
@@ -794,6 +795,7 @@ func (a *app) newWaitSelectorCommand() *cobra.Command {
 			}
 			result.ElapsedMS = time.Since(start).Milliseconds()
 			result.PollInterval = poll.String()
+			redactActionURLs(&target.URL)
 			report := map[string]any{
 				"ok":     true,
 				"target": pageRow(target),
@@ -863,6 +865,7 @@ func (a *app) newWaitLocatorCommand() *cobra.Command {
 			})
 			result.ElapsedMS = time.Since(start).Milliseconds()
 			result.PollInterval = poll.String()
+			redactActionURLs(&target.URL)
 			report := map[string]any{
 				"ok":     err == nil && result.Error == nil,
 				"target": pageRow(target),
@@ -944,6 +947,7 @@ func (a *app) newWaitEvalCommand() *cobra.Command {
 			readyOpts.StopStateRules = stopRules
 			result, retryReport, err := runCommandWithRetry(ctx, retryOpts, func(attemptCtx context.Context) (commandRetryResult, error) {
 				session, target, err := a.attachPageSessionWithIndex(attemptCtx, targetID, urlContains, titleContains, targetIndex)
+				redactActionURLs(&target.URL)
 				if err != nil {
 					if timeoutErr := waitAttachTimeoutError(attemptCtx, "eval", target, err, evalWaitRemediations(args[0], readyOpts)); timeoutErr != nil {
 						return commandRetryResult{Target: &target}, timeoutErr
@@ -1055,6 +1059,7 @@ func (a *app) newWaitLoadStateCommand() *cobra.Command {
 			result, err := waitForLoadStateCondition(ctx, session, poll, state)
 			result.ElapsedMS = time.Since(start).Milliseconds()
 			result.PollInterval = poll.String()
+			redactActionURLs(&target.URL, &result.URL)
 			report := map[string]any{
 				"ok":     err == nil && result.Error == nil,
 				"target": pageRow(target),

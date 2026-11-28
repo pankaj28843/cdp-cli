@@ -1575,6 +1575,25 @@ func TestWaitURLRedactsCredentials(t *testing.T) {
 	}
 }
 
+func TestWaitPageReportsRedactTargetURL(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "page-1", "type": "page", "url": "https://example.test/app?api_key=synthetic-secret"},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	for _, condition := range [][]string{{"text", "Ready"}, {"selector", "main"}, {"locator", "Search", "--by", "role", "--role", "button"}, {"load-state", "load"}, {"eval", "window.__rendered === true"}} {
+		t.Run(condition[0], func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			args := append([]string{"wait", "--json", "--timeout", "1s"}, condition...)
+			code := cli.Execute(context.Background(), args, &out, &errOut, cli.BuildInfo{})
+			if code != cli.ExitOK || strings.Contains(out.String()+errOut.String(), "synthetic-secret") {
+				t.Fatalf("wait exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
+			}
+		})
+	}
+}
+
 func TestWaitURLDefaultContainsJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app", "attached": false},
