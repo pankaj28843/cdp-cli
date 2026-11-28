@@ -594,6 +594,9 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
 "$binary" eval 'document.querySelector("#locator-referenced-label").remove(); document.querySelector("#locator-label-demo").insertAdjacentHTML("beforeend", "<input id=observe-password-demo type=password value=synthetic-marker>")' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" observe --selector '#locator-named-input,#observe-password-demo' --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok and (.interactive | length == 2 and .[0].name == "ARIA demo" and (.[1].name // "") == "")' >/dev/null
+"$binary" eval 'document.querySelector("#locator-named-input").ariaLabelledByElements = [document.querySelector("label[for=locator-named-input]")]' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" locator find "Native demo" --by label --exact --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .locator.strict and .locator.matches[0].selector_hint == "input#locator-named-input"' >/dev/null
 "$binary" eval 'document.querySelector("#locator-label-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 # Semantic and CSS positions select the requested DOM node.
 "$binary" eval 'const group = document.createElement("div"); group.id = "locator-position-demo"; for (let i = 0; i < 2; i++) { const button = document.createElement("button"); button.textContent = "Position demo"; button.onclick = () => group.dataset.selected = String(i); group.append(button); } document.body.prepend(group); true' --state-dir "$state_dir/cdp-state" --json >/dev/null

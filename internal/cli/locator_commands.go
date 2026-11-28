@@ -437,10 +437,11 @@ func locatorFindExpression(by, query, role string, exact, includeHidden bool, te
 }
 
 func accessibleNameHelpersJS() string {
-	return `const labelledBy = (el) => norm(norm(el.getAttribute("aria-labelledby")).split(" ").filter(Boolean).map((id) => {
-    const node = document.getElementById(id);
-    return node ? node.innerText || node.textContent || "" : "";
-  }).join(" "));
+	return `const labelledBy = (el) => {
+    const labels = el.ariaLabelledByElements ?? norm(el.getAttribute("aria-labelledby")).split(" ").filter(Boolean)
+      .map((id) => el.getRootNode().getElementById(id)).filter(Boolean);
+    return norm(labels.map((label) => label.innerText || label.textContent || "").join(" "));
+  };
   const labelText = (el) => norm(el.labels && el.labels.length ? Array.from(el.labels).map((label) => label.innerText || label.textContent || "").join(" ") : "");
   const accessibleName = (el) => norm(labelledBy(el) || norm(el.getAttribute("aria-label")) || labelText(el) ||
     el.getAttribute("alt") || (el.matches('input:is([type=button], [type=submit], [type=reset])') ? el.getAttribute("value") : "") ||
