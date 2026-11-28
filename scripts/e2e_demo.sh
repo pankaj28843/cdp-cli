@@ -1404,6 +1404,28 @@ jq -e '.ok and .storage.json_lossless == true and any(.storage.records[]; .key =
 jq -e '.ok and .snapshot.indexeddb_dump.json_lossless and any(.snapshot.indexeddb_dump.records[]; .key == "agent" and .value == null)' "$state_dir/indexeddb-snapshot.local.json" >/dev/null
 "$binary" storage snapshot --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --indexeddb-limit 1 --json \
   | jq -e '.snapshot.indexeddb_dump | .count == 1 and .has_more' >/dev/null
+typed_cursor_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json)
+"$binary" eval 'new Promise((resolve, reject) => {
+  const open = indexedDB.open("cdp-typed-cursor");
+  open.onupgradeneeded = () => {
+    const store = open.result.createObjectStore("keys");
+    store.put("infinite", Infinity);
+    store.put("date", new Date(0));
+    store.put("string", "fixture");
+    store.put("binary", new Uint8Array([0, 255]));
+    store.put("compound", [new Date(0), new Uint8Array([0, 255])]);
+    store.put("last", [new Date(0), new Uint8Array([1])]);
+  };
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => { open.result.close(); resolve(true); };
+})' "${typed_cursor_scope[@]}" | jq -e '.result.value == true' >/dev/null
+typed_cursor=
+for typed_value in infinite date string binary compound last; do
+  typed_page="$("$binary" storage indexeddb dump cdp-typed-cursor keys "${typed_cursor_scope[@]}" --page-size 1 --cursor "$typed_cursor")"
+  jq -e --arg value "$typed_value" '.storage.records | map(.value) == [$value]' <<<"$typed_page" >/dev/null
+  typed_cursor="$(jq -r '.storage.next_cursor // ""' <<<"$typed_page")"
+done
+[[ -z "$typed_cursor" ]]
 write_non_json='new Promise((resolve, reject) => {
   const open = indexedDB.open("cdp-demo-db");
   open.onerror = () => reject(open.error);

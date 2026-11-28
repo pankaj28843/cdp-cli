@@ -718,13 +718,31 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
     }
     return true;
   };
-  const encodeCursor = (key) => btoa(unescape(encodeURIComponent(JSON.stringify({key}))));
+  const encodeKey = (key) => {
+    if (key instanceof Date) return {date: key.getTime()};
+    if (key instanceof ArrayBuffer) return {bytes: Array.from(new Uint8Array(key))};
+    if (Array.isArray(key)) return key.map(encodeKey);
+    if (typeof key === "number" && !Number.isFinite(key)) return {infinity: Math.sign(key)};
+    return key;
+  };
+  const decodeKey = (key) => {
+    if (Array.isArray(key)) return key.map(decodeKey);
+    if (key !== null && typeof key === "object") {
+      if (typeof key.date === "number") return new Date(key.date);
+      if (Array.isArray(key.bytes)) return Uint8Array.from(key.bytes);
+      if (key.infinity === 1 || key.infinity === -1) return key.infinity * Infinity;
+    }
+    return key;
+  };
+  const encodeCursor = (key) => btoa(unescape(encodeURIComponent(JSON.stringify({key: encodeKey(key)}))));
   const decodeCursor = (token) => {
     if (!token) {
       return null;
     }
     try {
-      return JSON.parse(decodeURIComponent(escape(atob(token)))).key;
+      const key = decodeKey(JSON.parse(decodeURIComponent(escape(atob(token)))).key);
+      indexedDB.cmp(key, key);
+      return key;
     } catch (error) {
       throw new Error("Invalid IndexedDB cursor token");
     }
