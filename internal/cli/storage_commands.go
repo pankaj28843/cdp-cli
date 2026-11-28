@@ -402,7 +402,7 @@ func (a *app) newStorageDiffCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "diff --left before.json --right after.json",
 		Short:   "Diff two storage snapshot artifacts",
-		Long:    "Compare storage snapshots. IndexedDB record changes require complete, JSON-lossless captures of the same store and origin. Cache entry changes require complete captures from storage export --redact none --cache-name NAME on the same origin and are reported as hashes by URL.",
+		Long:    "Compare storage snapshots. IndexedDB record changes require complete, JSON-lossless captures of the same store and origin. Cache entry changes require complete captures from storage export --redact none --cache-name NAME on the same origin and are reported as hashes by URL. Compare bucket inventories captured on the same origin with storage snapshot --include buckets.",
 		Example: "  cdp storage diff --left before.local.json --right after.local.json --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -433,6 +433,9 @@ func (a *app) newStorageDiffCommand() *cobra.Command {
 			}
 			if diff.CacheEntriesSkipped != "" {
 				human += "\n" + diff.CacheEntriesSkipped
+			}
+			if diff.BucketsSkipped != "" {
+				human += "\n" + diff.BucketsSkipped
 			}
 			return a.render(ctx, human, report)
 		},

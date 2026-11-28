@@ -207,6 +207,8 @@ type storageDiffReport struct {
 	CacheEntries            *storageAreaDiff `json:"cache_entries,omitempty"`
 	CacheEntriesSkipped     string           `json:"cache_entries_skipped,omitempty"`
 	ServiceWorkers          storageAreaDiff  `json:"service_workers"`
+	Buckets                 *storageAreaDiff `json:"buckets,omitempty"`
+	BucketsSkipped          string           `json:"buckets_skipped,omitempty"`
 	Summary                 map[string]int   `json:"summary"`
 }
 
@@ -1351,6 +1353,15 @@ func diffStorageSnapshots(left, right storageSnapshot) storageDiffReport {
 			areas = append(areas, *report.CacheEntries)
 		}
 	}
+	if left.Buckets != nil || right.Buckets != nil {
+		if left.Buckets == nil || right.Buckets == nil || left.Origin == "" || left.Origin != right.Origin {
+			report.BucketsSkipped = "Capture both snapshots on the same origin with --include buckets."
+		} else {
+			buckets := diffStringMaps(bucketNames(*left.Buckets), bucketNames(*right.Buckets))
+			report.Buckets = &buckets
+			areas = append(areas, buckets)
+		}
+	}
 	report.Summary = map[string]int{"added": 0, "removed": 0, "changed": 0}
 	for _, area := range areas {
 		report.Summary["added"] += len(area.Added)
@@ -1447,6 +1458,14 @@ func cookieIdentity(cookie map[string]any) string {
 		return ""
 	}
 	return name + "|" + domain + "|" + path
+}
+
+func bucketNames(names []string) map[string]string {
+	buckets := make(map[string]string, len(names))
+	for _, name := range names {
+		buckets[name] = ""
+	}
+	return buckets
 }
 
 func diffStringMaps(left, right map[string]string) storageAreaDiff {

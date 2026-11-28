@@ -848,6 +848,13 @@ jq '.snapshot.cache_dump.entries[0].body = "AP8r"' "$state_dir/cache-before.json
 jq '.snapshot.cache_dump.complete = false | .snapshot.cache_dump.reason = "byte_limit"' "$state_dir/cache-after.json" >"$state_dir/cache-partial.json"
 "$binary" storage diff --left "$state_dir/cache-before.json" --right "$state_dir/cache-partial.json" --json \
   | jq -e '(.has_diff | not) and (.diff | has("cache_entries") | not) and (.diff.cache_entries_skipped | contains("--cache-max-bytes"))' >/dev/null
+jq -n '{snapshot:{origin:"https://example.test",buckets:["old"]}}' >"$state_dir/buckets-before.json"
+jq '.snapshot.buckets = ["new"]' "$state_dir/buckets-before.json" >"$state_dir/buckets-after.json"
+"$binary" storage diff --left "$state_dir/buckets-before.json" --right "$state_dir/buckets-after.json" --json \
+  | jq -e '.has_diff and .diff.summary == {added:1,removed:1,changed:0} and .diff.buckets.added[0].key == "new" and .diff.buckets.removed[0].key == "old"' >/dev/null
+jq 'del(.snapshot.buckets)' "$state_dir/buckets-before.json" >"$state_dir/buckets-missing.json"
+"$binary" storage diff --left "$state_dir/buckets-before.json" --right "$state_dir/buckets-missing.json" --json \
+  | jq -e '(.has_diff | not) and (.diff | has("buckets") | not) and (.diff.buckets_skipped | contains("--include buckets"))' >/dev/null
 "$binary" schema storage-service-worker-restore --json | jq -e '.ok and any(.schema.fields[]; .name == "applied")' >/dev/null
 if "$binary" storage restore service-workers --target fixture --scope https://example.test/ --type classic --from "$state_dir/missing-snapshot.json" --json >"$state_dir/sw-restore.json"; then
   exit 1
