@@ -11,48 +11,29 @@ import (
 
 func (a *app) newPermissionsCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "permissions", Short: "Grant or reset browser permissions"}
-	cmd.AddCommand(a.newPermissionsGrantCommand())
-	cmd.AddCommand(a.newPermissionsSetCommand())
+	cmd.PersistentFlags().String("browser-context", "", "apply to this isolated browser context (default: connected browser's default context)")
+	cmd.AddCommand(a.newPermissionsSetCommand("grant", "Grant browser permissions for an origin"))
+	cmd.AddCommand(a.newPermissionsSetCommand("set", "Set browser permission state for an origin"))
 	cmd.AddCommand(a.newPermissionsResetCommand())
 	return cmd
 }
 
-func (a *app) newPermissionsGrantCommand() *cobra.Command {
-	var origin string
-	cmd := &cobra.Command{
-		Use:   "grant <permission>...",
-		Short: "Grant browser permissions for an origin",
-		Args:  cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			normalizedOrigin, err := normalizePermissionOrigin(origin)
-			if err != nil {
-				return err
-			}
-			permissions, err := normalizePermissionNames(args)
-			if err != nil {
-				return err
-			}
-
-			ctx, cancel := a.browserCommandContext(cmd)
-			defer cancel()
-			report, err := a.permissionsSetReport(ctx, "grant", permissions, normalizedOrigin, "granted")
-			if err != nil {
-				return err
-			}
-			return a.render(ctx, fmt.Sprintf("granted permissions\t%s", strings.Join(permissions, ",")), report)
-		},
-	}
-	cmd.Flags().StringVar(&origin, "origin", "", "HTTP(S) origin to grant permissions for, for example https://example.com")
-	return cmd
-}
-
-func (a *app) newPermissionsSetCommand() *cobra.Command {
+func (a *app) newPermissionsSetCommand(action, short string) *cobra.Command {
 	var origin, setting string
+	example := "  cdp permissions " + action + " notifications --origin https://example.com --browser-context CONTEXT_ID --json"
+	if action == "set" {
+		example += " --setting denied"
+	}
 	cmd := &cobra.Command{
-		Use:   "set <permission>...",
-		Short: "Set browser permission state for an origin",
-		Args:  cobra.MinimumNArgs(1),
+		Use:     action + " <permission>...",
+		Short:   short,
+		Example: example,
+		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			scope, err := permissionContext(cmd)
+			if err != nil {
+				return err
+			}
 			normalizedOrigin, err := normalizePermissionOrigin(origin)
 			if err != nil {
 				return err
@@ -68,63 +49,73 @@ func (a *app) newPermissionsSetCommand() *cobra.Command {
 
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
-			report, err := a.permissionsSetReport(ctx, "set", permissions, normalizedOrigin, normalizedSetting)
+			report, err := a.permissionsSetReport(ctx, action, permissions, normalizedOrigin, normalizedSetting, scope)
 			if err != nil {
 				return err
 			}
-			return a.render(ctx, fmt.Sprintf("set permissions\t%s\t%s", normalizedSetting, strings.Join(permissions, ",")), report)
+			human := fmt.Sprintf("set permissions\t%s\t%s", normalizedSetting, strings.Join(permissions, ","))
+			if action == "grant" {
+				human = fmt.Sprintf("granted permissions\t%s", strings.Join(permissions, ","))
+			}
+			return a.render(ctx, human, report)
 		},
 	}
-	cmd.Flags().StringVar(&origin, "origin", "", "HTTP(S) origin to set permissions for, for example https://example.com")
-	cmd.Flags().StringVar(&setting, "setting", "", "permission setting: granted, denied, or prompt")
+	cmd.Flags().StringVar(&origin, "origin", "", "HTTP(S) origin for the override, for example https://example.com")
+	if action == "set" {
+		cmd.Flags().StringVar(&setting, "setting", "", "permission setting: granted, denied, or prompt")
+	} else {
+		setting = "granted"
+	}
 	return cmd
 }
 
 func (a *app) newPermissionsResetCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "reset",
-		Short: "Reset browser permission overrides",
+	return &cobra.Command{
+		Use:     "reset",
+		Short:   "Reset browser permission overrides",
+		Example: "  cdp permissions reset --browser-context CONTEXT_ID --json",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			scope, err := permissionContext(cmd)
+			if err != nil {
+				return err
+			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
 			client, err := a.daemonRuntimeClient(ctx)
 			if err != nil {
 				return commandError("connection_not_configured", "connection", err.Error(), ExitConnection, a.connectionRemediationCommands())
 			}
-			if err := client.Call(ctx, "Browser.resetPermissions", map[string]any{}, nil); err != nil {
+			if err := client.Call(ctx, "Browser.resetPermissions", scope.params(), nil); err != nil {
 				return commandError("connection_failed", "connection", fmt.Sprintf("reset permissions: %v", err), ExitConnection, []string{"cdp protocol describe Browser.resetPermissions --json", "cdp doctor --json"})
 			}
 			report := map[string]any{
 				"ok": true,
-				"permissions": map[string]any{
+				"permissions": scope.report(map[string]any{
 					"action":            "reset",
 					"method":            "Browser.resetPermissions",
-					"browser_scoped":    true,
 					"reset_all_origins": true,
-					"warnings":          permissionScopeWarnings(),
-				},
-				"next_commands": []string{"cdp permissions grant notifications --origin https://example.com --json"},
+				}),
+				"next_commands": []string{"cdp permissions grant notifications --origin https://example.com" + scope.flag() + " --json"},
 			}
 			return a.render(ctx, "permissions reset", report)
 		},
 	}
-	return cmd
 }
 
-func (a *app) permissionsSetReport(ctx context.Context, action string, permissions []string, origin, setting string) (map[string]any, error) {
+func (a *app) permissionsSetReport(ctx context.Context, action string, permissions []string, origin, setting string, scope permissionScope) (map[string]any, error) {
 	client, err := a.daemonRuntimeClient(ctx)
 	if err != nil {
 		return nil, commandError("connection_not_configured", "connection", err.Error(), ExitConnection, a.connectionRemediationCommands())
 	}
+	reset := "cdp permissions reset" + scope.flag() + " --json"
 	rows := make([]map[string]any, 0, len(permissions))
+	params := scope.params()
+	params["setting"] = setting
+	params["origin"] = origin
 	for _, permission := range permissions {
-		params := map[string]any{
-			"permission": map[string]any{"name": permission},
-			"setting":    setting,
-			"origin":     origin,
-		}
+		params["permission"] = map[string]any{"name": permission}
 		if err := client.Call(ctx, "Browser.setPermission", params, nil); err != nil {
-			return nil, commandError("connection_failed", "connection", fmt.Sprintf("set permission %s=%s for %s: %v", permission, setting, origin, err), ExitConnection, []string{"cdp protocol describe Browser.setPermission --json", "cdp permissions reset --json"})
+			return nil, commandError("connection_failed", "connection", fmt.Sprintf("set permission %s=%s for %s: %v", permission, setting, origin, err), ExitConnection, []string{"cdp protocol describe Browser.setPermission --json", reset})
 		}
 		rows = append(rows, map[string]any{
 			"name":    permission,
@@ -135,17 +126,55 @@ func (a *app) permissionsSetReport(ctx context.Context, action string, permissio
 	}
 	return map[string]any{
 		"ok": true,
-		"permissions": map[string]any{
-			"action":         action,
-			"origin":         origin,
-			"setting":        setting,
-			"permissions":    rows,
-			"browser_scoped": true,
-			"reset_command":  "cdp permissions reset --json",
-			"warnings":       permissionScopeWarnings(),
-		},
-		"next_commands": []string{"cdp permissions reset --json", "cdp protocol describe Browser.setPermission --json"},
+		"permissions": scope.report(map[string]any{
+			"action":        action,
+			"origin":        origin,
+			"setting":       setting,
+			"permissions":   rows,
+			"reset_command": reset,
+		}),
+		"next_commands": []string{reset, "cdp protocol describe Browser.setPermission --json"},
 	}, nil
+}
+
+type permissionScope string
+
+func permissionContext(cmd *cobra.Command) (permissionScope, error) {
+	flag := cmd.Flag("browser-context")
+	id := strings.TrimSpace(flag.Value.String())
+	if flag.Changed && id == "" {
+		return "", commandError("usage", "usage", "--browser-context requires a nonempty isolated context ID", ExitUsage, []string{"cdp permissions --help"})
+	}
+	return permissionScope(id), nil
+}
+
+func (scope permissionScope) params() map[string]any {
+	params := map[string]any{}
+	if scope != "" {
+		params["browserContextId"] = string(scope)
+	}
+	return params
+}
+
+func (scope permissionScope) flag() string {
+	if scope == "" {
+		return ""
+	}
+	return " --browser-context " + shellQuote(string(scope))
+}
+
+func (scope permissionScope) report(fields map[string]any) map[string]any {
+	fields["browser_scoped"] = scope == ""
+	if scope == "" {
+		fields["warnings"] = []string{
+			"permissions are browser/profile scoped; prefer --browser-mode headless for disposable automation",
+			"cdp permissions reset clears permission overrides for all origins in the selected browser runtime",
+		}
+	} else {
+		fields["browser_context_id"] = string(scope)
+		fields["warnings"] = []string{"cdp permissions reset clears permission overrides for all origins in the selected isolated context"}
+	}
+	return fields
 }
 
 func normalizePermissionOrigin(raw string) (string, error) {
@@ -186,11 +215,4 @@ func normalizePermissionNames(args []string) ([]string, error) {
 		return nil, commandError("usage", "usage", "at least one permission is required", ExitUsage, []string{"cdp permissions grant notifications --origin https://example.com --json"})
 	}
 	return permissions, nil
-}
-
-func permissionScopeWarnings() []string {
-	return []string{
-		"permissions are browser/profile scoped; prefer --browser-mode headless for disposable automation",
-		"cdp permissions reset clears permission overrides for all origins in the selected browser runtime",
-	}
 }

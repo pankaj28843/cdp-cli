@@ -2114,6 +2114,16 @@ isolated_page=$("${context_cdp[@]}" open "$app_url" --browser-context "$isolated
 "${context_cdp[@]}" protocol exec Target.getTargetInfo --params "$(jq -nc --arg target "$isolated_page" '{targetId:$target}')" \
   | jq -e --arg context "$isolated_context" '.result.targetInfo.browserContextId == $context' >/dev/null
 "${context_cdp[@]}" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$isolated_page" --timeout 10s >/dev/null
+permission_state='navigator.permissions.query({name:"notifications"}).then(permission => permission.state)'
+default_permission_before=$("${context_cdp[@]}" eval "$permission_state" --target "$collector_target_id" | jq -er '.result.value')
+isolated_permission_before=$("${context_cdp[@]}" eval "$permission_state" --target "$isolated_page" | jq -er '.result.value')
+"${context_cdp[@]}" permissions grant notifications --origin "$app_origin" --browser-context "$isolated_context" \
+  | jq -e --arg context "$isolated_context" '.ok and (.permissions.browser_scoped | not) and .permissions.browser_context_id == $context and (.permissions.reset_command | contains($context))' >/dev/null
+"${context_cdp[@]}" eval "$permission_state" --target "$isolated_page" | jq -e '.result.value == "granted"' >/dev/null
+"${context_cdp[@]}" eval "$permission_state" --target "$collector_target_id" | jq -e --arg expected "$default_permission_before" '.result.value == $expected' >/dev/null
+"${context_cdp[@]}" permissions reset --browser-context "$isolated_context" \
+  | jq -e --arg context "$isolated_context" '.ok and .permissions.browser_context_id == $context' >/dev/null
+"${context_cdp[@]}" eval "$permission_state" --target "$isolated_page" | jq -e --arg expected "$isolated_permission_before" '.result.value == $expected' >/dev/null
 "${context_cdp[@]}" storage set localStorage isolatedContextProbe owned --target "$isolated_page" | jq -e '.ok' >/dev/null
 "${context_cdp[@]}" eval 'localStorage.getItem("isolatedContextProbe") === null' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
 context_second_origin="${app_url/127.0.0.1/localhost}"

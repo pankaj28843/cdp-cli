@@ -89,6 +89,42 @@ func TestPermissionsSetJSON(t *testing.T) {
 	}
 }
 
+func TestPermissionsIsolatedContextJSON(t *testing.T) {
+	server := newFakeCDPServer(t, nil)
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	for _, args := range [][]string{
+		{"set", "notifications", "--origin", "https://example.test", "--setting", "denied"},
+		{"grant", "notifications", "--origin", "https://example.test"},
+		{"reset"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			command := append([]string{"permissions", "--browser-context", "context-1", "--json"}, args...)
+			if code := cli.Execute(context.Background(), command, &out, &errOut, cli.BuildInfo{}); code != cli.ExitOK {
+				t.Fatalf("permissions exit = %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
+			}
+			var result struct {
+				Permissions struct {
+					BrowserContextID string `json:"browser_context_id"`
+					BrowserScoped    bool   `json:"browser_scoped"`
+					ResetCommand     string `json:"reset_command"`
+				} `json:"permissions"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Permissions.BrowserContextID != "context-1" || result.Permissions.BrowserScoped {
+				t.Fatalf("unexpected permission scope: %s", out.String())
+			}
+			if args[0] != "reset" && !strings.Contains(result.Permissions.ResetCommand, "context-1") {
+				t.Fatalf("reset command lost the context: %s", out.String())
+			}
+		})
+	}
+}
+
 func TestPermissionsResetJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app", "attached": false},
