@@ -786,6 +786,8 @@ done
 "$binary" describe --command "storage restore" --json | jq -e '.ok and (.commands.examples | any(contains("--apply"))) and (.commands.flags | map(.name) | index("from")) and (.commands.flags | map(.name) | index("replace"))' >/dev/null
 "$binary" describe --command "storage indexeddb restore" --json | jq -e '.ok and (.commands.flags | map(.name) | index("from")) and (.commands.flags | map(.name) | index("replace"))' >/dev/null
 "$binary" storage indexeddb restore --help | grep -F -- "restore --target PAGE_ID --from records.local.json --apply" >/dev/null
+"$binary" storage export --help | grep -F -- '--indexeddb-limit' >/dev/null
+"$binary" storage import indexeddb --help | grep -F -- '--replace' >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
 "$binary" schema storage-diff --json \
   | jq -e '.ok == true and ([.schema.fields[] | select(.name == "target_index")] | length == 0)' >/dev/null

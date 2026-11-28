@@ -223,6 +223,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var indexedDBLimit int
 	cmd := &cobra.Command{
 		Use:     "snapshot",
+		Aliases: []string{"export"},
 		Short:   "Write a local forensic storage snapshot",
 		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json",
 		Args:    cobra.NoArgs,

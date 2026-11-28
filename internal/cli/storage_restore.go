@@ -16,9 +16,11 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	var targetID, path string
 	var apply, replace bool
 	cmd := &cobra.Command{
-		Use:   "restore <localStorage|sessionStorage>",
-		Short: "Preview or restore a local Web Storage snapshot into an exact target",
-		Args:  cobra.ExactArgs(1),
+		Use:     "restore <localStorage|sessionStorage>",
+		Aliases: []string{"import"},
+		Short:   "Preview or restore application storage into an exact page target",
+		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore indexeddb --target PAGE_ID --from snapshot.local.json --apply --json",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			backend, err := normalizeWebStorageBackend(args[0])
 			if err != nil {
@@ -26,11 +28,11 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			}
 			targetID = strings.TrimSpace(targetID)
 			if targetID == "" || path == "" {
-				return commandError("usage", "usage", "storage restore requires --from and an exact --target ID", ExitUsage, nil)
+				return commandError("usage", "usage", "storage restore requires --from and an exact --target ID", ExitUsage, []string{"cdp storage restore --help"})
 			}
 			origin, entries, err := readWebStorageRestore(path, backend)
 			if err != nil {
-				return commandError("invalid_storage_snapshot", "usage", err.Error(), ExitUsage, nil)
+				return commandError("invalid_storage_snapshot", "usage", err.Error(), ExitUsage, []string{"cdp storage snapshot --help"})
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -95,10 +97,10 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				"remove_candidates": result.RemoveCandidates,
 			}
 			if !result.OriginMatches {
-				return commandErrorWithData("storage_origin_mismatch", "check_failed", "page origin differs from the snapshot origin", ExitCheckFailed, nil, report)
+				return commandErrorWithData("storage_origin_mismatch", "check_failed", "Choose a destination page on "+origin+" and retry with its exact --target ID.", ExitCheckFailed, []string{"cdp pages --json"}, report)
 			}
 			if result.Failed {
-				return commandErrorWithData("storage_restore_failed", "check_failed", "browser rejected a Web Storage operation", ExitCheckFailed, nil, report)
+				return commandErrorWithData("storage_restore_failed", "check_failed", "Check the applied and removed counts before retrying. If the destination is out of quota, free space and retry with the same snapshot.", ExitCheckFailed, []string{"cdp storage list --help"}, report)
 			}
 			human := fmt.Sprintf("storage restore applied %d of %d entries", result.Applied, len(entries))
 			if replace {
@@ -111,6 +113,10 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp storage snapshot file")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "remove destination keys absent from the snapshot after captured writes succeed")
+	indexedDB := a.newStorageIndexedDBRestoreCommand()
+	indexedDB.Use = "indexeddb"
+	indexedDB.Example = "  cdp storage restore indexeddb --target PAGE_ID --from snapshot.local.json --apply --json"
+	cmd.AddCommand(indexedDB)
 	return cmd
 }
 
