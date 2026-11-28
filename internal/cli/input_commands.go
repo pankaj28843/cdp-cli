@@ -74,6 +74,7 @@ type fillResult struct {
 }
 
 type locatorActionOptions struct {
+	Position      int
 	By            string
 	Role          string
 	TestIDAttr    string
@@ -175,6 +176,8 @@ func (a *app) newClickCommand() *cobra.Command {
 	var titleContains string
 	var strategy, formTokenName string
 	var locatorOpts locatorActionOptions
+	var first bool
+	var nth int
 	var activate bool
 	var waitText string
 	var waitSelector string
@@ -311,6 +314,15 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 			if trial && strings.TrimSpace(diagnosticsOut) != "" {
 				return commandError("usage", "usage", "--trial returns actionability diagnostics inline; omit --diagnostics-out", ExitUsage, []string{"cdp click 'Search' --by role --role button --trial --json"})
+			}
+			if cmd.Flags().Changed("nth") {
+				if first || nth < 0 || nth >= locatorOpts.Limit {
+					return commandError("usage", "usage", "--nth must be nonnegative, below --locator-limit, and used without --first", ExitUsage, []string{"cdp click --help"})
+				}
+				locatorOpts.Position = nth + 1
+			}
+			if first {
+				locatorOpts.Position = 1
 			}
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
@@ -811,6 +823,8 @@ func (a *app) newClickCommand() *cobra.Command {
 	cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto uses a DOM click by default and browser mouse events for event waits. dom uses element.click(). raw-input sends browser mouse events")
 	cmd.Flags().StringVar(&formTokenName, "form-submit-token", "", "use browser mouse events after boolean-only same-origin POST preflight with the named hidden input")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	cmd.Flags().BoolVar(&first, "first", false, "explicitly select the first locator match")
+	cmd.Flags().IntVar(&nth, "nth", 0, "explicitly select a zero-based locator match")
 	cmd.Flags().BoolVar(&activate, "activate", false, "bring the target page to the foreground before clicking")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
 	cmd.Flags().StringVar(&waitSelector, "wait-selector", "", "verify by waiting until this CSS selector matches")
@@ -988,12 +1002,12 @@ func resolveActionSelector(ctx context.Context, session *cdp.PageSession, query 
 }
 
 func resolveActionSelectorInContext(ctx context.Context, session *cdp.PageSession, contextID int, query string, opts locatorActionOptions, action string) (string, *locatorFindResult, error) {
-	if opts.By == "css" {
+	if opts.By == "css" && opts.Position == 0 {
 		return query, nil, nil
 	}
 
 	var result locatorFindResult
-	if err := evaluateJSONValueInContext(ctx, session, contextID, locatorFindExpression(opts.By, query, opts.Role, opts.Exact, opts.IncludeHidden, opts.TestIDAttr, opts.Limit), "locator action", &result); err != nil {
+	if err := evaluateJSONValueInContext(ctx, session, contextID, locatorFindExpression(opts.By, query, opts.Role, opts.Exact, opts.IncludeHidden || opts.By == "css", opts.TestIDAttr, opts.Limit), "locator action", &result); err != nil {
 		return "", nil, err
 	}
 	if result.Error != nil {
@@ -1014,7 +1028,15 @@ func resolveActionSelectorInContext(ctx context.Context, session *cdp.PageSessio
 			locatorActionRemediations(action, query, opts),
 		)
 	}
-	if result.Count != 1 || len(result.Matches) != 1 {
+	if opts.Position > 0 {
+		if opts.Position > result.Count || opts.Position > len(result.Matches) {
+			return "", &result, commandError("locator_position_out_of_range", "usage",
+				fmt.Sprintf("%s locator %s %q matched %d elements, cannot select index %d", action, opts.By, query, result.Count, opts.Position-1),
+				ExitUsage, locatorActionRemediations(action, query, opts))
+		}
+		result.Matches = result.Matches[opts.Position-1 : opts.Position]
+		result.Returned = 1
+	} else if result.Count != 1 || len(result.Matches) != 1 {
 		return "", &result, commandError(
 			"ambiguous_locator",
 			"usage",

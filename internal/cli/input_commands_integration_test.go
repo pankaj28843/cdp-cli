@@ -979,6 +979,41 @@ func TestClickStillRejectsMultipleSemanticMatches(t *testing.T) {
 	}
 }
 
+func TestClickExplicitLocatorPosition(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "page-1", "type": "page", "url": "https://example.test/app"},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		index int
+	}{
+		{"first", []string{"--first"}, 0},
+		{"second", []string{"--nth", "1"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"click", "Duplicate menuitem", "--by", "role", "--role", "menuitem", "--exact", "--trial", "--json"}, tc.flags...)
+			var out, stderr bytes.Buffer
+			code := cli.Execute(context.Background(), args, &out, &stderr, cli.BuildInfo{})
+			if code != cli.ExitOK {
+				t.Fatalf("exit %d, stdout=%s stderr=%s", code, out.String(), stderr.String())
+			}
+			var got struct {
+				Locator struct {
+					Count   int
+					Matches []struct{ Index int }
+				}
+			}
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Locator.Count != 2 || len(got.Locator.Matches) != 1 || got.Locator.Matches[0].Index != tc.index {
+				t.Fatalf("expected selected index %d with two total matches, got %s (%v)", tc.index, out.String(), err)
+			}
+		})
+	}
+}
+
 func TestClickActionabilityFailureJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app", "attached": false},

@@ -106,7 +106,7 @@ func bindSemanticLocatorIdentity(
 	}
 	message := ""
 	if !passed {
-		message = "resolved node no longer matches the sole semantic locator result"
+		message = "resolved node no longer matches the selected locator result"
 	}
 	result.Checks["semantic_identity"] = actionabilityCheck{
 		Required: true,
@@ -140,7 +140,7 @@ func semanticLocatorNeedsIdentityBinding(locator *locatorFindResult) bool {
 		return false
 	}
 	match := locator.Matches[0]
-	return match.SelectorAmbiguous || strings.TrimSpace(match.SelectorHint) == ""
+	return locator.Count > 1 || match.SelectorAmbiguous || strings.TrimSpace(match.SelectorHint) == ""
 }
 
 func applyForceActionabilitySkips(result *actionabilityResult, action string) {

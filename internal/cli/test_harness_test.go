@@ -2902,6 +2902,9 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 			rect = map[string]any{"x": 10, "y": 20, "width": 300, "height": 40}
 			point = map[string]any{"x": 160, "y": 40, "hit_tag": "button", "hit_id": "submit", "hit_role": "button", "target_matches": true}
 		}
+		if selector == "main > div:nth-of-type(1)" || selector == "main > div:nth-of-type(2)" {
+			tag, role, name = "div", "menuitem", "Duplicate menuitem"
+		}
 		if selector == "main > div:nth-of-type(2) > div:nth-of-type(2)" {
 			tag = "div"
 			role = "menuitem"

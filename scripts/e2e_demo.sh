@@ -575,6 +575,19 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
   | jq -e '.ok == true and .locator.strict == true and .locator.matches[0].role == "button" and .locator.matches[0].name == "Click target" and .locator.matches[0].selector_hint == "button#action"' >/dev/null
 "$binary" locator find "#unnamed-password" --by css --include-hidden --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .locator.strict == true and (.locator.matches[0] | has("name") | not)' >/dev/null
+# Semantic and CSS positions select the requested DOM node.
+"$binary" eval 'const group = document.createElement("div"); group.id = "locator-position-demo"; for (let i = 0; i < 2; i++) { const button = document.createElement("button"); button.textContent = "Position demo"; button.onclick = () => group.dataset.selected = String(i); group.append(button); } document.body.prepend(group); true' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" click "Position demo" --by role --role button --exact --nth 2 --state-dir "$state_dir/cdp-state" --json >"$state_dir/locator-position-error.json" || test "$?" -eq 2
+jq -e '.ok == false and .code == "locator_position_out_of_range"' "$state_dir/locator-position-error.json" >/dev/null
+"$binary" eval 'document.querySelector("#locator-position-demo").hasAttribute("data-selected")' --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.result.value == false' >/dev/null
+"$binary" click "Position demo" --by role --role button --exact --first --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .click.clicked and .locator.count == 2 and .locator.returned == 1 and .locator.matches[0].index == 0' >/dev/null
+"$binary" assert attribute "#locator-position-demo" data-selected 0 --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" click "#locator-position-demo button" --nth 1 --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .click.clicked and .locator.count == 2 and .locator.matches[0].index == 1' >/dev/null
+"$binary" assert attribute "#locator-position-demo" data-selected 1 --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" eval 'document.querySelector("#locator-position-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" assert count "Click target" 1 --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.expected == 1 and .assertion.actual == 1 and .assertion.count == 1 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.count == 1 and .locator.strict == true' >/dev/null
 jq -e '.assertion == "count" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
