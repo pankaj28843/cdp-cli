@@ -522,6 +522,10 @@ jq -e '.code == "timeout" and .data.diff.reason == "different" and (.data.diff |
 jq -e '.wait.matched and .wait.url == .target.url and .wait.url == .wait.evidence.url and .wait.needle == .wait.evidence.needle' "$state_dir/url-redaction-wait.json" >/dev/null
 "$binary" wait load-state load --state-dir "$state_dir/cdp-state" --timeout 2s --json >"$state_dir/url-redaction-load-state.json"
 jq -e '.wait.matched and .wait.url == .target.url and (.wait.url | contains("view=demo"))' "$state_dir/url-redaction-load-state.json" >/dev/null
+url_status=0
+"$binary" wait url "$app_url?token=synthetic-url-mismatch" --mode exact --state-dir "$state_dir/cdp-state" --timeout 500ms --poll 100ms --json >"$state_dir/url-redaction-wait-timeout.json" || url_status=$?
+test "$url_status" -eq 5
+jq -e '.code == "timeout" and .data.wait.matched == false and .data.wait.condition == "exact" and (.data.wait.url | contains("view=demo")) and (.remediation_commands | index("cdp wait url --help")) != null' "$state_dir/url-redaction-wait-timeout.json" >/dev/null
 if rg -q 'synthetic-url-(secret|fragment|mismatch)' "$state_dir/url-redaction"*.json; then
   exit 1
 fi

@@ -2052,9 +2052,10 @@ func TestWaitTimeoutsFailClosedJSON(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"text", []string{"wait", "text", "Never Ready", "--timeout", "50ms", "--poll", "10ms", "--json"}},
-		{"selector", []string{"wait", "selector", "missing", "--timeout", "50ms", "--poll", "10ms", "--json"}},
-		{"eval", []string{"wait", "eval", "window.__never === true", "--timeout", "50ms", "--poll", "10ms", "--json"}},
+		{"text", []string{"wait", "text", "Never Ready", "--timeout", "250ms", "--poll", "10ms", "--json"}},
+		{"selector", []string{"wait", "selector", "missing", "--timeout", "250ms", "--poll", "10ms", "--json"}},
+		{"url", []string{"wait", "url", "Never Ready", "--timeout", "250ms", "--poll", "10ms", "--json"}},
+		{"eval", []string{"wait", "eval", "window.__never === true", "--timeout", "250ms", "--poll", "10ms", "--json"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2066,12 +2067,23 @@ func TestWaitTimeoutsFailClosedJSON(t *testing.T) {
 			var got struct {
 				OK   bool   `json:"ok"`
 				Code string `json:"code"`
+				Data struct {
+					Target struct{ ID string } `json:"target"`
+					Wait   struct {
+						Kind         string
+						Matched      bool
+						PollInterval string `json:"poll_interval"`
+					} `json:"wait"`
+				} `json:"data"`
 			}
 			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 				t.Fatalf("wait timeout output is invalid JSON: %v", err)
 			}
 			if got.OK || got.Code != "timeout" {
 				t.Fatalf("wait timeout output = %+v, want fail-closed timeout", got)
+			}
+			if got.Data.Target.ID != "page-1" || got.Data.Wait.Kind != tt.name || got.Data.Wait.Matched || got.Data.Wait.PollInterval != "10ms" {
+				t.Fatalf("wait timeout lacks last observation: %s", &out)
 			}
 		})
 	}

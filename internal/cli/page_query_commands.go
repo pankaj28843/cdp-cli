@@ -640,8 +640,7 @@ func (a *app) newWaitTextCommand() *cobra.Command {
 			}
 			defer session.Close(ctx)
 
-			start := time.Now()
-			result, err := waitForPageCondition(ctx, session, poll, func() (waitResult, error) {
+			result, err := waitForPageConditionReport(ctx, session, target, targetIndex, "text", poll, func() (waitResult, error) {
 				var result waitResult
 				err := evaluateJSONValue(ctx, session, waitTextExpression(args[0]), "wait text", &result)
 				return result, err
@@ -652,8 +651,6 @@ func (a *app) newWaitTextCommand() *cobra.Command {
 			if result.Error != nil {
 				return commandError("javascript_exception", "runtime", result.Error.Message, ExitCheckFailed, []string{"cdp wait text Ready --json"})
 			}
-			result.ElapsedMS = time.Since(start).Milliseconds()
-			result.PollInterval = poll.String()
 			redactActionURLs(&target.URL)
 			report := map[string]any{
 				"ok":     true,
@@ -712,8 +709,7 @@ func (a *app) newWaitURLCommand() *cobra.Command {
 			}
 			defer session.Close(ctx)
 
-			start := time.Now()
-			result, err := waitForPageCondition(ctx, session, poll, func() (waitResult, error) {
+			result, err := waitForPageConditionReport(ctx, session, target, targetIndex, "url", poll, func() (waitResult, error) {
 				var result waitResult
 				err := evaluateJSONValue(ctx, session, waitURLExpression(expected, mode == "contains"), "wait url", &result)
 				return result, err
@@ -724,8 +720,6 @@ func (a *app) newWaitURLCommand() *cobra.Command {
 			if result.Error != nil {
 				return commandError("javascript_exception", "runtime", result.Error.Message, ExitCheckFailed, []string{"cdp wait url /results --mode contains --json"})
 			}
-			result.ElapsedMS = time.Since(start).Milliseconds()
-			result.PollInterval = poll.String()
 			if strings.TrimSpace(result.URL) != "" {
 				target.URL = result.URL
 			}
@@ -781,8 +775,7 @@ func (a *app) newWaitSelectorCommand() *cobra.Command {
 			}
 			defer session.Close(ctx)
 
-			start := time.Now()
-			result, err := waitForPageCondition(ctx, session, poll, func() (waitResult, error) {
+			result, err := waitForPageConditionReport(ctx, session, target, targetIndex, "selector", poll, func() (waitResult, error) {
 				var result waitResult
 				err := evaluateJSONValue(ctx, session, waitSelectorExpression(args[0]), "wait selector", &result)
 				return result, err
@@ -793,8 +786,6 @@ func (a *app) newWaitSelectorCommand() *cobra.Command {
 			if result.Error != nil {
 				return invalidSelectorError(args[0], result.Error, "cdp wait selector main --json")
 			}
-			result.ElapsedMS = time.Since(start).Milliseconds()
-			result.PollInterval = poll.String()
 			redactActionURLs(&target.URL)
 			report := map[string]any{
 				"ok":     true,
@@ -1602,26 +1593,47 @@ func (r *waitResult) addEvidence() {
 	}
 }
 
+func waitForPageConditionReport(ctx context.Context, session *cdp.PageSession, target cdp.TargetInfo, targetIndex int, kind string, poll time.Duration, check func() (waitResult, error)) (waitResult, error) {
+	start := time.Now()
+	result, err := waitForPageCondition(ctx, session, poll, check)
+	result.ElapsedMS = time.Since(start).Milliseconds()
+	result.PollInterval = poll.String()
+	if err == nil || (exitCode(err) != ExitTimeout && !errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return result, err
+	}
+
+	result.Kind = kind
+	if kind == "url" {
+		result.redactURL()
+	}
+	redactActionURLs(&target.URL)
+	report := map[string]any{"ok": false, "target": pageRow(target), "wait": result}
+	addInputTargetIndexEvidence(report, targetIndex)
+	return result, commandErrorWithData("timeout", "timeout", fmt.Sprintf("wait %s condition not met for target %s before the command deadline", kind, session.TargetID), ExitTimeout, []string{"cdp wait " + kind + " --help", "cdp pages --json"}, report)
+}
+
 func waitForPageCondition(ctx context.Context, session *cdp.PageSession, poll time.Duration, check func() (waitResult, error)) (waitResult, error) {
+	var last waitResult
 	for {
 		result, err := check()
 		if err != nil {
-			return waitResult{}, err
+			return last, err
 		}
 		if result.Matched || result.Error != nil {
 			result.addEvidence()
 			return result, nil
 		}
+		last = result
 		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return waitResult{}, commandError(
+			return last, commandError(
 				"timeout",
 				"timeout",
 				fmt.Sprintf("wait condition not met for target %s: %v", session.TargetID, ctx.Err()),
 				ExitTimeout,
-				[]string{"cdp wait text <needle> --timeout 15s --json", "cdp wait selector <css> --timeout 15s --json"},
+				[]string{"cdp pages --json"},
 			)
 		case <-timer.C:
 		}
