@@ -83,23 +83,38 @@ func (r *Redactor) URL(rawURL, field string) string {
 	if err != nil {
 		return redactLocalPaths(rawURL)
 	}
-	query := parsed.Query()
+	if parsed.User != nil {
+		parsed.User = nil
+		r.record(joinField(field, "userinfo"))
+	}
+	parsed.RawQuery = r.urlParameters(parsed.RawQuery, field)
+	fragment := parsed.EscapedFragment()
+	if safe := r.urlParameters(fragment, joinField(field, "fragment")); safe != fragment {
+		parsed.Fragment, _ = url.PathUnescape(safe)
+		parsed.RawFragment = safe
+	}
+	serialized := parsed.String()
+	redacted := redactLocalPaths(serialized)
+	if redacted != serialized {
+		r.record(field)
+	}
+	return redacted
+}
+
+func (r *Redactor) urlParameters(raw, field string) string {
+	values, _ := url.ParseQuery(raw)
 	changed := false
-	for key := range query {
+	for key := range values {
 		if SensitiveName(key) {
-			query.Set(key, Redacted)
+			values.Set(key, Redacted)
 			changed = true
 			r.record(joinField(field, key))
 		}
 	}
 	if changed {
-		parsed.RawQuery = query.Encode()
+		return values.Encode()
 	}
-	redacted := redactLocalPaths(parsed.String())
-	if redacted != parsed.String() {
-		r.record(field)
-	}
-	return redacted
+	return raw
 }
 
 func (r *Redactor) BodyText(text, field string) string {
@@ -237,7 +252,7 @@ func SensitiveName(name string) bool {
 	if lower == "auth" || lower == "credential" || lower == "credentials" {
 		return true
 	}
-	for _, needle := range []string{"authorization", "cookie", "csrf", "xsrf", "token", "secret", "password", "session", "api-key", "apikey", "client-transaction-id"} {
+	for _, needle := range []string{"authorization", "cookie", "csrf", "xsrf", "token", "secret", "password", "session", "api-key", "api_key", "apikey", "client-transaction-id"} {
 		if strings.Contains(lower, needle) {
 			return true
 		}

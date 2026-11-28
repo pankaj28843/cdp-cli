@@ -82,3 +82,15 @@ func TestScanBytesFindsNeedlesAndReportsTruncation(t *testing.T) {
 		t.Fatalf("findings = %+v, want only in-window finding", result.Findings)
 	}
 }
+
+func TestRedactorURLCredentials(t *testing.T) {
+	const raw = "https://example-user:example-password@example.test/app?api_key=example-key#access_token=example-token&view=public"
+	const want = "https://example.test/app?api_key=%3Credacted%3E#access_token=%3Credacted%3E&view=public"
+	redactor := NewRedactor(ModeSafe)
+	if got := redactor.URL(raw, "url"); got != want {
+		t.Fatalf("safe URL = %q, want %q", got, want)
+	}
+	if got := NewRedactor(ModeNone).URL(raw, "url"); got != raw {
+		t.Fatalf("none URL = %q, want input preserved", got)
+	}
+}
