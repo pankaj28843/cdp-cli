@@ -12,12 +12,17 @@ import (
 )
 
 func (a *app) newWorkflowAgentChatGPTReconcileCleanupCommand() *cobra.Command {
-	var receiptPath, closePath, outputPath string
+	var receiptPath, closePath, imagePath, outputPath string
 	cmd := &cobra.Command{
-		Use:     "reconcile-cleanup",
-		Short:   "Reconcile a completed ChatGPT ask after verified exact-tab closure",
-		Example: "  cdp --browser-mode headed workflow agent chatgpt reconcile-cleanup --receipt ask.json --close-receipt close.json --out reconciled.json --json",
-		Args:    cobra.NoArgs,
+		Use:   "reconcile-cleanup",
+		Short: "Reconcile a completed ChatGPT ask after verified exact-tab closure",
+		Long: "Reconcile a completed ChatGPT ask after verified exact-tab closure. " +
+			"For an image ask, first export the original with conversations download-attachments --native-image --json " +
+			"and save that output in an owner-only file. Then close the original ask tab with page close --wait-gone, " +
+			"save its owner-only close receipt, and pass both receipts to this command.",
+		Example: "  cdp --browser-mode headed workflow agent chatgpt reconcile-cleanup --receipt ask.json --close-receipt close.json --out reconciled.json --json\n" +
+			"  cdp --browser-mode headed workflow agent chatgpt reconcile-cleanup --receipt ask.json --close-receipt close.json --image-receipt image.json --out reconciled.json --json",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := a.commandContext(cmd)
 			defer cancel()
@@ -43,7 +48,7 @@ func (a *app) newWorkflowAgentChatGPTReconcileCleanupCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			data, err := chatgpt.ReconcileCleanup(ctx, client, journal, receiptPath, closePath)
+			data, err := chatgpt.ReconcileCleanup(ctx, client, journal, receiptPath, closePath, imagePath)
 			if err != nil {
 				return err
 			}
@@ -62,6 +67,7 @@ func (a *app) newWorkflowAgentChatGPTReconcileCleanupCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&receiptPath, "receipt", "", "Owner-only original ask JSON receipt")
 	cmd.Flags().StringVar(&closePath, "close-receipt", "", "Owner-only page close JSON receipt for the exact target")
+	cmd.Flags().StringVar(&imagePath, "image-receipt", "", "Owner-only native image export JSON, required for image asks")
 	cmd.Flags().StringVar(&outputPath, "out", "", "New path for the owner-only reconciled ask receipt")
 	for _, flag := range []string{"receipt", "close-receipt", "out"} {
 		_ = cmd.MarkFlagRequired(flag)

@@ -752,14 +752,22 @@ func (l *Lease) BeginNextAction(ctx context.Context, actionName string) error {
 }
 
 func (l *Lease) MarkTerminal(ctx context.Context) error {
-	return l.markCompletion(ctx, PhaseTerminal)
+	return l.markCompletion(ctx, PhaseTerminal, "")
 }
 
 func (l *Lease) MarkIncomplete(ctx context.Context) error {
-	return l.markCompletion(ctx, PhaseIncomplete)
+	return l.markCompletion(ctx, PhaseIncomplete, "")
 }
 
-func (l *Lease) markCompletion(ctx context.Context, phase Phase) error {
+// MarkTerminalWithPostcondition records evidence for terminal read-only work.
+func (l *Lease) MarkTerminalWithPostcondition(ctx context.Context, proof string) error {
+	if proof == "" {
+		return fmt.Errorf("terminal postcondition proof is required")
+	}
+	return l.markCompletion(ctx, PhaseTerminal, proof)
+}
+
+func (l *Lease) markCompletion(ctx context.Context, phase Phase, proof string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch l.record.Phase {
@@ -773,6 +781,9 @@ func (l *Lease) markCompletion(ctx context.Context, phase Phase) error {
 	}
 	next := l.record
 	next.Phase = phase
+	if proof != "" {
+		next.Postcondition = proof
+	}
 	if err := l.engine.save(ctx, &next); err != nil {
 		return err
 	}

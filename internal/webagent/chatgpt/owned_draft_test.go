@@ -294,21 +294,21 @@ func TestReconcileCleanupRequiresExactAbsentTarget(t *testing.T) {
 	closeReceipt := `{"ok":true,"action":"closed","closed":true,"target_gone":true,"wait_gone":true,"target":{"id":"owned-target"}}`
 	proof := write("close.json", closeReceipt)
 	live := testsupport.NewBrowser("owned-target")
-	if _, err := ReconcileCleanup(ctx, live, journal, ask, proof); err == nil || journal.record.Phase != browserflow.PhaseTerminal {
+	if _, err := ReconcileCleanup(ctx, live, journal, ask, proof, ""); err == nil || journal.record.Phase != browserflow.PhaseTerminal {
 		t.Fatalf("live target was accepted: %v", err)
 	}
 
 	foreign := testsupport.NewBrowser("foreign-target")
 	wrong := write("wrong.json", strings.ReplaceAll(closeReceipt, "owned-target", "foreign-target"))
-	if _, err := ReconcileCleanup(ctx, foreign, journal, ask, wrong); err == nil || journal.record.Phase != browserflow.PhaseTerminal {
+	if _, err := ReconcileCleanup(ctx, foreign, journal, ask, wrong, ""); err == nil || journal.record.Phase != browserflow.PhaseTerminal {
 		t.Fatalf("foreign close receipt was accepted: %v", err)
 	}
 	journal.failClose = true
-	if data, err := ReconcileCleanup(ctx, foreign, journal, ask, proof); err == nil || data != nil || journal.record.Phase != browserflow.PhaseCleanupPending {
+	if data, err := ReconcileCleanup(ctx, foreign, journal, ask, proof, ""); err == nil || data != nil || journal.record.Phase != browserflow.PhaseCleanupPending {
 		t.Fatalf("closed receipt issued without durable cleanup: %v", err)
 	}
 	journal.failClose = false
-	data, err := ReconcileCleanup(ctx, foreign, journal, ask, proof)
+	data, err := ReconcileCleanup(ctx, foreign, journal, ask, proof, "")
 	if err != nil {
 		t.Fatal(err)
 	}

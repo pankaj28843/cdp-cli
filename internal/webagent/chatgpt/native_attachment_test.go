@@ -137,8 +137,38 @@ func testNativeImageRecovery(t *testing.T, mode string) {
 		data.Items[0].Source != nativeImageReadMode || len(data.Items[0].SHA256) != 64 {
 		t.Fatalf("native recovery result = %+v", result)
 	}
+	record, err := journal.Load(context.Background(), result.Evidence.RunID)
+	if err != nil || record.Postcondition != nativeImageRecoveryProof("conversation-safe", data.Items[0].SHA256) {
+		t.Fatalf("native recovery lacks durable private proof: %v", err)
+	}
+
 	_, _, _, _, _, _, targets := browser.Snapshot()
 	if len(targets) != 1 || targets["user-page"].TargetID != "user-page" {
 		t.Fatalf("remaining targets = %+v", targets)
 	}
+	if mode == "explicit" {
+		receipt, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receiptPath := filepath.Join(output, "receipt.json")
+		if err := os.WriteFile(receiptPath, receipt, 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		if err := verifyRecoveredImage(ctx, journal, "conversation-safe", receiptPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyRecoveredImage(ctx, journal, "different-conversation", receiptPath); err == nil {
+			t.Fatal("image proof accepted for a different conversation")
+		}
+		imagePath := filepath.Join(output, data.Items[0].FileName)
+		if err := os.WriteFile(imagePath, syntheticPNG(t, 5, 3), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyRecoveredImage(ctx, journal, "conversation-safe", receiptPath); err == nil {
+			t.Fatal("image proof accepted after exported bytes changed")
+		}
+	}
+
 }

@@ -157,7 +157,7 @@ func downloadNativeImage(ctx context.Context, config AttachmentBatchConfig, runI
 			if data.SucceededCount != 1 {
 				return fail("provider", "Native download bytes did not pass original image verification", data)
 			}
-			if err := lease.MarkTerminal(ctx); err != nil {
+			if err := lease.MarkTerminalWithPostcondition(ctx, nativeImageRecoveryProof(conversationID, data.Items[0].SHA256)); err != nil {
 				return fail("internal", "Could not persist native image recovery completion", data)
 			}
 			result := operationSuccess(runID, config.BuildCommit, webagent.OperationAttachmentsDownload,
@@ -166,6 +166,10 @@ func downloadNativeImage(ctx context.Context, config AttachmentBatchConfig, runI
 			return result
 		})
 	return sanitizeAttachmentTargetEvidence(result)
+}
+
+func nativeImageRecoveryProof(conversationID, imageSHA256 string) string {
+	return nativeImageReadMode + ":" + fingerprintPrompt(conversationID+"\x00"+imageSHA256)
 }
 
 func downloadNativeImagePayload(ctx context.Context, client EventClient, session *cdp.PageSession, conversationID string, maxBytes int64) (attachmentPayload, error) {

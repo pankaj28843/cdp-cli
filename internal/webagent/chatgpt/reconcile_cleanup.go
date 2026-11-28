@@ -2,9 +2,11 @@ package chatgpt
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 
 // ReconcileCleanup verifies an independently closed target and returns a new
 // receipt. The browser interaction is limited to listing targets.
-func ReconcileCleanup(ctx context.Context, client cdp.CommandClient, journal browserflow.Journal, askPath, closePath string) ([]byte, error) {
+func ReconcileCleanup(ctx context.Context, client cdp.CommandClient, journal browserflow.Journal, askPath, closePath, imagePath string) ([]byte, error) {
 	original, err := readOwnedAskReceipt(askPath)
 	if err != nil {
 		return nil, fmt.Errorf("read original ask receipt: %w", err)
@@ -32,9 +34,15 @@ func ReconcileCleanup(ctx context.Context, client cdp.CommandClient, journal bro
 		ask.Stage != webagent.StageObserveTerminal || ask.Conversation == nil ||
 		ask.Conversation.ID == "" || ask.Conversation.ID != record.ConversationID ||
 		ask.Cleanup.State != webagent.CleanupPending || ask.Cleanup.TargetClosed ||
-		ask.Evidence.Target.Closed || strings.TrimSpace(ask.Data.Text) == "" ||
-		ask.Data.OutputKind == "image" || isImageTool(ask.Data.Tool) {
-		return nil, errors.New("provide the original completed text ask receipt with pending cleanup and matching journal conversation")
+		ask.Evidence.Target.Closed {
+		return nil, errors.New("provide the original completed ask receipt with pending cleanup and matching journal conversation")
+	}
+	if ask.Data.OutputKind == "image" {
+		if err := verifyRecoveredImage(ctx, journal, record.ConversationID, imagePath); err != nil {
+			return nil, err
+		}
+	} else if isImageTool(ask.Data.Tool) || strings.TrimSpace(ask.Data.Text) == "" || imagePath != "" {
+		return nil, errors.New("provide completed text or an image ask with its native recovery receipt")
 	}
 	closed := record.Phase == browserflow.PhaseClosed && record.Cleanup == browserflow.CleanupClosed
 	if !closed && (record.Cleanup != browserflow.CleanupPending ||
@@ -102,4 +110,43 @@ func ReconcileCleanup(ctx context.Context, client cdp.CommandClient, journal bro
 	fields["cleanup"], _ = json.Marshal(ask.Cleanup)
 	fields["evidence"], _ = json.Marshal(ask.Evidence)
 	return json.MarshalIndent(fields, "", "  ")
+}
+
+// verifyRecoveredImage checks the published file against the private journal
+// binding for a successful native download from the exact ask conversation.
+func verifyRecoveredImage(ctx context.Context, journal browserflow.Journal, conversationID, receiptPath string) error {
+	contents, err := readOwnedAskReceipt(receiptPath)
+	if err != nil {
+		return errors.New("provide the owner-only native image export JSON with --image-receipt")
+	}
+	var receipt struct {
+		OK       bool                `json:"ok"`
+		Evidence webagent.Evidence   `json:"evidence"`
+		Data     AttachmentBatchData `json:"data"`
+	}
+	if err := json.Unmarshal(contents, &receipt); err != nil || !receipt.OK ||
+		receipt.Data.Status != attachmentBatchComplete || len(receipt.Data.Items) != 1 ||
+		receipt.Evidence.RunID == "" || !filepath.IsAbs(receipt.Data.ManifestPath) ||
+		filepath.Base(receipt.Data.ManifestPath) != attachmentManifestFileName {
+		return errors.New("provide a successful native image export receipt")
+	}
+	item := receipt.Data.Items[0]
+	if item.Status != attachmentItemSuccess || item.Source != nativeImageReadMode ||
+		!filepath.IsLocal(item.FileName) || filepath.Base(item.FileName) != item.FileName ||
+		item.FileName == attachmentManifestFileName {
+		return errors.New("native image export receipt does not identify one published original")
+	}
+	recovery, err := journal.Load(ctx, receipt.Evidence.RunID)
+	if err != nil || recovery.Provider != string(webagent.ProviderChatGPT) ||
+		recovery.Operation != string(webagent.OperationAttachmentsDownload) ||
+		recovery.Phase != browserflow.PhaseClosed || recovery.Cleanup != browserflow.CleanupClosed ||
+		recovery.Postcondition != nativeImageRecoveryProof(conversationID, item.SHA256) {
+		return errors.New("native image export does not match the private recovery journal and exact ask conversation")
+	}
+	image, err := readNativeImageFile(ctx, filepath.Join(filepath.Dir(receipt.Data.ManifestPath), item.FileName),
+		defaultAttachmentBatchLimits().MaxItemBytes)
+	if err != nil || int64(len(image.Content)) != item.Bytes || fmt.Sprintf("%x", sha256.Sum256(image.Content)) != item.SHA256 {
+		return errors.New("published original image is missing or differs from its verified export")
+	}
+	return nil
 }
