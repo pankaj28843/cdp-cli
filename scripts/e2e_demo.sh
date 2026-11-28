@@ -2035,6 +2035,27 @@ isolated_page=$("${context_cdp[@]}" open "$app_url" --browser-context "$isolated
 "${context_cdp[@]}" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$isolated_page" --timeout 10s >/dev/null
 "${context_cdp[@]}" storage set localStorage isolatedContextProbe owned --target "$isolated_page" | jq -e '.ok' >/dev/null
 "${context_cdp[@]}" eval 'localStorage.getItem("isolatedContextProbe") === null' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
+jq '.origins[0].indexedDB[0] |= (.name = "cdp-demo-restored" | .stores[0].records += [{keyEncoded: {n: 0}, valueEncoded: {b: false}}])' "$state_dir/playwright-idb.json" >"$state_dir/playwright-idb-import.json"
+idb_import=(storage indexeddb restore --target "$isolated_page" --from "$state_dir/playwright-idb-import.json" --playwright-database cdp-demo-restored)
+"${context_cdp[@]}" "${idb_import[@]}" | jq -e '.ok and .storage.dry_run and .storage.count > 1 and .storage.applied == 0' >/dev/null
+jq '.origins[0].indexedDB[0].stores[0].records |= . + [.[0]]' "$state_dir/playwright-idb-import.json" >"$state_dir/playwright-idb-duplicate.json"
+if "${context_cdp[@]}" "${idb_import[@]}" --from "$state_dir/playwright-idb-duplicate.json" --apply >"$state_dir/playwright-idb-rollback.json"; then
+  echo "Playwright import accepted duplicate primary keys" >&2
+  exit 1
+fi
+jq -e '.code == "playwright_indexeddb_aborted"' "$state_dir/playwright-idb-rollback.json" >/dev/null
+"${context_cdp[@]}" storage indexeddb list --target "$isolated_page" \
+  | jq -e 'all((.storage.databases // [])[]; .name != "cdp-demo-restored")' >/dev/null
+"${context_cdp[@]}" "${idb_import[@]}" --apply | jq -e '.ok and .storage.applied == .storage.count' >/dev/null
+"${context_cdp[@]}" storage indexeddb get cdp-demo-restored settings agent --target "$isolated_page" \
+  | jq -e '.ok and .storage.found and .storage.value == null' >/dev/null
+"${context_cdp[@]}" storage indexeddb get cdp-demo-restored settings 0 --key-json --target "$isolated_page" \
+  | jq -e '.ok and .storage.found and .storage.value == false' >/dev/null
+if "${context_cdp[@]}" "${idb_import[@]}" --apply >"$state_dir/playwright-idb-existing.json"; then
+  echo "Playwright import accepted an existing IndexedDB database" >&2
+  exit 1
+fi
+jq -e '.code == "playwright_indexeddb_exists"' "$state_dir/playwright-idb-existing.json" >/dev/null
 "${context_cdp[@]}" protocol exec Target.disposeBrowserContext --params "$(jq -nc --arg context "$isolated_context" '{browserContextId:$context}')" | jq -e '.ok' >/dev/null
 "${context_cdp[@]}" pages | jq -e --arg target "$isolated_page" --arg default "$collector_target_id" 'all(.pages[]; .id != $target) and any(.pages[]; .id == $default)' >/dev/null
 

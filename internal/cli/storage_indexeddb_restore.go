@@ -10,13 +10,13 @@ import (
 )
 
 func (a *app) newStorageIndexedDBRestoreCommand() *cobra.Command {
-	var targetID, path string
+	var targetID, path, playwrightDatabase string
 	var apply, replace bool
 	cmd := &cobra.Command{
 		Use:     "restore",
-		Short:   "Preview or restore an IndexedDB dump into an existing store",
+		Short:   "Preview or restore an IndexedDB dump or Playwright database",
 		Long:    "Restore a JSON-lossless IndexedDB dump into the named database and store on a matching origin. Apply merges records in one transaction. Replace clears the store in the same transaction and requires a complete dump.",
-		Example: "  cdp storage indexeddb restore --target PAGE_ID --from records.local.json --apply --json",
+		Example: "  cdp storage indexeddb restore --target PAGE_ID --from records.local.json --apply --json\n  cdp storage indexeddb restore --target PAGE_ID --from state.local.json --playwright-database app --apply --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetID = strings.TrimSpace(targetID)
@@ -26,6 +26,12 @@ func (a *app) newStorageIndexedDBRestoreCommand() *cobra.Command {
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return invalidIndexedDBDump(err)
+			}
+			if cmd.Flags().Changed("playwright-database") {
+				if replace {
+					return invalidIndexedDBDump(fmt.Errorf("Playwright restore creates a new database. Omit --replace and select a fresh destination context."))
+				}
+				return a.restorePlaywrightDatabase(cmd, targetID, data, playwrightDatabase, apply)
 			}
 			dump, err := decodeIndexedDBRestore(data, replace)
 			if err != nil {
@@ -55,6 +61,7 @@ func (a *app) newStorageIndexedDBRestoreCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "exact destination page target ID")
 	cmd.Flags().StringVar(&path, "from", "", "JSON artifact from storage indexeddb dump or a snapshot with IndexedDB records")
+	cmd.Flags().StringVar(&playwrightDatabase, "playwright-database", "", "create this database from the destination origin in a Playwright state file")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "replace the destination records using a complete dump")
 	return cmd
