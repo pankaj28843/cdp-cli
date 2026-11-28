@@ -12,6 +12,12 @@ const playwrightIndexedDBTypes = `
 `
 
 const playwrightIndexedDBEncode = `
+  const base64 = (buffer) => {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return btoa(binary);
+  };
   const encode = (root) => {
     const refs = new Map();
     const specialObjects = new Set();
@@ -37,18 +43,22 @@ const playwrightIndexedDBEncode = `
         specialObjects.add(value);
         return {r: {p: value.source, f: value.flags}};
       }
+      if (value instanceof ArrayBuffer && !value.resizable) {
+        specialObjects.add(value);
+        return {ab: {b: base64(value)}};
+      }
       for (const [kind, constructor] of Object.entries(typedArrays)) {
         if (!(value instanceof constructor)) continue;
-        if (value.byteOffset !== 0 || value.byteLength !== value.buffer.byteLength || specialObjects.has(value.buffer)) break;
+        if (value.byteOffset !== 0 || value.byteLength !== value.buffer.byteLength
+            || value.buffer.resizable || specialObjects.has(value.buffer)) break;
         specialObjects.add(value);
         specialObjects.add(value.buffer);
-        const bytes = new Uint8Array(value.buffer);
-        let binary = "";
-        for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-        return {ta: {k: kind, b: btoa(binary)}};
+        return {ta: {k: kind, b: base64(value.buffer)}};
       }
       const id = refs.size + 1;
       refs.set(value, id);
+      if (value instanceof Map) return {m: Array.from(value, ([k, v]) => ({k: visit(k), v: visit(v)})), id};
+      if (value instanceof Set) return {s: Array.from(value, visit), id};
       if (Array.isArray(value)) {
         const keys = Object.keys(value);
         if (keys.length === value.length && keys.every((key, i) => key === String(i))) {
@@ -64,6 +74,7 @@ const playwrightIndexedDBEncode = `
 `
 
 const playwrightIndexedDBDecode = `
+  const fromBase64 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer;
   const decodePlaywrightValue = (root) => {
     const refs = new Map();
     const visit = (item) => {
@@ -72,12 +83,16 @@ const playwrightIndexedDBDecode = `
       const tags = Object.keys(item);
       const tag = tags.find(key => key !== "id");
       const data = item[tag];
-      if ((tag === "a" || tag === "o") && tags.length === 2 && Array.isArray(data)
+      if (["a", "o", "m", "s"].includes(tag) && tags.length === 2 && Array.isArray(data)
           && Number.isSafeInteger(item.id) && !refs.has(item.id)) {
-        const result = tag === "a" ? [] : {};
+        const result = {a: () => [], o: () => ({}), m: () => new Map(), s: () => new Set()}[tag]();
         refs.set(item.id, result);
         if (tag === "a") {
           for (const value of data) result.push(visit(value));
+        } else if (tag === "m") {
+          for (const {k, v} of data) result.set(visit(k), visit(v));
+        } else if (tag === "s") {
+          for (const value of data) result.add(visit(value));
         } else {
           for (const {k, v} of data) {
             if (typeof k !== "string" || k === "__proto__" || Object.hasOwn(result, k)) throw new Error("invalid encoded property");
@@ -99,9 +114,9 @@ const playwrightIndexedDBDecode = `
       if (tag === "bi" && typeof data === "string" && /^-?\d+$/.test(data)) return BigInt(data);
       if (tag === "d" && typeof data === "string" && Number.isFinite(Date.parse(data))) return new Date(data);
       if (tag === "r" && typeof data?.p === "string" && typeof data.f === "string") return new RegExp(data.p, data.f);
+      if (tag === "ab" && typeof data?.b === "string") return fromBase64(data.b);
       if (tag === "ta" && typeof data?.b === "string" && Object.hasOwn(typedArrays, data.k)) {
-        const bytes = Uint8Array.from(atob(data.b), c => c.charCodeAt(0));
-        return new typedArrays[data.k](bytes.buffer);
+        return new typedArrays[data.k](fromBase64(data.b));
       }
       throw new Error("unsupported or invalid Playwright record encoding");
     };

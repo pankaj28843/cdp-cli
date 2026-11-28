@@ -2119,6 +2119,10 @@ context_second_page=$("${context_cdp[@]}" open "$context_second_origin" --browse
     const shared = {bytes: new Uint8Array([0, 255, 128]), bigint: 12345678901234567890n};
     const record = {left: shared, right: shared, pattern: /stored/gi, negativeZero: -0, missing: undefined};
     record.self = record;
+    record.map = new Map([[shared, record]]);
+    record.set = new Set([shared, record.map]);
+    record.set.add(record.set);
+    record.buffer = new Uint8Array([0, 255, 128]).buffer;
     request.result.createObjectStore("records").add(record, new Date("2025-01-01T00:00:00Z"));
   };
   request.onerror = () => reject(request.error);
@@ -2126,6 +2130,12 @@ context_second_page=$("${context_cdp[@]}" open "$context_second_origin" --browse
 })' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
 complex_idb=(storage export --format playwright --indexeddb-database cdp-complex --redact none)
 "${context_cdp[@]}" "${complex_idb[@]}" --target "$collector_target_id" --out "$state_dir/complex-idb.json" | jq -e '.ok' >/dev/null
+jq -e '
+  .origins[0].indexedDB[0].stores[0].records[0].valueEncoded.o
+  | any(.[]; .k == "map" and (.v.m | type) == "array")
+    and any(.[]; .k == "set" and (.v.s | type) == "array")
+    and any(.[]; .k == "buffer" and .v.ab.b == "AP+A")
+' "$state_dir/complex-idb.json" >/dev/null
 "${context_cdp[@]}" storage indexeddb restore --playwright-database cdp-complex --from "$state_dir/complex-idb.json" --target "$isolated_page" --apply \
   | jq -e '.ok and .storage.applied == 1' >/dev/null
 "${context_cdp[@]}" eval 'new Promise((resolve, reject) => {
@@ -2141,7 +2151,10 @@ complex_idb=(storage export --format playwright --indexeddb-database cdp-complex
       resolve(r === r?.self && r.left === r.right && r.left.bytes instanceof Uint8Array &&
         r.left.bytes[1] === 255 && r.left.bigint === 12345678901234567890n &&
         String(r.pattern) === "/stored/gi" && Object.is(r.negativeZero, -0) &&
-        Object.hasOwn(r, "missing") && r.missing === undefined);
+        Object.hasOwn(r, "missing") && r.missing === undefined &&
+        r.map instanceof Map && r.map.get(r.left) === r &&
+        r.set instanceof Set && r.set.size === 3 && r.set.has(r.set) && r.set.has(r.map) && r.set.has(r.left) &&
+        r.buffer instanceof ArrayBuffer && String(new Uint8Array(r.buffer)) === "0,255,128");
     };
   };
 })' --target "$isolated_page" | jq -e '.result.value == true' >/dev/null
