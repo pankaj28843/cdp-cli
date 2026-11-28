@@ -555,26 +555,34 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
   | jq -e '.ok == true and .locator.strict == true and .locator.matches[0].role == "button" and .locator.matches[0].name == "Click target" and .locator.matches[0].selector_hint == "button#action"' >/dev/null
 "$binary" locator find "#unnamed-password" --by css --include-hidden --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .locator.strict == true and (.locator.matches[0] | has("name") | not)' >/dev/null
-"$binary" assert count "Click target" 1 --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert count "Click target" 1 --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.expected == 1 and .assertion.actual == 1 and .assertion.count == 1 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.count == 1 and .locator.strict == true' >/dev/null
-"$binary" assert attribute "Click target" id action --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+jq -e '.assertion == "count" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+"$binary" assert attribute "Click target" id action --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.selector == "button#action" and .assertion.attribute == "id" and .assertion.attribute_present == true and .assertion.expected == "action" and .assertion.actual == "action" and .assertion.mode == "exact" and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action"' >/dev/null
-"$binary" assert class article card --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+jq -e '.assertion == "attribute" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+"$binary" assert class article card --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.selector == "article" and .assertion.class_name == "card" and .assertion.expected == "card" and .assertion.has_class == true and .assertion.matching_count == 1 and .assertion.count == 1 and (.assertion.items[0].class_list | index("card")) and .assertion.poll_interval == "100ms"' >/dev/null
+jq -e '.assertion == "class" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
 "$binary" wait locator "Agent input" --by label --strict --state-dir "$state_dir/cdp-state" --timeout 5s --json \
   | jq -e '.ok == true and .wait.kind == "locator" and .wait.matched == true and .wait.strict == true and .locator.strict == true and .wait.resolved_selector == "input#agent-input"' >/dev/null
 "$binary" fill "Agent input" "locator filled value" --by label --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .action == "filled" and .locator.strict == true and .resolved_selector == "input#agent-input" and .fill.selector == "input#agent-input" and .fill.value == "locator filled value" and .actionability.actionable == true and .actionability.checks.editable.passed == true' >/dev/null
-"$binary" assert value "Agent input" "locator filled value" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert value "Agent input" "locator filled value" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "input#agent-input" and .assertion.selector == "input#agent-input"' >/dev/null
-"$binary" assert focused "Agent input" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+jq -e '.assertion == "value" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+"$binary" assert focused "Agent input" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.focused == true and .assertion.focused_count == 1 and .assertion.active_selector == "input#agent-input" and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "input#agent-input" and .assertion.selector == "input#agent-input"' >/dev/null
-"$binary" assert css "Click target" background-color "rgb(20, 92, 160)" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+jq -e '.assertion == "focused" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+"$binary" assert css "Click target" background-color "rgb(20, 92, 160)" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.selector == "button#action" and .assertion.property == "background-color" and .assertion.expected == "rgb(20, 92, 160)" and .assertion.actual == "rgb(20, 92, 160)" and .assertion.mode == "exact" and .assertion.count == 1 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action"' >/dev/null
-"$binary" assert role "Click target" button --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+jq -e '.assertion == "css" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+"$binary" assert role "Click target" button --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.field == "role" and .assertion.expected == "button" and .assertion.actual == "button" and .assertion.count == 1 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action"' >/dev/null
-"$binary" assert name "Click target" "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+jq -e '.assertion == "role" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+"$binary" assert name "Click target" "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.field == "name" and .assertion.expected == "Click target" and .assertion.actual == "Click target" and .assertion.mode == "exact" and .assertion.count == 1 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action"' >/dev/null
+jq -e '.assertion == "name" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
 "$binary" fill "Agent input" "trial should not write" --by label --trial --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .action == "trial" and .fill.trial == true and .fill.filled == false and .locator.strict == true and .resolved_selector == "input#agent-input" and .actionability.trial == true and .actionability.actionable == true and .actionability.checks.visible.passed == true and .actionability.checks.enabled.passed == true and .actionability.checks.editable.passed == true' >/dev/null
 "$binary" assert value "Agent input" "locator filled value" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
@@ -626,8 +634,14 @@ jq -e '.assertion == "checked" and .matched and .checked_count == 1 and (has("se
   | jq -e '.ok == true and .action == "unchecked" and .uncheck.checked == false and .uncheck.desired_checked == false and .uncheck.previous_checked == true and .uncheck.changed == true and .locator.strict == true and .resolved_selector == "input#below-fold-checkbox" and .auto_scroll.before.in_viewport == false and .auto_scroll.after.in_viewport == true and .auto_scroll.changed == true and .actionability.actionable == true and .actionability.checks.receives_events.passed == true and .actionability.checks.enabled.passed == true' >/dev/null
 "$binary" eval 'window.scrollTo(0, 0)' --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true' >/dev/null
-"$binary" assert text "Click target" "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert text "Click target" "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.actual == "Click target"' >/dev/null
+jq -e '.assertion == "text" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+text_status=0
+"$binary" assert text "#action" "Absent synthetic text" --mode exact --timeout 500ms --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json >"$state_dir/text-result.json" || text_status=$?
+test "$text_status" -eq 5
+jq -e '.code == "timeout" and .data.artifact.type == "assert-text"' "$state_dir/text-result.json" >/dev/null
+jq -e '.assertion == "text" and (.matched | not) and .count == 1 and (.diff | has("expected_length") and (has("expected_snippet") or has("actual_snippet") | not))' "$state_dir/locator-evidence.json" >/dev/null
 "$binary" assert visible "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/visible-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.visible == true and .assertion.visible_count == 1' >/dev/null
 jq -e '.assertion == "visible" and .matched and .visible_count == 1 and (has("selector") or has("items") | not)' "$state_dir/visible-evidence.json" >/dev/null
@@ -825,8 +839,9 @@ printf 'synthetic upload\n' >"$upload_file"
   | jq -e '.ok == true and .action == "trial" and .scroll.trial == true and .scroll.scrolled == false and .scroll.changed == false and .scroll.before.in_viewport == false and .scroll.after.in_viewport == false and .locator.strict == true and .resolved_selector == "button#scroll-target" and .actionability.actionable == true and .actionability.required_checks == ["attached","stable"] and .actionability.checks.stable.passed == true and .actionability.checks.visible.required == false and .actionability.checks.in_viewport.required == false' >/dev/null
 "$binary" scroll "scroll-target" --by test-id --block center --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .action == "scrolled" and .scroll.scrolled == true and .scroll.changed == true and .scroll.before.in_viewport == false and .scroll.after.in_viewport == true and .scroll.block == "center" and .scroll.inline == "nearest" and .locator.strict == true and .resolved_selector == "button#scroll-target" and .actionability.actionable == true and .actionability.required_checks == ["attached","stable"]' >/dev/null
-"$binary" assert in-viewport "scroll-target" --by test-id --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert in-viewport "scroll-target" --by test-id --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.in_viewport == true and .assertion.in_viewport_count == 1 and .assertion.out_of_viewport_count == 0 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#scroll-target"' >/dev/null
+jq -e '.assertion == "in-viewport" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
 "$binary" frames --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and (.frames | length >= 1)' >/dev/null
 frame_state="$state_dir/cdp-state"

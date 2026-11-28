@@ -1915,6 +1915,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_value_result", Required: true, Description: "Selector, expected value, actual value, optional diff for failed string matches, match mode, pass/fail status, count, control metadata, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-text": {
@@ -1926,6 +1927,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_text_result", Required: true, Description: "Selector, expected text, actual visible text, optional diff for failed string matches, match mode, pass/fail status, count, selector error metadata, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-url": {
@@ -1956,6 +1958,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "assertion", Type: "assert_count_result", Required: true, Description: "Selector or locator query, expected count, actual count, optional diff for failed count matches, bounded item diagnostics, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Locator resolution details when --by is not css; multiple matches are allowed for count assertions."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-attribute": {
@@ -1967,6 +1970,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_attribute_result", Required: true, Description: "Selector, attribute name, attribute presence, expected value, actual value, optional diff for failed string matches, match mode, matched count, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-class": {
@@ -1978,6 +1982,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_class_result", Required: true, Description: "Selector, expected class token, has_class boolean, optional diff for failed state matches, matching/failing counts, bounded item class_list diagnostics, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-focused": {
@@ -1989,6 +1994,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_focused_result", Required: true, Description: "Selector, expected state, focused boolean, optional diff for failed state matches, focused count, active element metadata, bounded item diagnostics, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-css": {
@@ -2000,6 +2006,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_css_result", Required: true, Description: "Selector, CSS property, expected value, actual computed value, optional diff for failed string matches, match mode, matched count, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-role": {
@@ -2011,6 +2018,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_accessible_result", Required: true, Description: "Selector or locator query, field name, expected role, actual role, optional diff for failed string matches, match mode, matched count, bounded item diagnostics, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-name": {
@@ -2022,6 +2030,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_accessible_result", Required: true, Description: "Selector or locator query, field name, expected accessible name, actual accessible name, optional diff for failed string matches, match mode, matched count, bounded item diagnostics, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-aria-snapshot": {
@@ -2080,6 +2089,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "assertion", Type: "assert_viewport_result", Required: true, Description: "Selector, expected state, optional diff for failed state matches, pass/fail status, matched count, in-viewport/out-of-viewport counts, bounded item diagnostics, attempts, elapsed_ms, and poll_interval."},
 				{Name: "locator", Type: "locator_find_result", Required: false, Description: "Strict locator resolution details when --by is not css."},
 				{Name: "resolved_selector", Type: "string", Required: false, Description: "Unique CSS selector hint selected from the locator before asserting."},
+				{Name: "artifact", Type: "artifact", Required: false, Description: "Metadata-only JSON evidence file written with --out."},
 			},
 		},
 		"assert-hidden": {

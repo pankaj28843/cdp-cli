@@ -909,10 +909,11 @@ func addAssertionTargetIndexEvidence(report map[string]any, targetIndex int) {
 
 func (a *app) newAssertValueCommand() *cobra.Command {
 	var targetID, urlContains, titleContains, mode string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "value <selector-or-locator> <expected>", Short: "Assert a form control value by CSS selector or strict locator", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertValueCommand(cmd, args[0], args[1], mode, locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertValueCommand(cmd, args[0], args[1], mode, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -920,11 +921,13 @@ func (a *app) newAssertValueCommand() *cobra.Command {
 	cmd.Flags().StringVar(&mode, "mode", "exact", "match mode: exact, contains, or regex")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
 func (a *app) newAssertTextCommand() *cobra.Command {
 	var targetID, urlContains, titleContains, mode string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "text [selector-or-locator] <expected>", Short: "Assert visible text by body, CSS selector, or strict locator", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
@@ -937,7 +940,7 @@ func (a *app) newAssertTextCommand() *cobra.Command {
 			query = args[0]
 			expected = args[1]
 		}
-		return a.runAssertTextCommand(cmd, query, expected, mode, locatorOpts, len(args) == 2, targetID, urlContains, titleContains, poll)
+		return a.runAssertTextCommand(cmd, query, expected, mode, locatorOpts, len(args) == 2, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -945,6 +948,7 @@ func (a *app) newAssertTextCommand() *cobra.Command {
 	cmd.Flags().StringVar(&mode, "mode", "contains", "match mode: exact, contains, or regex")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
@@ -952,7 +956,7 @@ func locatorOptionsNeedQuery(opts locatorActionOptions) bool {
 	return opts.By != "css" || opts.Role != "" || opts.Exact || opts.IncludeHidden || opts.TestIDAttr != "data-testid" || opts.Limit != 20
 }
 
-func (a *app) runAssertValueCommand(cmd *cobra.Command, query, expected, mode string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertValueCommand(cmd *cobra.Command, query, expected, mode string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -983,8 +987,16 @@ func (a *app) runAssertValueCommand(cmd *cobra.Command, query, expected, mode st
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence("value", target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		addStringAssertionEvidence(evidence, got.Mode, got.Diff)
+		if writeErr := writeAssertionEvidence(outPath, "value", evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("value assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, valueAssertionRemediations(query, selector, locatorOpts), report)
 		}
 		return err
@@ -1088,7 +1100,7 @@ func valueAssertionPendingResult(query, expected, mode string, count, attempts i
 	}
 }
 
-func (a *app) runAssertTextCommand(cmd *cobra.Command, query, expected, mode string, locatorOpts locatorActionOptions, useLocatorQuery bool, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertTextCommand(cmd *cobra.Command, query, expected, mode string, locatorOpts locatorActionOptions, useLocatorQuery bool, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -1119,8 +1131,16 @@ func (a *app) runAssertTextCommand(cmd *cobra.Command, query, expected, mode str
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence("text", target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		addStringAssertionEvidence(evidence, got.Mode, got.Diff)
+		if writeErr := writeAssertionEvidence(outPath, "text", evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("text assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, textAssertionRemediations(query, selector, locatorOpts, useLocatorQuery), report)
 		}
 		return err
@@ -1261,13 +1281,9 @@ func (a *app) runAssertPageCommand(cmd *cobra.Command, field, expected, mode, ta
 	if outPath != "" && (err == nil || timedOut) {
 		evidence := map[string]any{
 			"assertion": field, "target_id": target.TargetID, "matched": got.Passed,
-			"mode": got.Mode, "attempts": got.Attempts, "elapsed_ms": got.ElapsedMS,
+			"attempts": got.Attempts, "elapsed_ms": got.ElapsedMS,
 		}
-		if got.Diff != nil {
-			diff := *got.Diff
-			diff.ExpectedSnippet, diff.ActualSnippet = "", ""
-			evidence["diff"] = diff
-		}
+		addStringAssertionEvidence(evidence, got.Mode, got.Diff)
 		if writeErr := writeAssertionEvidence(outPath, field, evidence, report); writeErr != nil {
 			return writeErr
 		}
@@ -1342,6 +1358,7 @@ func pageAssertionRemediations(field, expected, mode string) []string {
 
 func (a *app) newAssertCountCommand() *cobra.Command {
 	var targetID, urlContains, titleContains string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "count <selector-or-locator> <expected-count>", Short: "Assert an exact element count by CSS selector or locator", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
@@ -1349,25 +1366,27 @@ func (a *app) newAssertCountCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return a.runAssertCountCommand(cmd, args[0], expected, locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertCountCommand(cmd, args[0], expected, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
 func (a *app) newAssertAttributeCommand() *cobra.Command {
 	var targetID, urlContains, titleContains, mode string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "attribute <selector-or-locator> <attribute> <expected>", Short: "Assert a DOM attribute by CSS selector or strict locator", Args: cobra.ExactArgs(3), RunE: func(cmd *cobra.Command, args []string) error {
 		if !validLocatorAttributeName(args[1]) {
 			return commandError("usage", "usage", "<attribute> must be a simple attribute name", ExitUsage, []string{"cdp assert attribute button data-state ready --json"})
 		}
-		return a.runAssertAttributeCommand(cmd, args[0], args[1], args[2], mode, locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertAttributeCommand(cmd, args[0], args[1], args[2], mode, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -1375,11 +1394,13 @@ func (a *app) newAssertAttributeCommand() *cobra.Command {
 	cmd.Flags().StringVar(&mode, "mode", "exact", "match mode: exact, contains, or regex")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
 func (a *app) newAssertClassCommand() *cobra.Command {
 	var targetID, urlContains, titleContains string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "class <selector-or-locator> <class>", Short: "Assert an element has a class token by CSS selector or strict locator", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
@@ -1387,33 +1408,37 @@ func (a *app) newAssertClassCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return a.runAssertClassCommand(cmd, args[0], className, locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertClassCommand(cmd, args[0], className, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
 func (a *app) newAssertFocusedCommand() *cobra.Command {
 	var targetID, urlContains, titleContains string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "focused <selector-or-locator>", Short: "Assert an element has focus by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertFocusedCommand(cmd, args[0], locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertFocusedCommand(cmd, args[0], locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
 func (a *app) newAssertCSSCommand() *cobra.Command {
 	var targetID, urlContains, titleContains, mode string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "css <selector-or-locator> <property> <expected>", Short: "Assert a computed CSS property by CSS selector or strict locator", Args: cobra.ExactArgs(3), RunE: func(cmd *cobra.Command, args []string) error {
@@ -1421,7 +1446,7 @@ func (a *app) newAssertCSSCommand() *cobra.Command {
 		if !validCSSPropertyName(property) {
 			return commandError("usage", "usage", "<property> must be a simple CSS property name", ExitUsage, []string{"cdp assert css button background-color 'rgb(20, 92, 160)' --json"})
 		}
-		return a.runAssertCSSCommand(cmd, args[0], property, args[2], mode, locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertCSSCommand(cmd, args[0], property, args[2], mode, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -1429,11 +1454,13 @@ func (a *app) newAssertCSSCommand() *cobra.Command {
 	cmd.Flags().StringVar(&mode, "mode", "exact", "match mode: exact, contains, or regex")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
 func (a *app) newAssertRoleCommand() *cobra.Command {
 	var targetID, urlContains, titleContains, mode string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "role <selector-or-locator> <expected-role>", Short: "Assert an element accessible role by CSS selector or strict locator", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
@@ -1441,7 +1468,7 @@ func (a *app) newAssertRoleCommand() *cobra.Command {
 		if expected == "" {
 			return commandError("usage", "usage", "<expected-role> must not be empty", ExitUsage, []string{"cdp assert role button button --json"})
 		}
-		return a.runAssertAccessibleCommand(cmd, "role", args[0], expected, mode, locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertAccessibleCommand(cmd, "role", args[0], expected, mode, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -1449,11 +1476,13 @@ func (a *app) newAssertRoleCommand() *cobra.Command {
 	cmd.Flags().StringVar(&mode, "mode", "exact", "match mode: exact, contains, or regex")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
 func (a *app) newAssertNameCommand() *cobra.Command {
 	var targetID, urlContains, titleContains, mode string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "name <selector-or-locator> <expected-name>", Aliases: []string{"accessible-name"}, Short: "Assert an element accessible name by CSS selector or strict locator", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
@@ -1461,7 +1490,7 @@ func (a *app) newAssertNameCommand() *cobra.Command {
 		if expected == "" {
 			return commandError("usage", "usage", "<expected-name> must not be empty", ExitUsage, []string{"cdp assert name button Submit --json"})
 		}
-		return a.runAssertAccessibleCommand(cmd, "name", args[0], expected, mode, locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertAccessibleCommand(cmd, "name", args[0], expected, mode, locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
@@ -1469,6 +1498,7 @@ func (a *app) newAssertNameCommand() *cobra.Command {
 	cmd.Flags().StringVar(&mode, "mode", "exact", "match mode: exact, contains, or regex")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
@@ -1543,7 +1573,7 @@ func validCSSPropertyName(value string) bool {
 	return validLocatorAttributeName(value)
 }
 
-func (a *app) runAssertCountCommand(cmd *cobra.Command, query string, expected int, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertCountCommand(cmd *cobra.Command, query string, expected int, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -1571,8 +1601,16 @@ func (a *app) runAssertCountCommand(cmd *cobra.Command, query string, expected i
 	if locator != nil {
 		report["locator"] = locator
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence("count", target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		evidence["expected_count"], evidence["actual_count"] = got.Expected, got.Actual
+		if writeErr := writeAssertionEvidence(outPath, "count", evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("count assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, countAssertionRemediations(query, expected, locatorOpts), report)
 		}
 		return err
@@ -1683,7 +1721,7 @@ func locatorMatchID(selector string) string {
 	return id
 }
 
-func (a *app) runAssertAttributeCommand(cmd *cobra.Command, query, attribute, expected, mode string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertAttributeCommand(cmd *cobra.Command, query, attribute, expected, mode string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -1714,8 +1752,17 @@ func (a *app) runAssertAttributeCommand(cmd *cobra.Command, query, attribute, ex
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence("attribute", target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		addStringAssertionEvidence(evidence, got.Mode, got.Diff)
+		evidence["attribute_present"] = got.AttributePresent
+		if writeErr := writeAssertionEvidence(outPath, "attribute", evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("attribute assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, attributeAssertionRemediations(query, attribute, expected, mode, selector, locatorOpts), report)
 		}
 		return err
@@ -1731,7 +1778,7 @@ func normalizeAssertClassName(value string) (string, error) {
 	return className, nil
 }
 
-func (a *app) runAssertClassCommand(cmd *cobra.Command, query, className string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertClassCommand(cmd *cobra.Command, query, className string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -1762,8 +1809,16 @@ func (a *app) runAssertClassCommand(cmd *cobra.Command, query, className string,
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence("class", target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		evidence["matching_count"], evidence["failing_count"] = got.MatchingCount, got.FailingCount
+		if writeErr := writeAssertionEvidence(outPath, "class", evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("class assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, classAssertionRemediations(query, className, selector, locatorOpts), report)
 		}
 		return err
@@ -1966,7 +2021,7 @@ func attributeAssertionPendingResult(query, attribute, expected, mode string, co
 	}
 }
 
-func (a *app) runAssertFocusedCommand(cmd *cobra.Command, query string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertFocusedCommand(cmd *cobra.Command, query string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -1997,8 +2052,16 @@ func (a *app) runAssertFocusedCommand(cmd *cobra.Command, query string, locatorO
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence("focused", target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		evidence["focused_count"] = got.FocusedCount
+		if writeErr := writeAssertionEvidence(outPath, "focused", evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("focused assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, focusedAssertionRemediations(query, selector, locatorOpts), report)
 		}
 		return err
@@ -2083,7 +2146,7 @@ func focusedAssertionPendingResult(query string, count, attempts int, start time
 	}
 }
 
-func (a *app) runAssertCSSCommand(cmd *cobra.Command, query, property, expected, mode string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertCSSCommand(cmd *cobra.Command, query, property, expected, mode string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -2114,8 +2177,16 @@ func (a *app) runAssertCSSCommand(cmd *cobra.Command, query, property, expected,
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence("css", target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		addStringAssertionEvidence(evidence, got.Mode, got.Diff)
+		if writeErr := writeAssertionEvidence(outPath, "css", evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("CSS assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, cssAssertionRemediations(query, property, expected, mode, selector, locatorOpts), report)
 		}
 		return err
@@ -2213,7 +2284,7 @@ func cssAssertionPendingResult(query, property, expected, mode string, count, at
 	}
 }
 
-func (a *app) runAssertAccessibleCommand(cmd *cobra.Command, field, query, expected, mode string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertAccessibleCommand(cmd *cobra.Command, field, query, expected, mode string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -2244,8 +2315,16 @@ func (a *app) runAssertAccessibleCommand(cmd *cobra.Command, field, query, expec
 	if strings.TrimSpace(selector) != "" {
 		report["resolved_selector"] = selector
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence(field, target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		addStringAssertionEvidence(evidence, got.Mode, got.Diff)
+		if writeErr := writeAssertionEvidence(outPath, field, evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("accessible %s assertion for %q did not pass before timeout: %v", field, query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, accessibleAssertionRemediations(field, query, expected, mode, selector, locatorOpts), report)
 		}
 		return err
@@ -2428,6 +2507,32 @@ func ariaAssertionEvidence(targetID string, got assertAriaSnapshotResult) map[st
 	return evidence
 }
 
+func addAssertionEvidenceFlag(cmd *cobra.Command, outPath *string) {
+	cmd.Flags().StringVar(outPath, "out", "", "write metadata-only assertion evidence to a JSON file")
+}
+
+func assertionEvidence(field, targetID string, matched bool, count, attempts int, elapsedMS int64, pollInterval string) map[string]any {
+	return map[string]any{
+		"assertion": field, "target_id": targetID, "matched": matched, "count": count,
+		"attempts": attempts, "elapsed_ms": elapsedMS, "poll_interval": pollInterval,
+	}
+}
+
+func addStringAssertionEvidence(evidence map[string]any, mode string, diff *assertionStringDiff) {
+	switch mode {
+	case "exact", "contains", "regex":
+		evidence["mode"] = mode
+	default:
+		return
+	}
+	if diff != nil {
+		metadata := *diff
+		metadata.Mode = mode
+		metadata.ExpectedSnippet, metadata.ActualSnippet = "", ""
+		evidence["diff"] = metadata
+	}
+}
+
 func writeAssertionEvidence(outPath, field string, evidence, report map[string]any) error {
 	path := filepath.Clean(outPath)
 	data, err := json.Marshal(evidence)
@@ -2585,23 +2690,25 @@ func (a *app) newAssertWithEvidenceCommand(expected, short string, run func(*cob
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	cmd.Flags().StringVar(&outPath, "out", "", "write metadata-only assertion evidence to a JSON file")
+	addAssertionEvidenceFlag(cmd, &outPath)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	return cmd
 }
 
 func (a *app) newAssertInViewportCommand() *cobra.Command {
 	var targetID, urlContains, titleContains string
+	var outPath string
 	var poll time.Duration
 	var locatorOpts locatorActionOptions
 	cmd := &cobra.Command{Use: "in-viewport <selector-or-locator>", Short: "Assert an element intersects the viewport by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertViewportCommand(cmd, args[0], locatorOpts, targetID, urlContains, titleContains, poll)
+		return a.runAssertViewportCommand(cmd, args[0], locatorOpts, targetID, urlContains, titleContains, outPath, poll)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	addAssertionEvidenceFlag(cmd, &outPath)
 	return cmd
 }
 
@@ -3135,7 +3242,7 @@ func (a *app) runAssertVisibilityCommand(cmd *cobra.Command, query, expected str
 	return a.render(ctx, "assertion passed", report)
 }
 
-func (a *app) runAssertViewportCommand(cmd *cobra.Command, query string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertViewportCommand(cmd *cobra.Command, query string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -3166,8 +3273,16 @@ func (a *app) runAssertViewportCommand(cmd *cobra.Command, query string, locator
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := assertionEvidence("in-viewport", target.TargetID, got.Passed, got.Count, got.Attempts, got.ElapsedMS, got.PollInterval)
+		evidence["in_viewport_count"], evidence["out_of_viewport_count"] = got.InViewportCount, got.OutOfViewportCount
+		if writeErr := writeAssertionEvidence(outPath, "in-viewport", evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("in-viewport assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, viewportAssertionRemediations(query, selector, locatorOpts), report)
 		}
 		return err
