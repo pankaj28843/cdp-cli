@@ -225,13 +225,16 @@ func (a *app) newWorkflowAgentChatGPTConversationsCommand() *cobra.Command {
 
 func (a *app) newWorkflowAgentChatGPTConversationsDownloadAttachmentsCommand() *cobra.Command {
 	var outputDir string
+	var nativeImage bool
 	cmd := &cobra.Command{
 		Use:   "download-attachments CONVERSATION_ID",
 		Short: "Export every attachment from one terminal ChatGPT answer",
 		Long: "Read one exact hydrated terminal answer, resolve only admitted ChatGPT attachment sources, and export bounded original provider bytes plus a deterministic owner-only manifest. " +
-			"Existing paths are never overwritten; independent item failures produce an explicit partial batch.",
-		Example: "  cdp workflow agent chatgpt conversations download-attachments CONVERSATION_ID --output-dir ./designs --json",
-		Args:    cobra.ExactArgs(1),
+			"Existing paths are never overwritten; independent item failures produce an explicit partial batch. " +
+			"Use --native-image for an exact conversation with one terminal generated image when canonical attachment export cannot recover its original.",
+		Example: "  cdp workflow agent chatgpt conversations download-attachments CONVERSATION_ID --output-dir ./designs --json\n" +
+			"  cdp workflow agent chatgpt conversations download-attachments CONVERSATION_ID --native-image --output-dir ./original --json",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := a.commandContextWithDefault(cmd, 5*time.Minute)
 			defer cancel()
@@ -249,8 +252,9 @@ func (a *app) newWorkflowAgentChatGPTConversationsDownloadAttachmentsCommand() *
 			result := chatgpt.DownloadAttachments(
 				ctx,
 				chatgpt.AttachmentBatchConfig{
-					ReadConfig: readConfig,
-					OutputDir:  outputDir,
+					ReadConfig:  readConfig,
+					OutputDir:   outputDir,
+					NativeImage: nativeImage,
 				},
 				args[0],
 			)
@@ -262,6 +266,15 @@ func (a *app) newWorkflowAgentChatGPTConversationsDownloadAttachmentsCommand() *
 				data.ManifestPath != "" && result.OK {
 				human = data.ManifestPath
 			}
+			if !nativeImage && result.Error != nil {
+				switch result.Error.Code {
+				case "chatgpt_attachment_conversation_incomplete", "chatgpt_browser_fetch_failed":
+					const hint = "If this exact conversation has one terminal generated image, use --native-image with a fresh output directory to recover the original from the viewer."
+					result.Error.Message += " " + hint
+					human += "\n" + hint
+					result.NextCommands = append(result.NextCommands, "cdp workflow agent chatgpt conversations download-attachments --help")
+				}
+			}
 			return a.renderWebAgentResult(ctx, human, result)
 		},
 	}
@@ -271,6 +284,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsDownloadAttachmentsCommand() *
 		"",
 		"explicit local directory for attachments and the deterministic manifest",
 	)
+	cmd.Flags().BoolVar(&nativeImage, "native-image", false, "recover one terminal image through the headed ChatGPT viewer")
 	_ = cmd.MarkFlagRequired("output-dir")
 	return cmd
 }

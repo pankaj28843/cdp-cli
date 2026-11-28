@@ -231,7 +231,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "failed_count", Type: "integer", Required: true, Description: "Attachments or bounds represented by a stable per-item failure."},
 				{Name: "total_bytes", Type: "integer", Required: true, Description: "Total bytes of successfully published attachment files."},
 				{Name: "items", Type: "array<chatgpt_attachment_export_item>", Required: true, Description: "Deterministically ordered privacy-safe per-item outcomes."},
-				{Name: "read_mode", Type: "string", Required: false, Description: "Direct stable HTTP or exact headed browser-context fallback used for the batch."},
+				{Name: "read_mode", Type: "string", Required: false, Description: "Direct stable HTTP, exact headed browser-context fetch, or headed native viewer download."},
 			},
 		},
 		"chatgpt-attachment-manifest": {
@@ -244,7 +244,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "succeeded_count", Type: "integer", Required: true, Description: "Successful manifest item count."},
 				{Name: "failed_count", Type: "integer", Required: true, Description: "Failed manifest item count."},
 				{Name: "total_bytes", Type: "integer", Required: true, Description: "Total bytes of successful relative files."},
-				{Name: "items", Type: "array<chatgpt_attachment_export_item>", Required: true, Description: "Relative filenames, hashes, verified MIME/dimensions, or stable failure codes only."},
+				{Name: "items", Type: "array<chatgpt_attachment_export_item>", Required: true, Description: "Relative filenames, hashes, verified MIME/dimensions, native viewer provenance, or stable failure codes."},
 			},
 		},
 		"chatgpt-research-export": {

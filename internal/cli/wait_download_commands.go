@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -22,8 +21,6 @@ const (
 	downloadWaitKind               = "download"
 	downloadWaitCDPMethodWillBegin = "Browser.downloadWillBegin"
 	downloadWaitCDPMethodProgress  = "Browser.downloadProgress"
-	downloadFinalizeVisibilityWait = 500 * time.Millisecond
-	downloadFinalizeVisibilityPoll = 10 * time.Millisecond
 	downloadFilenameMaxBytes       = 255
 	downloadExtensionMaxBytes      = 32
 	downloadFilenameMaxCollisions  = 10_000
@@ -48,26 +45,13 @@ type downloadWaitOptions struct {
 	FinalizeSuggestedFilename bool
 }
 
-type downloadWaitEvent struct {
-	Kind              string  `json:"kind"`
-	GUID              string  `json:"guid"`
-	URL               string  `json:"url,omitempty"`
-	SuggestedFilename string  `json:"suggested_filename,omitempty"`
-	FrameID           string  `json:"frame_id,omitempty"`
-	State             string  `json:"state,omitempty"`
-	TotalBytes        float64 `json:"total_bytes,omitempty"`
-	ReceivedBytes     float64 `json:"received_bytes,omitempty"`
-	FilePath          string  `json:"file_path,omitempty"`
-	CDPMethod         string  `json:"cdp_method"`
-}
-
 type downloadWaitObservation struct {
 	Matched       bool
 	EventCount    int
 	ObservedCount int
-	Begin         *downloadWaitEvent
-	Progress      *downloadWaitEvent
-	LastEvent     *downloadWaitEvent
+	Begin         *cdp.BrowserDownloadEvent
+	Progress      *cdp.BrowserDownloadEvent
+	LastEvent     *cdp.BrowserDownloadEvent
 }
 
 func (a *app) newWaitDownloadCommand() *cobra.Command {
@@ -195,30 +179,12 @@ func (a *app) normalizeDownloadWaitOptions(opts *downloadWaitOptions) error {
 }
 
 func waitForDownloadEvent(ctx context.Context, client browserEventClient, opts downloadWaitOptions) (downloadWaitObservation, func(context.Context) error, error) {
-	teardown, err := setupDownloadWait(ctx, client, opts)
+	teardown, err := cdp.ArmBrowserDownload(ctx, client, opts.DownloadDir)
 	if err != nil {
 		return downloadWaitObservation{}, nil, err
 	}
 	observation, err := collectDownloadEvent(ctx, client, opts)
 	return observation, teardown, err
-}
-
-func setupDownloadWait(ctx context.Context, client browserEventClient, opts downloadWaitOptions) (func(context.Context) error, error) {
-	if _, err := client.DrainEvents(ctx); err != nil {
-		return nil, err
-	}
-	params := map[string]any{
-		"behavior":      "allowAndName",
-		"downloadPath":  opts.DownloadDir,
-		"eventsEnabled": true,
-	}
-	if err := client.Call(ctx, "Browser.setDownloadBehavior", params, nil); err != nil {
-		return nil, err
-	}
-	teardown := func(teardownCtx context.Context) error {
-		return client.Call(teardownCtx, "Browser.setDownloadBehavior", map[string]any{"behavior": "default", "eventsEnabled": false}, nil)
-	}
-	return teardown, nil
 }
 
 type clickDownloadWait struct {
@@ -233,7 +199,7 @@ func (w *clickDownloadWait) arm(ctx context.Context, client browserEventClient, 
 	connectionError := func(err error) error {
 		return commandError("connection_failed", "connection", fmt.Sprintf("click download wait target %s: %v", targetID, err), ExitConnection, []string{"cdp pages --json", "cdp doctor --json"})
 	}
-	teardown, err := setupDownloadWait(ctx, client, w.opts)
+	teardown, err := cdp.ArmBrowserDownload(ctx, client, w.opts.DownloadDir)
 	if err != nil {
 		return nil, connectionError(err)
 	}
@@ -257,7 +223,7 @@ func (w *clickDownloadWait) collect(ctx context.Context, client browserEventClie
 func collectDownloadEvent(ctx context.Context, client browserEventClient, opts downloadWaitOptions) (downloadWaitObservation, error) {
 	observation := downloadWaitObservation{}
 	observe := func(event cdp.Event) (bool, error) {
-		downloadEvent, ok := downloadWaitEventFromCDP(event)
+		downloadEvent, ok := cdp.ParseBrowserDownloadEvent(event)
 		if !ok {
 			return false, nil
 		}
@@ -314,7 +280,7 @@ func collectDownloadEvent(ctx context.Context, client browserEventClient, opts d
 	}
 }
 
-func finalizeCompletedDownload(ctx context.Context, opts downloadWaitOptions, begin, progress downloadWaitEvent) (string, error) {
+func finalizeCompletedDownload(ctx context.Context, opts downloadWaitOptions, begin, progress cdp.BrowserDownloadEvent) (string, error) {
 	if !opts.FinalizeSuggestedFilename || progress.State != "completed" {
 		return progress.FilePath, nil
 	}
@@ -328,9 +294,12 @@ func finalizeCompletedDownload(ctx context.Context, opts downloadWaitOptions, be
 	if filepath.Dir(sourcePath) != downloadDir {
 		return "", fmt.Errorf("%w: guid path escaped the download directory", errDownloadFinalization)
 	}
-	sourceInfo, err := waitForCompletedDownloadFile(ctx, sourcePath)
+	sourceInfo, err := cdp.WaitForCompletedDownloadFile(ctx, sourcePath)
 	if err != nil {
-		return "", err
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %v", errDownloadFinalization, err)
 	}
 
 	filename := sanitizeSuggestedDownloadFilename(begin.SuggestedFilename)
@@ -355,56 +324,6 @@ func finalizeCompletedDownload(ctx context.Context, opts downloadWaitOptions, be
 		return "", fmt.Errorf("%w: retained download changed before completion was reported", errDownloadFinalization)
 	}
 	return finalPath, nil
-}
-
-func waitForCompletedDownloadFile(ctx context.Context, sourcePath string) (os.FileInfo, error) {
-	deadline := time.NewTimer(downloadFinalizeVisibilityWait)
-	defer deadline.Stop()
-	poll := time.NewTicker(downloadFinalizeVisibilityPoll)
-	defer poll.Stop()
-
-	for {
-		info, visible, err := completedDownloadFileInfo(sourcePath)
-		if err != nil {
-			return nil, err
-		}
-		if visible {
-			return info, nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-deadline.C:
-			info, visible, err := completedDownloadFileInfo(sourcePath)
-			if err != nil {
-				return nil, err
-			}
-			if visible {
-				return info, nil
-			}
-			return nil, fmt.Errorf(
-				"%w: completed guid file did not become visible within %s",
-				errDownloadFinalization,
-				downloadFinalizeVisibilityWait,
-			)
-		case <-poll.C:
-		}
-	}
-}
-
-func completedDownloadFileInfo(sourcePath string) (os.FileInfo, bool, error) {
-	info, err := os.Lstat(sourcePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("%w: inspect guid file: %v", errDownloadFinalization, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("%w: guid path is not a regular file", errDownloadFinalization)
-	}
-	return info, true, nil
 }
 
 func plainDownloadFilename(name string) bool {
@@ -625,52 +544,7 @@ func removeRetainedDownloadCandidate(candidatePath string, expectedSource os.Fil
 	return nil
 }
 
-func downloadWaitEventFromCDP(event cdp.Event) (downloadWaitEvent, bool) {
-	switch event.Method {
-	case downloadWaitCDPMethodWillBegin:
-		var params struct {
-			FrameID           string `json:"frameId"`
-			GUID              string `json:"guid"`
-			URL               string `json:"url"`
-			SuggestedFilename string `json:"suggestedFilename"`
-		}
-		if err := json.Unmarshal(event.Params, &params); err != nil || params.GUID == "" {
-			return downloadWaitEvent{}, false
-		}
-		return downloadWaitEvent{
-			Kind:              "will-begin",
-			GUID:              params.GUID,
-			URL:               params.URL,
-			SuggestedFilename: params.SuggestedFilename,
-			FrameID:           params.FrameID,
-			CDPMethod:         event.Method,
-		}, true
-	case downloadWaitCDPMethodProgress:
-		var params struct {
-			GUID          string  `json:"guid"`
-			TotalBytes    float64 `json:"totalBytes"`
-			ReceivedBytes float64 `json:"receivedBytes"`
-			State         string  `json:"state"`
-			FilePath      string  `json:"filePath"`
-		}
-		if err := json.Unmarshal(event.Params, &params); err != nil || params.GUID == "" {
-			return downloadWaitEvent{}, false
-		}
-		return downloadWaitEvent{
-			Kind:          "progress",
-			GUID:          params.GUID,
-			State:         params.State,
-			TotalBytes:    params.TotalBytes,
-			ReceivedBytes: params.ReceivedBytes,
-			FilePath:      params.FilePath,
-			CDPMethod:     event.Method,
-		}, true
-	default:
-		return downloadWaitEvent{}, false
-	}
-}
-
-func downloadWaitMatches(event downloadWaitEvent, criteria downloadWaitCriteria) bool {
+func downloadWaitMatches(event cdp.BrowserDownloadEvent, criteria downloadWaitCriteria) bool {
 	if criteria.FrameID != "" && event.FrameID != criteria.FrameID {
 		return false
 	}
@@ -732,7 +606,7 @@ func downloadWaitReport(observation downloadWaitObservation, opts downloadWaitOp
 	return report
 }
 
-func downloadWaitSummary(begin downloadWaitEvent, progress *downloadWaitEvent, redactor *artifacts.Redactor) map[string]any {
+func downloadWaitSummary(begin cdp.BrowserDownloadEvent, progress *cdp.BrowserDownloadEvent, redactor *artifacts.Redactor) map[string]any {
 	begin = redactDownloadWaitEvent(begin, redactor, "download.url")
 	state := "started"
 	completed := false
@@ -762,7 +636,7 @@ func downloadWaitSummary(begin downloadWaitEvent, progress *downloadWaitEvent, r
 	}
 }
 
-func redactDownloadWaitEvent(event downloadWaitEvent, redactor *artifacts.Redactor, field string) downloadWaitEvent {
+func redactDownloadWaitEvent(event cdp.BrowserDownloadEvent, redactor *artifacts.Redactor, field string) cdp.BrowserDownloadEvent {
 	if event.URL != "" {
 		event.URL = redactor.URL(event.URL, field)
 	}
@@ -825,7 +699,7 @@ func downloadWaitRemediations(opts downloadWaitOptions) []string {
 	}
 }
 
-func downloadWaitNextCommands(begin *downloadWaitEvent, downloadDir string) []string {
+func downloadWaitNextCommands(begin *cdp.BrowserDownloadEvent, downloadDir string) []string {
 	if begin != nil {
 		return []string{
 			"ls -lah " + shellQuote(downloadDir),

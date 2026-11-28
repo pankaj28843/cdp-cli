@@ -1350,7 +1350,7 @@ func (a *app) googleDownload(ctx context.Context, session *cdp.PageSession, clic
 	if err := os.MkdirAll(opts.DownloadDir, 0o700); err != nil {
 		return "", nil, commandError("download_dir_unavailable", "io", fmt.Sprintf("create download directory: %v", err), ExitInternal, nil)
 	}
-	teardown, err := setupDownloadWait(ctx, eventClient, opts)
+	teardown, err := cdp.ArmBrowserDownload(ctx, eventClient, opts.DownloadDir)
 	if err != nil {
 		return "", nil, commandError("download_wait_setup_failed", "connection", fmt.Sprintf("enable Chrome download events: %v", err), ExitConnection, nil)
 	}

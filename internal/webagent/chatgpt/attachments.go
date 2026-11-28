@@ -54,6 +54,7 @@ type AttachmentExportItem struct {
 	Width     int    `json:"width,omitempty"`
 	Height    int    `json:"height,omitempty"`
 	ErrorCode string `json:"error_code,omitempty"`
+	Source    string `json:"source,omitempty"`
 }
 
 type AttachmentBatchData struct {
@@ -119,7 +120,8 @@ type attachmentResolverFunc func(
 
 type AttachmentBatchConfig struct {
 	ReadConfig
-	OutputDir string
+	OutputDir   string
+	NativeImage bool
 }
 
 func DownloadAttachments(
@@ -192,6 +194,9 @@ func DownloadAttachments(
 		)
 	}
 	config.OutputDir = resolvedOutputDir
+	if config.NativeImage {
+		return downloadNativeImage(ctx, config, runID, conversationID, initial)
+	}
 	directConfig := config.ReadConfig
 	directConfig.BrowserConfig = nil
 	directConfig.BrowserFallback = nil
@@ -821,6 +826,9 @@ func exportAttachmentCandidates(
 			continue
 		}
 		item.Status = attachmentItemSuccess
+		if candidate.Source == nativeImageReadMode {
+			item.Source = candidate.Source
+		}
 		item.Bytes = int64(len(verified.Content))
 		item.SHA256 = verified.SHA256
 		item.MIMEType = verified.MIMEType

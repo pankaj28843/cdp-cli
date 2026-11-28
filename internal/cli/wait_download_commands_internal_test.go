@@ -8,15 +8,17 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/pankaj28843/cdp-cli/internal/cdp"
 )
 
 func TestFinalizeCompletedDownloadRequiresVisibleGUIDFile(t *testing.T) {
 	downloadDir := t.TempDir()
-	begin := downloadWaitEvent{
+	begin := cdp.BrowserDownloadEvent{
 		GUID:              "missing-guid",
 		SuggestedFilename: "report.csv",
 	}
-	progress := downloadWaitEvent{
+	progress := cdp.BrowserDownloadEvent{
 		State:    "completed",
 		FilePath: filepath.Join(t.TempDir(), "reported-outside-download-dir.csv"),
 	}
@@ -40,11 +42,11 @@ func TestFinalizeCompletedDownloadRetriesDelayedGUIDVisibility(t *testing.T) {
 		writeResult <- os.WriteFile(sourcePath, []byte("completed bytes"), 0o600)
 	}()
 
-	begin := downloadWaitEvent{
+	begin := cdp.BrowserDownloadEvent{
 		GUID:              guid,
 		SuggestedFilename: "delayed-report.csv",
 	}
-	progress := downloadWaitEvent{State: "completed"}
+	progress := cdp.BrowserDownloadEvent{State: "completed"}
 	finalPath, err := finalizeCompletedDownload(context.Background(), explicitDownloadFinalizeOptions(downloadDir), begin, progress)
 	if writeErr := <-writeResult; writeErr != nil {
 		t.Fatalf("write delayed GUID fixture: %v", writeErr)
@@ -72,7 +74,7 @@ func TestFinalizeCompletedDownloadBoundsOverlongUnicodeFilename(t *testing.T) {
 		t.Fatalf("write GUID fixture: %v", err)
 	}
 
-	begin := downloadWaitEvent{
+	begin := cdp.BrowserDownloadEvent{
 		GUID:              guid,
 		SuggestedFilename: strings.Repeat("界", 100) + ".png",
 	}
@@ -80,7 +82,7 @@ func TestFinalizeCompletedDownloadBoundsOverlongUnicodeFilename(t *testing.T) {
 		context.Background(),
 		explicitDownloadFinalizeOptions(downloadDir),
 		begin,
-		downloadWaitEvent{State: "completed"},
+		cdp.BrowserDownloadEvent{State: "completed"},
 	)
 	if err != nil {
 		t.Fatalf("finalizeCompletedDownload() error = %v, want bounded Unicode filename", err)
