@@ -1444,6 +1444,15 @@ fi
   | jq -e '.ok == true and .storage.found == true and .storage.value.enabled == true' >/dev/null
 "$binary" storage indexeddb put cdp-demo-db settings agent null --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.created == true and .storage.value_source == "inline"' >/dev/null
+playwright_idb=(storage export --format playwright --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --indexeddb-database cdp-demo-db --json)
+if "$binary" "${playwright_idb[@]}" --indexeddb-limit 1 --out "$state_dir/truncated-idb.json" >"$state_dir/truncated-idb-result.json"; then
+  echo "Playwright export accepted a truncated IndexedDB store" >&2
+  exit 1
+fi
+test ! -e "$state_dir/truncated-idb.json"
+"$binary" "${playwright_idb[@]}" --out "$state_dir/playwright-idb.json" \
+  | jq -e '.ok and (has("snapshot") | not)' >/dev/null
+jq -e '.origins[0].indexedDB[0] | .name == "cdp-demo-db" and .version == 1 and any(.stores[]; .name == "settings" and any(.records[]; .key == "agent" and .valueEncoded.v == "null"))' "$state_dir/playwright-idb.json" >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --out "$state_dir/indexeddb-dump.local.json" --json >/dev/null
 jq -e '.ok and .storage.json_lossless == true and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' "$state_dir/indexeddb-dump.local.json" >/dev/null
 "$binary" storage export --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/indexeddb-snapshot.local.json" --json >/dev/null

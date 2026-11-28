@@ -248,18 +248,18 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				if !cmd.Flags().Changed("redact") || redact != "none" || strings.TrimSpace(outPath) == "" || strings.TrimSpace(targetID) == "" {
 					return commandError("usage", "usage", "Playwright export requires an exact --target ID, --redact none, and --out for the private state file.", ExitUsage, []string{"cdp storage export --help"})
 				}
-				if cmd.Flags().Changed("include") || database != "" || store != "" || cacheName != "" || cmd.Flags().Changed("indexeddb-limit") || cmd.Flags().Changed("cache-max-bytes") {
-					return commandError("usage", "usage", "Playwright export captures localStorage and URL-scoped cookies. Omit --include and IndexedDB or cache capture options.", ExitUsage, []string{"cdp storage export --help"})
+				if cmd.Flags().Changed("include") || store != "" || cacheName != "" || cmd.Flags().Changed("cache-max-bytes") {
+					return commandError("usage", "usage", "Playwright export accepts --indexeddb-database for a complete database. Omit --include, --indexeddb-store, and cache options.", ExitUsage, []string{"cdp storage export --help"})
 				}
 				includeSet = map[string]bool{"localStorage": true, "cookies": true}
 			default:
 				return commandError("usage", "usage", "Select --format cdp or --format playwright.", ExitUsage, []string{"cdp storage export --help"})
 			}
-			if (database == "") != (store == "") || (database != "" && redact != "none") {
+			if format == "cdp" && ((database == "") != (store == "") || (database != "" && redact != "none")) {
 				return commandError("usage", "usage", "Pass both --indexeddb-database and --indexeddb-store with --redact none to capture IndexedDB records.", ExitUsage, []string{"cdp storage snapshot --help"})
 			}
 			if indexedDBLimit < 1 || (cmd.Flags().Changed("indexeddb-limit") && database == "") {
-				return commandError("usage", "usage", "--indexeddb-limit must be positive and requires --indexeddb-database and --indexeddb-store.", ExitUsage, []string{"cdp storage snapshot --help"})
+				return commandError("usage", "usage", "--indexeddb-limit must be positive and requires an IndexedDB capture.", ExitUsage, []string{"cdp storage snapshot --help"})
 			}
 			if (cacheName != "" && redact != "none") || cacheBytes < 1 || cacheBytes > 8*1024*1024 || (cmd.Flags().Changed("cache-max-bytes") && cacheName == "") {
 				return commandError("usage", "usage", "Pass --cache-name with --redact none and set --cache-max-bytes between 1 and 8388608.", ExitUsage, []string{"cdp storage export --help"})
@@ -275,7 +275,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if database != "" {
+			if database != "" && format == "cdp" {
 				dump, err := runIndexedDBOperation(ctx, session, indexedDBDumpExpression(database, store, indexedDBDumpOptions{Limit: indexedDBLimit, Direction: "next"}))
 				if err != nil {
 					return err
@@ -323,6 +323,19 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				state, err := playwrightStorageState(snapshot, collectorErrors)
 				if err != nil {
 					return err
+				}
+				if database != "" {
+					var captured struct {
+						Origin   string
+						Database json.RawMessage
+					}
+					if err := evaluateJSONValueInContext(ctx, session, 0, playwrightIndexedDBExpression(database, indexedDBLimit), "Playwright IndexedDB export", &captured); err != nil {
+						return err
+					}
+					if captured.Origin != snapshot.Origin {
+						return commandError("storage_origin_mismatch", "check_failed", "Page origin changed during storage capture. Select the intended page and retry.", ExitCheckFailed, []string{"cdp pages --json"})
+					}
+					state["origins"].([]map[string]any)[0]["indexedDB"] = []json.RawMessage{captured.Database}
 				}
 				payload = state
 				artifactType = "playwright-storage-state"

@@ -684,20 +684,7 @@ type indexedDBDumpOptions struct {
 	ValuesOnly bool
 }
 
-func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) string {
-	return fmt.Sprintf(`(async () => {
-  "__cdp_cli_indexeddb_dump__";
-  %s
-  const databaseName = %s;
-  const storeName = %s;
-  const limit = %d;
-  const offset = %d;
-  const pageSize = %d;
-  const cursorToken = %s;
-  const direction = %s;
-  const keysOnly = %t;
-  const valuesOnly = %t;
-  // JSON cannot preserve structured-clone types, sparse arrays, or shared references.
+const indexedDBJSONLossless = `  // JSON cannot preserve structured-clone types, sparse arrays, or shared references.
   const isJSONLossless = (root) => {
     const seen = new WeakSet();
     const pending = [root];
@@ -717,7 +704,22 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
       for (const key of keys) pending.push(value[key]);
     }
     return true;
-  };
+  };`
+
+func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) string {
+	return fmt.Sprintf(`(async () => {
+  "__cdp_cli_indexeddb_dump__";
+  %s
+  const databaseName = %s;
+  const storeName = %s;
+  const limit = %d;
+  const offset = %d;
+  const pageSize = %d;
+  const cursorToken = %s;
+  const direction = %s;
+  const keysOnly = %t;
+  const valuesOnly = %t;
+  %s
   const encodeKey = (key) => {
     if (key instanceof Date) return {date: key.getTime()};
     if (key instanceof ArrayBuffer) return {bytes: Array.from(new Uint8Array(key))};
@@ -816,7 +818,7 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
   } finally {
     db.close();
   }
-})()`, indexedDBOperationHelpers(), jsStringLiteral(database), jsStringLiteral(store), opts.Limit, opts.Offset, opts.PageSize, jsStringLiteral(opts.Cursor), jsStringLiteral(opts.Direction), opts.KeysOnly, opts.ValuesOnly)
+})()`, indexedDBOperationHelpers(), jsStringLiteral(database), jsStringLiteral(store), opts.Limit, opts.Offset, opts.PageSize, jsStringLiteral(opts.Cursor), jsStringLiteral(opts.Direction), opts.KeysOnly, opts.ValuesOnly, indexedDBJSONLossless)
 }
 
 func indexedDBClearExpression(database, store string) string {
