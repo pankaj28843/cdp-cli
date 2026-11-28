@@ -259,7 +259,7 @@ func TestProtocolExecValidateEnforcesLiveSchemaBeforeExecution(t *testing.T) {
 		{name: "missing required parameter", args: []string{"Page.navigate", "--target", "page-1", "--params", `{}`, "--validate"}, wantExit: cli.ExitUsage, wantCode: "cdp_invalid_params", wantText: "url"},
 		{name: "target command in browser scope", args: []string{"Page.captureScreenshot", "--params", `{}`, "--validate"}, wantExit: cli.ExitUsage, wantCode: "cdp_invalid_scope", wantText: "target-scoped"},
 		{name: "browser command in target scope", args: []string{"Browser.getVersion", "--target", "page-1", "--params", `{}`, "--validate"}, wantExit: cli.ExitUsage, wantCode: "cdp_invalid_scope", wantText: "browser-scoped"},
-		{name: "unknown command", args: []string{"Page.notReal", "--target", "page-1", "--params", `{}`, "--validate"}, wantExit: cli.ExitUsage, wantCode: "unknown_protocol_entity", wantText: "Page.notReal"},
+		{name: "unknown command", args: []string{"Page.notReal", "--target", "page-1", "--params", `{}`, "--validate"}, wantExit: cli.ExitUsage, wantCode: "unknown_protocol_entity", wantText: `"Page.notReal" is absent from the selected protocol schema. No method was sent.`},
 		{name: "valid target command", args: []string{"Page.captureScreenshot", "--target", "page-1", "--params", `{"format":"png"}`, "--validate"}, wantExit: cli.ExitOK},
 		{name: "valid browser command", args: []string{"Browser.getVersion", "--params", `{}`, "--validate"}, wantExit: cli.ExitOK},
 		{name: "raw mode stays permissive", args: []string{"Page.captureScreenshot", "--target", "page-1", "--params", `{"unexpected":true}`}, wantExit: cli.ExitOK},

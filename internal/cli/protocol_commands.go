@@ -473,7 +473,9 @@ func (a *app) validateProtocolExecParams(ctx context.Context, method string, raw
 	}
 	desc, ok := cdp.DescribeEntity(protocol, method)
 	if !ok || desc.Kind != "command" {
-		return commandError("unknown_protocol_entity", "usage", fmt.Sprintf("unknown protocol command %q", method), ExitUsage, []string{"cdp protocol search <query> --kind command --json"})
+		return commandError("unknown_protocol_entity", "usage",
+			fmt.Sprintf("%q is absent from the selected protocol schema. No method was sent. Check the official schema with protocol describe --official. If you have confirmed the exact method, parameters, and scope for this browser, protocol exec can send it without --validate.", method),
+			ExitUsage, []string{"cdp protocol describe " + method + " --official --json", "cdp protocol exec --help"})
 	}
 	expectedScope := protocolCommandScope(desc.Domain)
 	if expectedScope != scope {
