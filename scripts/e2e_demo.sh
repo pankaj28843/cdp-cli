@@ -985,6 +985,16 @@ jq -e '.code == "stale_snapshot_reference"' "$state_dir/stale-frame-snapshot.jso
 frame_eval 'document.querySelector("#snapshot-frame-probe").remove(); true' | jq -e '.result.result.value' >/dev/null
 frame_field='(() => { const field = document.createElement("input"); field.id = "owned-fill"; field.setAttribute("aria-label", "Owned field"); field.value = "untouched"; field.oninput = () => field.dataset.filled = "yes"; document.body.prepend(field); return true; })()'
 "$binary" eval "$frame_field" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
+frame_eval "${frame_field/untouched/nested-only}" | jq -e '.result.result.value' >/dev/null
+"$binary" form values --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and any(.controls[]; .value == "nested-only") and all(.controls[]; .value != "untouched")' >/dev/null
+"$binary" form get '#owned-fill' --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .control.value == "nested-only"' >/dev/null
+if "$binary" form values --target "$collector_target_id" --frame "$nested_frame_id" --state-dir "$frame_state" --json >"$state_dir/foreign-frame-form.json"; then
+  exit 1
+fi
+jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/foreign-frame-form.json" >/dev/null
+frame_eval 'document.querySelector("#owned-fill").remove(); true' | jq -e '.result.result.value' >/dev/null
 if "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --timeout 3s --state-dir "$frame_state" --json >"$state_dir/frame-locator-timeout.json"; then
   exit 1
 fi

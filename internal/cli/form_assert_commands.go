@@ -780,32 +780,45 @@ func (a *app) newFormCommand() *cobra.Command {
 }
 
 func (a *app) newFormValuesCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
+	var targetID, urlContains, titleContains, frameID string
 	var includeHidden bool
-	cmd := &cobra.Command{Use: "values", Short: "List input, textarea, select, and contenteditable values", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "values", Short: "List input, textarea, select, and contenteditable values", Args: cobra.NoArgs, Example: "  cdp form values --target PAGE_ID --frame FRAME_ID --json", RunE: func(cmd *cobra.Command, args []string) error {
 		targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 		if err != nil {
 			return err
 		}
+		if frameID != "" && (targetID == "" || urlContains != "" || titleContains != "" || targetIndex != 0) {
+			return commandError("usage", "usage", "--frame requires an exact parent --target", ExitUsage, nil)
+		}
 		ctx, cancel := a.browserCommandContext(cmd)
 		defer cancel()
-		session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+		client, session, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 		if err != nil {
 			return err
 		}
 		defer session.Close(ctx)
 		var result formValuesResult
-		if err := evaluateJSONValue(ctx, session, formValuesExpression(includeHidden), "form values", &result); err != nil {
+		expression := formValuesExpression(includeHidden)
+		if frameID == "" {
+			err = evaluateJSONValue(ctx, session, expression, "form values", &result)
+		} else {
+			err = evaluateExactChildFrame(ctx, client, session, targetID, frameID, expression, "form values", &result)
+		}
+		if err != nil {
 			return err
 		}
 		if result.Error != nil {
 			return invalidSelectorError("form controls", result.Error, "cdp form values --json")
 		}
 		report := map[string]any{"ok": true, "target": pageRow(target), "form": result, "controls": result.Controls}
+		if frameID != "" {
+			report["frame_id"] = frameID
+		}
 		addInputTargetIndexEvidence(report, targetIndex)
 		return a.render(ctx, fmt.Sprintf("form\t%d controls", result.Count), report)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().BoolVar(&includeHidden, "include-hidden", false, "include hidden form controls such as UI-library measurement clones")
@@ -814,34 +827,51 @@ func (a *app) newFormValuesCommand() *cobra.Command {
 }
 
 func (a *app) newFormGetCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	cmd := &cobra.Command{Use: "get <selector>", Short: "Return one form control value by CSS selector", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var targetID, urlContains, titleContains, frameID string
+	cmd := &cobra.Command{Use: "get <selector>", Short: "Return one form control value by CSS selector", Args: cobra.ExactArgs(1), Example: "  cdp form get 'input[name=q]' --target PAGE_ID --frame FRAME_ID --json", RunE: func(cmd *cobra.Command, args []string) error {
 		targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 		if err != nil {
 			return err
 		}
+		if frameID != "" && (targetID == "" || urlContains != "" || titleContains != "" || targetIndex != 0) {
+			return commandError("usage", "usage", "--frame requires an exact parent --target", ExitUsage, nil)
+		}
 		ctx, cancel := a.browserCommandContext(cmd)
 		defer cancel()
-		session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+		client, session, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 		if err != nil {
 			return err
 		}
 		defer session.Close(ctx)
 		var result formGetResult
-		if err := evaluateJSONValue(ctx, session, formGetExpression(args[0]), "form get", &result); err != nil {
+		expression := formGetExpression(args[0])
+		if frameID == "" {
+			err = evaluateJSONValue(ctx, session, expression, "form get", &result)
+		} else {
+			err = evaluateExactChildFrame(ctx, client, session, targetID, frameID, expression, "form get", &result)
+		}
+		if err != nil {
 			return err
 		}
 		if result.Error != nil {
 			return invalidSelectorError(args[0], result.Error, "cdp form get 'input[name=q]' --json")
 		}
 		if result.Count == 0 {
-			return commandError("selector_not_found", "check_failed", fmt.Sprintf("selector %q matched no form controls", args[0]), ExitCheckFailed, []string{"cdp form values --json", "cdp dom query " + args[0] + " --json"})
+			next := []string{"cdp form values --json", "cdp dom query " + shellQuote(args[0]) + " --json"}
+			if frameID != "" {
+				next = []string{"cdp form values --target " + shellQuote(targetID) + " --frame " + shellQuote(frameID) + " --json"}
+			}
+			return commandError("selector_not_found", "check_failed", fmt.Sprintf("selector %q matched no form controls", args[0]), ExitCheckFailed, next)
 		}
 		report := map[string]any{"ok": true, "target": pageRow(target), "form": result, "control": result.Control}
+		if frameID != "" {
+			report["frame_id"] = frameID
+		}
 		addInputTargetIndexEvidence(report, targetIndex)
 		return a.render(ctx, result.Control.Value, report)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	addInputTargetIndexFlag(cmd)

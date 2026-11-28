@@ -401,6 +401,10 @@ grep -q -- '--provider gemini,grok' <<<"$aggregate_capabilities_help"
 "$binary" exit-codes --json | jq -e '.ok == true and (.exit_codes | map(.name) | index("not_implemented"))' >/dev/null
 "$binary" describe --command "click" --json | jq -e '.ok and any(.commands.flags[]; .name == "form-submit-token")' >/dev/null
 "$binary" schema workflow-action-capture --json | jq -e '.ok and any(.schema.fields[]; .name == "action_error")' >/dev/null
+for form_read in get values; do
+  "$binary" describe --command "form $form_read" --json | jq -e 'any(.commands.flags[]; .name == "frame")' >/dev/null
+  "$binary" schema "form-$form_read" --json | jq -e 'any(.schema.fields[]; .name == "frame_id" and .required == false)' >/dev/null
+done
 "$binary" schema error-envelope --json | jq -e '.ok == true and .schema.name == "error-envelope"' >/dev/null
 "$binary" schema events-stream --json | jq -e '.ok == true and .schema.name == "events-stream" and (.schema.description | contains("validated target-domain enablement")) and (.schema.description | contains("exact-session dequeue")) and (.schema.fields | map(.name) | index("event")) and (.schema.fields | map(.name) | index("foreign_events_dropped")) and (.schema.fields[] | select(.name == "stream").description | contains("liveness")) and (.schema.fields[] | select(.name == "liveness").description | contains("runtime-registration"))' >/dev/null
 "$binary" schema browser-window-marker --json | jq -e '.ok == true and .schema.name == "browser-window-marker" and (.schema.fields | map(.name) | index("marker"))' >/dev/null
