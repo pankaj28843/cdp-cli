@@ -88,8 +88,8 @@ type indexedDBOperationResult struct {
 }
 
 type indexedDBRecord struct {
-	Key   any `json:"key,omitempty"`
-	Value any `json:"value,omitempty"`
+	Key   json.RawMessage `json:"key,omitempty"`
+	Value json.RawMessage `json:"value,omitempty"`
 }
 
 type indexedDBDatabase struct {

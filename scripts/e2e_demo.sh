@@ -1371,8 +1371,10 @@ jq -e '.code == "invalid_storage_snapshot"' "$state_dir/storage-restore-rejected
   | jq -e '.ok == true and (.storage.databases[] | select(.name == "cdp-demo-db" and (.stores[] | select(.name == "settings" and .count >= 1))))' >/dev/null
 "$binary" storage indexeddb get cdp-demo-db settings feature --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.found == true and .storage.value.enabled == true' >/dev/null
-"$binary" storage indexeddb put cdp-demo-db settings agent '{"from":"cdp"}' --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
+"$binary" storage indexeddb put cdp-demo-db settings agent null --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.created == true and .storage.value_source == "inline"' >/dev/null
+"$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --out "$state_dir/indexeddb-dump.local.json" --json >/dev/null
+jq -e '.ok and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' "$state_dir/indexeddb-dump.local.json" >/dev/null
 "$binary" storage indexeddb delete cdp-demo-db settings agent --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.deleted == true' >/dev/null
 "$binary" storage indexeddb clear cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

@@ -4170,7 +4170,7 @@ func fakeRuntimeEvaluateResult(params json.RawMessage, sessionID string, serpBlo
 					"direction":   "next",
 					"records": []map[string]any{
 						{"key": "feature", "value": map[string]any{"enabled": true, "source": "demo"}},
-						{"key": "agent", "value": map[string]any{"from": "cdp"}},
+						{"key": "agent", "value": nil},
 					},
 				},
 			},

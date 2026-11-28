@@ -239,8 +239,8 @@ func TestStorageIndexedDBDumpJSON(t *testing.T) {
 			HasMore    bool   `json:"has_more"`
 			NextCursor string `json:"next_cursor"`
 			Records    []struct {
-				Key   string         `json:"key"`
-				Value map[string]any `json:"value"`
+				Key   string          `json:"key"`
+				Value json.RawMessage `json:"value"`
 			} `json:"records"`
 		} `json:"storage"`
 		Artifact struct {
@@ -253,8 +253,22 @@ func TestStorageIndexedDBDumpJSON(t *testing.T) {
 	if !got.OK || got.Storage.Operation != "dump" || got.Storage.Database != "cdp-demo-db" || got.Storage.Store != "settings" || got.Storage.Count != 2 || got.Storage.Limit != 2 || got.Storage.PageSize != 2 || !got.Storage.HasMore || got.Storage.NextCursor == "" || got.Artifact.Path != outPath {
 		t.Fatalf("indexeddb dump = %+v, want paginated dump artifact", got)
 	}
-	if len(got.Storage.Records) != 2 || got.Storage.Records[0].Key != "feature" || got.Storage.Records[0].Value["enabled"] != true {
+	if len(got.Storage.Records) != 2 || got.Storage.Records[0].Key != "feature" {
 		t.Fatalf("indexeddb dump records = %+v, want keys and values", got.Storage.Records)
+	}
+	var first struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.Unmarshal(got.Storage.Records[0].Value, &first); err != nil || !first.Enabled {
+		t.Fatalf("dump lost the first record's value: %v", err)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Storage.Records = nil
+	if err := json.Unmarshal(data, &got); err != nil || len(got.Storage.Records) != 2 || string(got.Storage.Records[1].Value) != "null" {
+		t.Fatalf("dump artifact should preserve explicit null: %v, %+v", err, got.Storage.Records)
 	}
 }
 
