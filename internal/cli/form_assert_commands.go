@@ -573,6 +573,13 @@ func stateAssertionDiff(expected, actual string, count, matchingCount int) *asse
 	}
 }
 
+func observedAssertionState(diff *assertionStateDiff, observed string) string {
+	if diff != nil {
+		return diff.Actual
+	}
+	return observed
+}
+
 func pendingStateActual(count int) string {
 	if count == 0 {
 		return "absent"
@@ -886,10 +893,11 @@ func assertionTargetIndex(cmd *cobra.Command, targetID, urlContains, titleContai
 	return targetIndex, nil
 }
 
-func assertionReport(target cdp.TargetInfo, targetIndex int, matched bool, start time.Time, result any) map[string]any {
+func assertionReport(target cdp.TargetInfo, targetIndex int, matched bool, start time.Time, result, expected, actual, diff any) map[string]any {
 	report := map[string]any{
 		"ok": matched, "matched": matched, "target": pageRow(target),
 		"elapsed_ms": time.Since(start).Milliseconds(), "assertion": result,
+		"expected": expected, "actual": actual, "diff": diff,
 	}
 	if targetIndex > 0 {
 		report["target_index"] = targetIndex
@@ -969,7 +977,7 @@ func (a *app) runAssertValueCommand(cmd *cobra.Command, query, expected, mode st
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForValueAssertion(assertionCtx, session, query, expected, mode, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -1113,7 +1121,7 @@ func (a *app) runAssertTextCommand(cmd *cobra.Command, query, expected, mode str
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForTextAssertion(assertionCtx, session, query, expected, mode, locatorOpts, useLocatorQuery, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -1265,7 +1273,7 @@ func (a *app) runAssertPageCommand(cmd *cobra.Command, field, expected, mode, ta
 	start := time.Now()
 	got, err := waitForPageAssertion(assertionCtx, session, field, expected, mode, poll, start)
 	finalTarget := targetWithPageAssertion(target, got)
-	report := assertionReport(finalTarget, targetIndex, got.Passed, start, got)
+	report := assertionReport(finalTarget, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
 	if outPath != "" && (err == nil || timedOut) {
 		evidence := map[string]any{
@@ -1586,7 +1594,7 @@ func (a *app) runAssertCountCommand(cmd *cobra.Command, query string, expected i
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, err := waitForCountAssertion(assertionCtx, session, query, expected, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 	}
@@ -1733,7 +1741,7 @@ func (a *app) runAssertAttributeCommand(cmd *cobra.Command, query, attribute, ex
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForAttributeAssertion(assertionCtx, session, query, attribute, expected, mode, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -1789,7 +1797,7 @@ func (a *app) runAssertClassCommand(cmd *cobra.Command, query, className string,
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForClassAssertion(assertionCtx, session, query, className, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, "has_class", observedAssertionState(got.Diff, classActualState(got)), got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -1986,11 +1994,14 @@ func classAssertionPendingResult(query, className string, count, attempts int, s
 }
 
 func classAssertionDiff(got assertClassResult) *assertionStateDiff {
-	actual := "missing_class"
-	if got.MatchingCount > 0 {
-		actual = "has_class"
+	return stateAssertionDiff("has_class", classActualState(got), got.Count, got.MatchingCount)
+}
+
+func classActualState(got assertClassResult) string {
+	if got.HasClass {
+		return "has_class"
 	}
-	return stateAssertionDiff("has_class", actual, got.Count, got.MatchingCount)
+	return "missing_class"
 }
 
 func attributeAssertionPendingResult(query, attribute, expected, mode string, count, attempts int, start time.Time, poll time.Duration) assertAttributeResult {
@@ -2032,7 +2043,7 @@ func (a *app) runAssertFocusedCommand(cmd *cobra.Command, query string, locatorO
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForFocusedAssertion(assertionCtx, session, query, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, observedAssertionState(got.Diff, focusedActualState(got)), got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -2156,7 +2167,7 @@ func (a *app) runAssertCSSCommand(cmd *cobra.Command, query, property, expected,
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForCSSAssertion(assertionCtx, session, query, property, expected, mode, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -2294,7 +2305,7 @@ func (a *app) runAssertAccessibleCommand(cmd *cobra.Command, field, query, expec
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForAccessibleAssertion(assertionCtx, session, field, query, expected, mode, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	if locator != nil && locatorOpts.By != "css" {
 		report["locator"] = locator
 	}
@@ -2461,7 +2472,7 @@ func (a *app) runAssertAriaSnapshotCommand(cmd *cobra.Command, expected, mode, t
 	got, err := waitForAriaSnapshotAssertion(assertionCtx, session, expected, normalizedMode, selector, depth, limit, includeIgnored, poll, start)
 	got.Snapshot.URL = target.URL
 	got.Snapshot.Title = target.Title
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	report["snapshot"] = got.Snapshot
 	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
 	if outPath != "" && (err == nil || timedOut) {
@@ -2721,7 +2732,7 @@ func (a *app) runAssertCheckedCommand(cmd *cobra.Command, query, expected string
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForCheckedAssertion(assertionCtx, session, query, expected, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, observedAssertionState(got.Diff, checkedActualState(got)), got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -2869,7 +2880,7 @@ func (a *app) runAssertEditableCommand(cmd *cobra.Command, query, expected strin
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForEditableAssertion(assertionCtx, session, query, expected, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, observedAssertionState(got.Diff, editableActualState(got)), got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -3004,7 +3015,7 @@ func (a *app) runAssertEnabledCommand(cmd *cobra.Command, query, expected string
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForEnabledAssertion(assertionCtx, session, query, expected, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, observedAssertionState(got.Diff, enabledActualState(got)), got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if strings.TrimSpace(selector) != "" {
@@ -3141,7 +3152,7 @@ func (a *app) runAssertAttachmentCommand(cmd *cobra.Command, query, expected str
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForAttachmentAssertion(assertionCtx, session, query, expected, resolveOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, observedAssertionState(got.Diff, attachmentActualState(got)), got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if selector != "" {
@@ -3196,7 +3207,7 @@ func (a *app) runAssertVisibilityCommand(cmd *cobra.Command, query, expected str
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForVisibilityAssertion(assertionCtx, session, query, expected, resolveOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, observedAssertionState(got.Diff, visibilityActualState(got)), got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if selector != "" {
@@ -3246,7 +3257,7 @@ func (a *app) runAssertViewportCommand(cmd *cobra.Command, query string, locator
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForViewportAssertion(assertionCtx, session, query, locatorOpts, poll, start)
-	report := assertionReport(target, targetIndex, got.Passed, start, got)
+	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, observedAssertionState(got.Diff, viewportActualState(got)), got.Diff)
 	if locator != nil {
 		report["locator"] = locator
 		if selector != "" {
@@ -3422,15 +3433,18 @@ func attachmentAssertionPendingResult(query, expected string, count, attempts in
 }
 
 func attachmentAssertionDiff(got assertAttachmentResult) *assertionStateDiff {
-	actual := "attached"
-	if got.Count == 0 {
-		actual = "detached"
-	}
 	matchingCount := 0
 	if got.Expected == "attached" && got.Count > 0 {
 		matchingCount = got.Count
 	}
-	return stateAssertionDiff(got.Expected, actual, got.Count, matchingCount)
+	return stateAssertionDiff(got.Expected, attachmentActualState(got), got.Count, matchingCount)
+}
+
+func attachmentActualState(got assertAttachmentResult) string {
+	if got.Attached {
+		return "attached"
+	}
+	return "detached"
 }
 
 func waitForViewportAssertion(ctx context.Context, session *cdp.PageSession, query string, opts locatorActionOptions, poll time.Duration, start time.Time) (assertViewportResult, *locatorFindResult, string, error) {
@@ -3561,11 +3575,18 @@ func finishVisibilityAssertionResult(got *assertVisibilityResult, expected strin
 	got.PollInterval = poll.String()
 }
 
+func viewportActualState(got assertViewportResult) string {
+	if got.InViewport {
+		return "in-viewport"
+	}
+	return "out-of-viewport"
+}
+
 func finishViewportAssertionResult(got *assertViewportResult, attempts int, start time.Time, poll time.Duration) {
 	got.Expected = "in-viewport"
 	got.Passed = got.InViewport
 	if !got.Passed {
-		got.Diff = stateAssertionDiff("in-viewport", "out-of-viewport", got.Count, got.InViewportCount)
+		got.Diff = stateAssertionDiff("in-viewport", viewportActualState(*got), got.Count, got.InViewportCount)
 	}
 	got.Attempts = attempts
 	got.ElapsedMS = time.Since(start).Milliseconds()

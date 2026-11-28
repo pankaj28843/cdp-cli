@@ -3394,8 +3394,15 @@ func schemaCatalog() map[string]schemaInfo {
 			Required:    false,
 			Description: "The 1-based page target index used for selection when --target-index was supplied.",
 		})
+		valueType := "string"
+		if name == "assert-count" {
+			valueType = "integer"
+		}
 		schema.Fields = append(schema.Fields,
 			schemaField{Name: "matched", Type: "boolean", Required: true, Description: "Whether the assertion matched."},
+			schemaField{Name: "expected", Type: valueType, Required: true, Description: "Expected comparison value or state."},
+			schemaField{Name: "actual", Type: valueType, Required: true, Description: "Last observed comparison value or state."},
+			schemaField{Name: "diff", Type: "object", Required: true, Description: "Mismatch details, or null when unavailable."},
 			schemaField{Name: "elapsed_ms", Type: "integer", Required: true, Description: "Elapsed polling time in milliseconds, including the final wait on timeout."},
 		)
 		catalog[name] = schema

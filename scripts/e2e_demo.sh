@@ -649,10 +649,10 @@ jq -e '.assertion == "text" and .matched and .count > 0 and .attempts > 0 and (h
 text_status=0
 "$binary" assert text "#action" "Absent synthetic text" --mode exact --timeout 500ms --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json >"$state_dir/text-result.json" || text_status=$?
 test "$text_status" -eq 5
-jq -e '.code == "timeout" and .data.artifact.type == "assert-text" and .data.matched == false and .data.elapsed_ms >= 450' "$state_dir/text-result.json" >/dev/null
+jq -e '.code == "timeout" and .data.artifact.type == "assert-text" and .data.matched == false and .data.elapsed_ms >= 450 and .data.expected == "Absent synthetic text" and .data.actual == .data.assertion.actual and .data.diff == .data.assertion.diff and .data.diff.reason == "different"' "$state_dir/text-result.json" >/dev/null
 jq -e '.assertion == "text" and (.matched | not) and .count == 1 and (.diff | has("expected_length") and (has("expected_snippet") or has("actual_snippet") | not))' "$state_dir/locator-evidence.json" >/dev/null
 "$binary" assert visible "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/visible-evidence.json" --json \
-  | jq -e '.ok == true and .matched == true and .elapsed_ms >= .assertion.elapsed_ms and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.visible == true and .assertion.visible_count == 1' >/dev/null
+  | jq -e '.ok == true and .matched == true and .elapsed_ms >= .assertion.elapsed_ms and .expected == "visible" and .actual == "visible" and has("diff") and .diff == null and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.visible == true and .assertion.visible_count == 1' >/dev/null
 jq -e '.assertion == "visible" and .matched and .visible_count == 1 and (has("selector") or has("items") | not)' "$state_dir/visible-evidence.json" >/dev/null
 hidden_status=0
 "$binary" assert hidden "Click target" --by role --role button --timeout 500ms --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/hidden-evidence.json" --json >"$state_dir/hidden-result.json" || hidden_status=$?
