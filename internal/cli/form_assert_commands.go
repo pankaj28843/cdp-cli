@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pankaj28843/cdp-cli/internal/artifacts"
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/spf13/cobra"
 )
@@ -894,6 +895,7 @@ func assertionTargetIndex(cmd *cobra.Command, targetID, urlContains, titleContai
 }
 
 func assertionReport(target cdp.TargetInfo, targetIndex int, matched bool, start time.Time, result, expected, actual, diff any) map[string]any {
+	target.URL = artifacts.NewRedactor(artifacts.ModeSafe).URL(target.URL, "target.url")
 	report := map[string]any{
 		"ok": matched, "matched": matched, "target": pageRow(target),
 		"elapsed_ms": time.Since(start).Milliseconds(), "assertion": result,
@@ -1280,6 +1282,24 @@ func (a *app) runAssertPageCommand(cmd *cobra.Command, field, expected, mode, ta
 	defer assertionCancel()
 	start := time.Now()
 	got, err := waitForPageAssertion(assertionCtx, session, field, expected, mode, poll, start)
+	redactor := artifacts.NewRedactor(artifacts.ModeSafe)
+	if field == "url" {
+		safeExpected := redactor.URL(expected, "assertion.expected")
+		if len(redactor.ChangedFields()) != 0 {
+			got.Expected = safeExpected
+		}
+	}
+	safeURL := redactor.URL(got.URL, "assertion.url")
+	if field == "url" {
+		if safeURL != got.URL {
+			got.Expected = artifacts.Redacted
+		}
+		got.Actual = safeURL
+		if got.Diff != nil && (got.Expected != expected || safeURL != got.URL) {
+			got.Diff.ExpectedSnippet, got.Diff.ActualSnippet = "", ""
+		}
+	}
+	got.URL = safeURL
 	finalTarget := targetWithPageAssertion(target, got)
 	report := assertionReport(finalTarget, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
@@ -1295,7 +1315,7 @@ func (a *app) runAssertPageCommand(cmd *cobra.Command, field, expected, mode, ta
 	}
 	if err != nil {
 		if timedOut {
-			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("%s assertion for %q did not pass before timeout: %v", field, expected, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, pageAssertionRemediations(field, expected, mode), report)
+			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("%s assertion for %q did not pass before timeout: %v", field, got.Expected, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, pageAssertionRemediations(field, got.Expected, mode, got.Expected != expected), report)
 		}
 		return err
 	}
@@ -1355,7 +1375,10 @@ func targetWithPageAssertion(target cdp.TargetInfo, result assertPageResult) cdp
 	return target
 }
 
-func pageAssertionRemediations(field, expected, mode string) []string {
+func pageAssertionRemediations(field, expected, mode string, redacted bool) []string {
+	if redacted {
+		return []string{"cdp pages --json"}
+	}
 	return []string{
 		"cdp pages --json",
 		"cdp assert " + field + " " + shellQuote(expected) + " --mode " + shellQuote(normalizeAssertMode(mode)) + " --json",

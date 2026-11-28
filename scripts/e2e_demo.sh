@@ -510,6 +510,18 @@ jq -e --arg id "$stop_state_target_id" --argjson index "$stop_state_target_index
 "$binary" assert url "$app_url" --mode contains --state-dir "$state_dir/cdp-state" --timeout 2s --poll 100ms --out "$state_dir/url-assertion.json" --json \
   | jq -e --arg url "$app_url" '.ok == true and .assertion.field == "url" and .assertion.passed == true and (.assertion.actual | contains($url)) and (.assertion.url | contains($url)) and .assertion.title == "cdp-cli demo app" and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and (.target.url | contains($url))' >/dev/null
 jq -e '.assertion == "url" and .matched and .attempts > 0 and (has("actual") or has("expected") or has("url") or has("title") | not)' "$state_dir/url-assertion.json" >/dev/null
+# Match the original URL while reporting only redacted diagnostics.
+"$binary" eval 'history.replaceState(null, "", "?token=synthetic-url-secret&view=demo")' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" assert url 'synthetic-url-secret' --mode contains --state-dir "$state_dir/cdp-state" --timeout 2s --json >"$state_dir/url-redaction.json"
+jq -e '.matched and (.actual | contains("view=demo")) and .actual == .assertion.url and .actual == .target.url' "$state_dir/url-redaction.json" >/dev/null
+url_status=0
+"$binary" assert url "$app_url?token=synthetic-url-mismatch" --mode exact --state-dir "$state_dir/cdp-state" --timeout 500ms --poll 100ms --json >"$state_dir/url-redaction-timeout.json" || url_status=$?
+test "$url_status" -eq 5
+jq -e '.code == "timeout" and .data.diff.reason == "different" and (.data.diff | has("expected_snippet") or has("actual_snippet") | not)' "$state_dir/url-redaction-timeout.json" >/dev/null
+if rg -q 'synthetic-url-(secret|mismatch)' "$state_dir/url-redaction"*.json; then
+  exit 1
+fi
+"$binary" eval 'history.replaceState(null, "", location.pathname)' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" wait url "$app_url" --mode contains --state-dir "$state_dir/cdp-state" --timeout 2s --poll 100ms --json \
   | jq -e --arg url "$app_url" '.ok == true and .wait.kind == "url" and .wait.condition == "contains" and .wait.matched == true and .wait.needle == $url and (.wait.url | contains($url)) and .wait.title == "cdp-cli demo app" and .wait.poll_interval == "100ms" and .wait.evidence.condition == "contains" and (.target.url | contains($url))' >/dev/null
 "$binary" assert title "cdp-cli demo app" --mode exact --state-dir "$state_dir/cdp-state" --timeout 2s --poll 100ms --json \
