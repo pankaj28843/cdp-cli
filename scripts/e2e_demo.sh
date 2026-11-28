@@ -518,6 +518,8 @@ url_status=0
 "$binary" assert url "$app_url?token=synthetic-url-mismatch" --mode exact --state-dir "$state_dir/cdp-state" --timeout 500ms --poll 100ms --json >"$state_dir/url-redaction-timeout.json" || url_status=$?
 test "$url_status" -eq 5
 jq -e '.code == "timeout" and .data.diff.reason == "different" and (.data.diff | has("expected_snippet") or has("actual_snippet") | not)' "$state_dir/url-redaction-timeout.json" >/dev/null
+"$binary" wait url 'synthetic-url-fragment' --state-dir "$state_dir/cdp-state" --timeout 2s --json >"$state_dir/url-redaction-wait.json"
+jq -e '.wait.matched and .wait.url == .target.url and .wait.url == .wait.evidence.url and .wait.needle == .wait.evidence.needle' "$state_dir/url-redaction-wait.json" >/dev/null
 if rg -q 'synthetic-url-(secret|fragment|mismatch)' "$state_dir/url-redaction"*.json; then
   exit 1
 fi

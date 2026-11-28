@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pankaj28843/cdp-cli/internal/artifacts"
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/spf13/cobra"
 )
@@ -737,7 +738,7 @@ func (a *app) newWaitURLCommand() *cobra.Command {
 			if targetIndex > 0 {
 				report["target_index"] = targetIndex
 			}
-			return a.render(ctx, fmt.Sprintf("matched url\t%s", expected), report)
+			return a.render(ctx, fmt.Sprintf("matched url\t%s", result.Needle), report)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
@@ -1572,6 +1573,12 @@ func (r *waitResult) addEvidence() {
 		r.Condition = fmt.Sprintf("selector %q matched at least one element", r.Selector)
 		r.Evidence = map[string]any{"selector": r.Selector, "matched": true, "count": r.Count}
 	case "url":
+		redactor := artifacts.NewRedactor(artifacts.ModeSafe)
+		if safe := redactor.URL(r.URL, "url"); safe != r.URL {
+			r.URL, r.Needle = safe, artifacts.Redacted
+		} else {
+			r.Needle = redactor.URL(r.Needle, "needle")
+		}
 		r.Evidence = map[string]any{"needle": r.Needle, "condition": r.Condition, "url": r.URL, "title": r.Title, "matched": true, "count": r.Count}
 	case "eval":
 		r.Condition = fmt.Sprintf("expression %q evaluated truthy", r.Expression)
