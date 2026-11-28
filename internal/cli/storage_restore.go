@@ -16,15 +16,21 @@ import (
 func (a *app) newStorageRestoreCommand() *cobra.Command {
 	var targetID, path, playwrightOrigin, playwrightURL string
 	var only []string
-	var apply, replace bool
+	var apply, replace, newContext bool
 	cmd := &cobra.Command{
 		Use:     "restore [localStorage|sessionStorage]",
 		Aliases: []string{"import"},
 		Short:   "Preview or restore application storage into an exact page target",
 		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --redact none --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope or the explicit --playwright-url scope.",
-		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json\n  cdp storage import --only localStorage --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json\n  cdp storage import --only localStorage,cookies --playwright-url https://example.test/app --target PAGE_ID --from state.local.json --json\n  cdp storage import --only opfs --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json",
+		Example: "  cdp storage import --new-context --from state.local.json --apply --json\n  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json\n  cdp storage import --only localStorage --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json\n  cdp storage import --only localStorage,cookies --playwright-url https://example.test/app --target PAGE_ID --from state.local.json --json\n  cdp storage import --only opfs --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if newContext {
+				if path == "" || len(args) != 0 || cmd.Flags().Changed("only") || targetID != "" || playwrightOrigin != "" || playwrightURL != "" || replace {
+					return commandError("usage", "usage", "Use storage import --new-context --from FILE with optional --apply.", ExitUsage, []string{"cdp storage import --help"})
+				}
+				return a.restorePlaywrightContext(cmd, path, apply)
+			}
 			names := args
 			if cmd.Flags().Changed("only") {
 				if len(args) != 0 || len(only) == 0 {
@@ -330,6 +336,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp snapshot or Playwright storage state file")
 	cmd.Flags().StringVar(&playwrightOrigin, "playwright-origin", "", "import localStorage or OPFS for this HTTP(S) origin from a Playwright storage-state file")
 	cmd.Flags().StringVar(&playwrightURL, "playwright-url", "", "import cookies for this HTTP(S) URL from a Playwright state file")
+	cmd.Flags().BoolVar(&newContext, "new-context", false, "restore a Playwright state into a new isolated browser context")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "replace selected storage, requiring a complete IndexedDB dump and using the selected URL for cookie scope")
 	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated backends to restore: localStorage, sessionStorage, indexeddb, cookies, cache, opfs")

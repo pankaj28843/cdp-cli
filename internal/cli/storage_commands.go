@@ -222,6 +222,8 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var database, store, cacheName string
 	var indexedDBLimit, cacheBytes int
 	var opfs, allDatabases bool
+	var contextID string
+	var origins []string
 	cmd := &cobra.Command{
 		Use:     "snapshot",
 		Aliases: []string{"export"},
@@ -245,15 +247,15 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			switch format {
 			case "cdp":
-				if opfs || allDatabases {
-					return commandError("usage", "usage", "--opfs and --indexeddb require --format playwright.", ExitUsage, []string{"cdp storage export --help"})
+				if opfs || allDatabases || contextID != "" || len(origins) != 0 {
+					return commandError("usage", "usage", "Playwright options require --format playwright.", ExitUsage, []string{"cdp storage export --help"})
 				}
 			case "playwright":
 				if allDatabases && cmd.Flags().Changed("indexeddb-database") {
 					return commandError("usage", "usage", "Choose --indexeddb or --indexeddb-database.", ExitUsage, []string{"cdp storage export --help"})
 				}
-				if !cmd.Flags().Changed("redact") || redact != "none" || strings.TrimSpace(outPath) == "" || strings.TrimSpace(targetID) == "" {
-					return commandError("usage", "usage", "Playwright export requires an exact --target ID, --redact none, and --out for the private state file.", ExitUsage, []string{"cdp storage export --help"})
+				if !cmd.Flags().Changed("redact") || redact != "none" || strings.TrimSpace(outPath) == "" || (strings.TrimSpace(targetID) == "" && contextID == "") {
+					return commandError("usage", "usage", "Playwright export requires --target or --browser-context, --redact none, and --out for the private state file.", ExitUsage, []string{"cdp storage export --help"})
 				}
 				if cmd.Flags().Changed("include") || store != "" || cacheName != "" || cmd.Flags().Changed("cache-max-bytes") {
 					return commandError("usage", "usage", "Playwright export accepts --indexeddb-database for a complete database. Omit --include, --indexeddb-store, and cache options.", ExitUsage, []string{"cdp storage export --help"})
@@ -273,6 +275,15 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			ctx, cancel := a.commandContextWithDefault(cmd, 10*time.Second)
 			defer cancel()
+			if contextID != "" {
+				if targetID != "" || urlContains != "" || titleContains != "" || cmd.Flags().Changed("target-index") || database != "" || len(origins) == 0 {
+					return commandError("usage", "usage", "Context export requires --origin and accepts --indexeddb for all databases. Omit page selectors and --indexeddb-database.", ExitUsage, []string{"cdp storage export --help"})
+				}
+				return a.exportPlaywrightContext(ctx, contextID, origins, outPath, indexedDBLimit, allDatabases, opfs)
+			}
+			if len(origins) != 0 {
+				return commandError("usage", "usage", "--origin requires --browser-context.", ExitUsage, []string{"cdp storage export --help"})
+			}
 			session, target, targetIndex, err := a.attachStoragePageSession(ctx, cmd, targetID, urlContains, titleContains)
 			if err != nil {
 				return err
@@ -331,31 +342,8 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if database != "" || allDatabases {
-					var captured struct {
-						Origin    string
-						Databases json.RawMessage
-					}
-					if err := evaluateJSONValueInContext(ctx, session, 0, playwrightIndexedDBExpression(database, indexedDBLimit), "Playwright IndexedDB export", &captured); err != nil {
-						return err
-					}
-					if captured.Origin != snapshot.Origin {
-						return commandError("storage_origin_mismatch", "check_failed", "Page origin changed during storage capture. Select the intended page and retry.", ExitCheckFailed, []string{"cdp pages --json"})
-					}
-					state["origins"].([]map[string]any)[0]["indexedDB"] = captured.Databases
-				}
-				if opfs {
-					var captured struct {
-						Origin  string
-						Entries json.RawMessage
-					}
-					if err := evaluateJSONValueInContext(ctx, session, 0, playwrightOPFSExpression, "Playwright OPFS export", &captured); err != nil {
-						return err
-					}
-					if captured.Origin != snapshot.Origin {
-						return commandError("storage_origin_mismatch", "check_failed", "Page origin changed during storage capture. Select the intended page and retry.", ExitCheckFailed, []string{"cdp pages --json"})
-					}
-					state["origins"].([]map[string]any)[0]["opfs"] = captured.Entries
+				if err := collectPlaywrightOriginExtras(ctx, session, state["origins"].([]map[string]any)[0], snapshot.Origin, database, indexedDBLimit, allDatabases, opfs); err != nil {
+					return err
 				}
 				payload = state
 				artifactType = "playwright-storage-state"
@@ -391,6 +379,8 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&include, "include", "localStorage,sessionStorage,cookies,quota", "comma-separated storage areas: localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota,buckets,all")
 	cmd.Flags().StringVar(&outPath, "out", "", "path for the JSON storage artifact (required for Playwright)")
 	cmd.Flags().StringVar(&format, "format", "cdp", "storage artifact format: cdp or playwright")
+	cmd.Flags().StringVar(&contextID, "browser-context", "", "export an isolated browser context")
+	cmd.Flags().StringArrayVar(&origins, "origin", nil, "origin to include in context export; repeat for each origin")
 	cmd.Flags().BoolVar(&allDatabases, "indexeddb", false, "include all databases for the selected origin in Playwright export")
 	cmd.Flags().BoolVar(&opfs, "opfs", false, "include the origin private filesystem in Playwright export (up to 500 entries and 8 MiB of file bytes)")
 	cmd.Flags().StringVar(&redact, "redact", "", "redaction preset for output and artifacts: none or safe (snapshot defaults to none, export defaults to safe)")

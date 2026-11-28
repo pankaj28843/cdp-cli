@@ -793,8 +793,14 @@ done
 "$binary" storage indexeddb restore --help | grep -F -- "restore --target PAGE_ID --from records.local.json --apply" >/dev/null
 "$binary" storage export --help | grep -F -- '--indexeddb-limit' >/dev/null
 "$binary" storage export --help | grep -F -- '--opfs' >/dev/null
+"$binary" storage export --help | grep -F -- '--browser-context' >/dev/null
+"$binary" storage export --help | grep -F -- '--origin' >/dev/null
 "$binary" schema storage-restore --json | jq -e '.schema.fields | any(.name == "opfs")' >/dev/null
 "$binary" storage import indexeddb --help | grep -F -- '--replace' >/dev/null
+printf '%s\n' '{"cookies":[],"origins":[]}' >"$state_dir/context-preview.json"
+"$binary" storage import --new-context --from "$state_dir/context-preview.json" --json \
+  | jq -e '.ok and .dry_run and .origin_count == 0 and .cookie_count == 0 and (has("browser_context_id") | not)' >/dev/null
+"$binary" schema storage-context-restore --json | jq -e '.schema.fields | any(.name == "browser_context_id" and (.required | not))' >/dev/null
 "$binary" storage import --help | grep -F -- "--playwright-origin" >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
 "$binary" schema storage-restore --json | jq -e '.schema.fields | map(.name) | contains(["indexeddb", "cookies", "cache"])' >/dev/null

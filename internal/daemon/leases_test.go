@@ -10,11 +10,12 @@ import (
 )
 
 type leaseTestClient struct {
-	mu          sync.Mutex
-	targets     map[string]bool
-	failures    map[string]error
-	stickyClose map[string]bool
-	calls       []string
+	mu           sync.Mutex
+	targets      map[string]bool
+	failures     map[string]error
+	stickyClose  map[string]bool
+	delayedClose map[string]int
+	calls        []string
 }
 
 func (c *leaseTestClient) Call(_ context.Context, method string, params any, result any) error {
@@ -35,12 +36,18 @@ func (c *leaseTestClient) Call(_ context.Context, method string, params any, res
 		return errors.New("target not found")
 	}
 	if method == "Target.closeTarget" {
-		if !c.stickyClose[targetID] {
+		if !c.stickyClose[targetID] && c.delayedClose[targetID] == 0 {
 			delete(c.targets, targetID)
 		}
 		setBoolField(result, "Success", true)
 	} else {
 		setNestedStringField(result, "TargetInfo", "TargetID", targetID)
+		if remaining := c.delayedClose[targetID]; remaining > 0 {
+			c.delayedClose[targetID]--
+			if remaining == 1 {
+				delete(c.targets, targetID)
+			}
+		}
 	}
 	return nil
 }
@@ -155,11 +162,27 @@ func TestLeaseManagerRetainsFailedCleanupForRetry(t *testing.T) {
 	}
 }
 
+func TestCloseOwnedTargetWaitsForAcceptedClose(t *testing.T) {
+	client := &leaseTestClient{
+		targets:      map[string]bool{"owned-page": true},
+		delayedClose: map[string]int{"owned-page": 2},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := closeOwnedTarget(ctx, client, "owned-page"); err != nil {
+		t.Fatal(err)
+	}
+	if client.hasTarget("owned-page") {
+		t.Fatal("close returned before target disappeared")
+	}
+}
+
 func TestLeaseManagerRetainsAcceptedCloseUntilTargetIsGone(t *testing.T) {
 	manager, err := newLeaseManager(context.Background(), t.TempDir(), "headed", time.Now)
 	if err != nil {
 		t.Fatalf("newLeaseManager: %v", err)
 	}
+	manager.cleanupTimeout = 100 * time.Millisecond
 	info, err := manager.Begin(context.Background(), time.Minute)
 	if err != nil {
 		t.Fatalf("Begin: %v", err)

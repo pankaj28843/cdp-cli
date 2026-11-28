@@ -34,19 +34,23 @@ func decodePlaywrightOPFS(data []byte, origin string) ([]playwrightOPFSEntry, er
 			entries = item.OPFS
 		}
 	}
+	return entries, validatePlaywrightOPFS(entries)
+}
+
+func validatePlaywrightOPFS(entries []playwrightOPFSEntry) error {
 	if entries == nil || len(entries) > 500 {
-		return nil, fmt.Errorf("Playwright state needs an OPFS array with up to 500 entries for the selected origin.")
+		return fmt.Errorf("Playwright state needs an OPFS array with up to 500 entries for the selected origin.")
 	}
 	paths := make(map[string]string, len(entries))
 	total := 0
 	for _, entry := range entries {
 		for _, part := range strings.Split(entry.Path, "/") {
 			if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\\x00") {
-				return nil, fmt.Errorf("Playwright OPFS contains an invalid path.")
+				return fmt.Errorf("Playwright OPFS contains an invalid path.")
 			}
 		}
 		if paths[entry.Path] != "" {
-			return nil, fmt.Errorf("Playwright OPFS contains a duplicate path.")
+			return fmt.Errorf("Playwright OPFS contains a duplicate path.")
 		}
 		paths[entry.Path] = entry.Type
 		switch entry.Type {
@@ -62,7 +66,7 @@ func decodePlaywrightOPFS(data []byte, origin string) ([]playwrightOPFSEntry, er
 				continue
 			}
 		}
-		return nil, fmt.Errorf("Playwright OPFS contains an invalid entry or exceeds 8 MiB.")
+		return fmt.Errorf("Playwright OPFS contains an invalid entry or exceeds 8 MiB.")
 	}
 	for _, entry := range entries {
 		parent := entry.Path
@@ -73,11 +77,11 @@ func decodePlaywrightOPFS(data []byte, origin string) ([]playwrightOPFSEntry, er
 			}
 			parent = parent[:slash]
 			if paths[parent] == "file" {
-				return nil, fmt.Errorf("Playwright OPFS contains a file used as a directory.")
+				return fmt.Errorf("Playwright OPFS contains a file used as a directory.")
 			}
 		}
 	}
-	return entries, nil
+	return nil
 }
 
 const playwrightOPFSExpression = `(async () => {

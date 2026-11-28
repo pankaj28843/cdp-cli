@@ -2419,6 +2419,17 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "removed", Type: "integer", Required: true, Description: "Number of completed removals after captured writes."},
 			},
 		},
+		"storage-context-restore": {
+			Name:        "storage-context-restore",
+			Description: "Preview a Playwright state file or restore it into a new isolated Chrome browser context.",
+			Fields: []schemaField{
+				{Name: "ok", Type: "boolean", Required: true, Description: "True when preview or restore completed."},
+				{Name: "dry_run", Type: "boolean", Required: true, Description: "True for a file-only preview."},
+				{Name: "origin_count", Type: "integer", Required: true, Description: "Number of origins in the file."},
+				{Name: "cookie_count", Type: "integer", Required: true, Description: "Number of cookies in the file."},
+				{Name: "browser_context_id", Type: "string", Required: false, Description: "New isolated context ID on successful application."},
+			},
+		},
 		"storage-diff": {
 			Name:        "storage-diff",
 			Description: "Difference between two storage snapshot artifacts.",

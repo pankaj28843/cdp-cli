@@ -659,20 +659,25 @@ func closeOwnedTarget(ctx context.Context, client cdp.CommandClient, targetID st
 		}
 		return fmt.Errorf("close owned target %s: %w", targetID, err)
 	}
-	target, err := targetInfo(ctx, client, targetID)
-	if err != nil && targetGoneError(err) {
-		return nil
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		target, err := targetInfo(ctx, client, targetID)
+		if targetGoneError(err) || (err == nil && target.TargetID == "") {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("confirm owned target %s is gone: %w", targetID, err)
+		}
+		if !result.Success {
+			return fmt.Errorf("close owned target %s returned success=false", targetID)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("close owned target %s was accepted but target remains: %w", targetID, ctx.Err())
+		case <-ticker.C:
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("confirm owned target %s is gone: %w", targetID, err)
-	}
-	if target.TargetID == "" {
-		return nil
-	}
-	if result.Success {
-		return fmt.Errorf("close owned target %s was accepted but target remains", targetID)
-	}
-	return fmt.Errorf("close owned target %s returned success=false", targetID)
 }
 
 func targetInfo(ctx context.Context, client cdp.CommandClient, targetID string) (cdp.TargetInfo, error) {

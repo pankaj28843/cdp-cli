@@ -2063,6 +2063,13 @@ isolated_page=$("${context_cdp[@]}" open "$app_url" --browser-context "$isolated
 "${context_cdp[@]}" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$isolated_page" --timeout 10s >/dev/null
 "${context_cdp[@]}" storage set localStorage isolatedContextProbe owned --target "$isolated_page" | jq -e '.ok' >/dev/null
 "${context_cdp[@]}" eval 'localStorage.getItem("isolatedContextProbe") === null' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
+context_second_origin="${app_url/127.0.0.1/localhost}"
+context_second_page=$("${context_cdp[@]}" open "$context_second_origin" --browser-context "$isolated_context" | jq -er '.page.id')
+"${context_cdp[@]}" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$context_second_page" --timeout 10s >/dev/null
+"${context_cdp[@]}" storage set localStorage contextSecondProbe second --target "$context_second_page" | jq -e '.ok' >/dev/null
+"${context_cdp[@]}" page close --target "$context_second_page" | jq -e '.target_gone' >/dev/null
+"${context_cdp[@]}" eval 'document.cookie = "context-probe=isolated"; true' --target "$isolated_page" | jq -e '.result.value == true' >/dev/null
+"${context_cdp[@]}" eval 'document.cookie = "context-probe=default"; true' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
 "${context_cdp[@]}" eval 'new Promise((resolve, reject) => {
   const request = indexedDB.open("cdp-complex");
   request.onupgradeneeded = () => {
@@ -2137,6 +2144,25 @@ if "${context_cdp[@]}" "${opfs_import[@]}" --apply >"$state_dir/playwright-opfs-
   exit 1
 fi
 jq -e '.code == "playwright_opfs_destination_not_empty"' "$state_dir/playwright-opfs-existing.json" >/dev/null
+"${context_cdp[@]}" storage export --format playwright --browser-context "$isolated_context" --origin "$app_url" --origin "$context_second_origin" --indexeddb --opfs --redact none --out "$state_dir/context-state.json" \
+  | jq -e '.ok and .storage.origin_count == 2 and (has("snapshot") | not)' >/dev/null
+jq -e '.origins | length == 2 and any(.[0].localStorage[]; .name == "isolatedContextProbe" and .value == "owned") and any(.[1].localStorage[]; .name == "contextSecondProbe" and .value == "second")' "$state_dir/context-state.json" >/dev/null
+jq -e '.origins[0] | any(.indexedDB[]; .name == "cdp-complex") and any(.opfs[]; .path == "nested/binary" and .base64 == "AP+AKg==")' "$state_dir/context-state.json" >/dev/null
+jq -e '[.cookies[] | select(.name == "context-probe") | .value] == ["isolated"]' "$state_dir/context-state.json" >/dev/null
+"${context_cdp[@]}" targets --type page --limit 0 | jq -e --arg context "$isolated_context" --arg page "$isolated_page" '[.targets[] | select(.browser_context_id == $context) | .id] == [$page]' >/dev/null
+restored_context=$("${context_cdp[@]}" storage import --new-context --from "$state_dir/context-state.json" --apply | jq -er '.browser_context_id')
+"${context_cdp[@]}" targets --type page --limit 0 | jq -e --arg context "$restored_context" '[.targets[] | select(.browser_context_id == $context)] == []' >/dev/null
+"${context_cdp[@]}" storage export --format playwright --browser-context "$restored_context" --origin "$app_url" --origin "$context_second_origin" --indexeddb --opfs --redact none --out "$state_dir/restored-state.json" >/dev/null
+diff -u <(jq -S . "$state_dir/context-state.json") <(jq -S . "$state_dir/restored-state.json")
+"${context_cdp[@]}" protocol exec Target.disposeBrowserContext --params "$(jq -nc --arg id "$restored_context" '{browserContextId:$id}')" | jq -e '.ok' >/dev/null
+context_list_before=$("${context_cdp[@]}" protocol exec Target.getBrowserContexts | jq -c '.result.browserContextIds | sort')
+jq '.origins[1].indexedDB = [{"name":"invalid","version":1,"stores":[{"name":"data","indexes":[],"records":[{}]}]}]' "$state_dir/context-state.json" >"$state_dir/invalid-context-state.json"
+if "${context_cdp[@]}" storage import --new-context --from "$state_dir/invalid-context-state.json" --apply >"$state_dir/invalid-context-result.json"; then
+  exit 1
+fi
+jq -e '.ok == false and (has("browser_context_id") | not)' "$state_dir/invalid-context-result.json" >/dev/null
+context_list_after=$("${context_cdp[@]}" protocol exec Target.getBrowserContexts | jq -c '.result.browserContextIds | sort')
+test "$context_list_before" = "$context_list_after"
 "${context_cdp[@]}" protocol exec Target.disposeBrowserContext --params "$(jq -nc --arg context "$isolated_context" '{browserContextId:$context}')" | jq -e '.ok' >/dev/null
 "${context_cdp[@]}" pages | jq -e --arg target "$isolated_page" --arg default "$collector_target_id" 'all(.pages[]; .id != $target) and any(.pages[]; .id == $default)' >/dev/null
 
