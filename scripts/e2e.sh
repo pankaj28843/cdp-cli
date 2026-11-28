@@ -431,6 +431,14 @@ for provider in chatgpt claude gemini grok perplexity tripadvisor; do
   done
   "$binary" describe --command "workflow agent $provider conversations await" --json | jq -e '.ok == true and ([(.commands.flags // [])[] | select(.name == "fresh")] | length == 0)' >/dev/null
 done
+# An empty Alex catalog fails before opening a browser tab.
+if "$binary" --state-dir "$state_dir/alex-guidance" --browser-mode headed workflow agent alex content fetch --course fixture --chapter-id fixture --json >"$state_dir/alex-guidance.json"; then
+  echo "Expected missing Alex catalog to fail" >&2
+  exit 1
+fi
+jq -e '.ok == false and .error.code == "alex_catalog_unavailable" and .error.err_class == "capability"
+  and (.error.message | contains("$dev-browser") and contains("$manage-feature-request"))
+  and (.next_commands | index("cdp --help") != null and index("cdp protocol --help") != null)' "$state_dir/alex-guidance.json" >/dev/null
 "$binary" schema webagent-evidence --json | jq -e '.ok == true and (.schema.fields | map(.name) | index("cache"))' >/dev/null
 "$binary" schema webagent-evidence --json | jq -e '.ok == true and (.schema.fields | map(.name) | index("operation_failure"))' >/dev/null
 "$binary" schema webagent-operation-failure --json | jq -e '.ok == true and (.schema.fields | map(.name) | sort) == ["code", "err_class", "stage"]' >/dev/null
