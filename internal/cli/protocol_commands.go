@@ -532,6 +532,7 @@ func (a *app) newProtocolExecCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "exec <Domain.method> [JSON_PARAMS]",
 		Short: "Execute a raw browser-scoped or target-scoped CDP method",
+		Long:  "Execute one native CDP method through the selected browser daemon. Each target-scoped invocation opens and closes its own CDP session. Stateful sequences such as WebAuthn setup require a client that keeps the target session attached.",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 2 && cmd.Flags().Changed("params") {
@@ -745,6 +746,10 @@ func protocolCommandError(method, scope, targetID string, err error) error {
 			message += " For native Chrome app identity and standalone launch checks, see the PWA instructions in cdp guide."
 			remediation = []string{"cdp guide"}
 		}
+	}
+	if scope == "target" && strings.HasPrefix(method, "WebAuthn.") && protocolErr.Code == -32000 &&
+		protocolErr.Message == "The Virtual Authenticator Environment has not been enabled for this session" {
+		message += ". Run WebAuthn.enable and subsequent WebAuthn commands in the same attached CDP session. Each cdp protocol exec call detaches its session."
 	}
 	return commandErrorWithData("cdp_command_failed", "protocol", message, ExitCheckFailed, remediation, data)
 }
