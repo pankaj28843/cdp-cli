@@ -526,8 +526,8 @@ sessionStorage operations.
 | Playwright-style context and page lifecycle | `not_implemented` | cdp commands select pages through the daemon. Browser mode selects a browser and profile for the whole command. |
 | Reuse signed-in state | Approved headed profile or explicit headless `browser profile seed --strategy copy-default` | Seeding replaces the managed profile and restarts its browser if running. Copied credentials can depend on platform encryption. Profile status reports metadata. |
 | Capture and compare storage | `storage snapshot` and `storage diff` | Unredacted snapshots can include credentials in files and command output. Use `--redact safe` for a shareable snapshot. |
-| Restore Web Storage | `storage restore localStorage` or `storage restore sessionStorage` | Exact target and matching origin. Preview by default, merge with `--apply`. |
-| Portable storage state | `not_implemented` | Multi-backend restore and Playwright storage-state import remain open. |
+| Restore Web Storage | `storage restore localStorage` or `storage restore sessionStorage` | Exact target and matching origin. Preview by default, merge with `--apply`, or remove uncaptured keys with `--replace --apply`. Use `--replace` alone to preview removals. |
+| Portable storage state | Web Storage via `storage snapshot --out` and `storage restore --from` | Multi-backend restore and Playwright storage-state import remain open. |
 | Permissions | `permissions set`, `permissions grant`, `permissions reset` | Origin-specific overrides in the connected browser's default context. Reset affects all origins in that context. |
 | Viewport and viewport presets | `emulate viewport`, including `--preset` | Target device metrics. Set user agent separately for device testing. |
 | Locale, timezone, color scheme, user agent, geolocation | Matching `emulate` subcommands | Target emulation. See the cleanup command in the result. |
