@@ -220,6 +220,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var outPath string
 	var redact string
 	var database, store string
+	var indexedDBLimit int
 	cmd := &cobra.Command{
 		Use:     "snapshot",
 		Short:   "Write a local forensic storage snapshot",
@@ -240,6 +241,9 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			if (database == "") != (store == "") || (database != "" && redact != "none") {
 				return commandError("usage", "usage", "Pass both --indexeddb-database and --indexeddb-store with --redact none to capture IndexedDB records.", ExitUsage, []string{"cdp storage snapshot --help"})
 			}
+			if indexedDBLimit < 1 || (cmd.Flags().Changed("indexeddb-limit") && database == "") {
+				return commandError("usage", "usage", "--indexeddb-limit must be positive and requires --indexeddb-database and --indexeddb-store.", ExitUsage, []string{"cdp storage snapshot --help"})
+			}
 			ctx, cancel := a.commandContextWithDefault(cmd, 10*time.Second)
 			defer cancel()
 			session, target, targetIndex, err := a.attachStoragePageSession(ctx, cmd, targetID, urlContains, titleContains)
@@ -252,7 +256,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				return err
 			}
 			if database != "" {
-				dump, err := runIndexedDBOperation(ctx, session, indexedDBDumpExpression(database, store, indexedDBDumpOptions{Limit: 500, Direction: "next"}))
+				dump, err := runIndexedDBOperation(ctx, session, indexedDBDumpExpression(database, store, indexedDBDumpOptions{Limit: indexedDBLimit, Direction: "next"}))
 				if err != nil {
 					return err
 				}
@@ -302,7 +306,8 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&outPath, "out", "", "optional path for the JSON storage snapshot artifact")
 	cmd.Flags().StringVar(&redact, "redact", "none", "redaction preset for output and artifacts: none or safe")
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
-	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture up to 500 records from this IndexedDB store")
+	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture records from this IndexedDB store")
+	cmd.Flags().IntVar(&indexedDBLimit, "indexeddb-limit", 500, "maximum IndexedDB records to capture")
 	return cmd
 }
 
@@ -338,6 +343,9 @@ func (a *app) newStorageDiffCommand() *cobra.Command {
 				"has_diff": storageDiffHasChanges(diff),
 			}
 			human := fmt.Sprintf("storage-diff\tchanged=%t", storageDiffHasChanges(diff))
+			if diff.IndexedDBRecordsSkipped != "" {
+				human += "\n" + diff.IndexedDBRecordsSkipped
+			}
 			return a.render(ctx, human, report)
 		},
 	}

@@ -195,14 +195,15 @@ type serviceWorkerInfo struct {
 }
 
 type storageDiffReport struct {
-	LocalStorage     storageAreaDiff  `json:"local_storage"`
-	SessionStorage   storageAreaDiff  `json:"session_storage"`
-	Cookies          storageAreaDiff  `json:"cookies"`
-	IndexedDB        storageAreaDiff  `json:"indexeddb"`
-	IndexedDBRecords *storageAreaDiff `json:"indexeddb_records,omitempty"`
-	CacheStorage     storageAreaDiff  `json:"cache_storage"`
-	ServiceWorkers   storageAreaDiff  `json:"service_workers"`
-	Summary          map[string]int   `json:"summary"`
+	LocalStorage            storageAreaDiff  `json:"local_storage"`
+	SessionStorage          storageAreaDiff  `json:"session_storage"`
+	Cookies                 storageAreaDiff  `json:"cookies"`
+	IndexedDB               storageAreaDiff  `json:"indexeddb"`
+	IndexedDBRecords        *storageAreaDiff `json:"indexeddb_records,omitempty"`
+	IndexedDBRecordsSkipped string           `json:"indexeddb_records_skipped,omitempty"`
+	CacheStorage            storageAreaDiff  `json:"cache_storage"`
+	ServiceWorkers          storageAreaDiff  `json:"service_workers"`
+	Summary                 map[string]int   `json:"summary"`
 }
 
 type storageAreaDiff struct {
@@ -1284,11 +1285,20 @@ func diffStorageSnapshots(left, right storageSnapshot) storageDiffReport {
 	serviceWorkers := diffStringMaps(serviceWorkerValues(left.ServiceWorkers), serviceWorkerValues(right.ServiceWorkers))
 	report := storageDiffReport{LocalStorage: local, SessionStorage: session, Cookies: cookies, IndexedDB: indexedDB, CacheStorage: cache, ServiceWorkers: serviceWorkers}
 	areas := []storageAreaDiff{local, session, cookies, indexedDB, cache, serviceWorkers}
-	if left.Dump != nil && right.Dump != nil && left.Origin == right.Origin &&
-		left.Dump.Database == right.Dump.Database && left.Dump.Store == right.Dump.Store {
-		before := indexedDBRecordValues(left)
-		after := indexedDBRecordValues(right)
-		if before != nil && after != nil {
+	if left.Dump != nil || right.Dump != nil {
+		switch {
+		case left.Dump == nil || right.Dump == nil || left.Origin != right.Origin ||
+			left.Dump.Database != right.Dump.Database || left.Dump.Store != right.Dump.Store:
+			report.IndexedDBRecordsSkipped = "Capture both snapshots on the same origin with matching --indexeddb-database and --indexeddb-store."
+		case !left.Dump.complete() || !right.Dump.complete():
+			report.IndexedDBRecordsSkipped = "Recapture partial snapshots with a larger --indexeddb-limit before comparing records."
+		default:
+			before := indexedDBRecordValues(left)
+			after := indexedDBRecordValues(right)
+			if before == nil || after == nil {
+				report.IndexedDBRecordsSkipped = "Capture valid snapshots with storage snapshot and check that snapshot.indexeddb_dump.json_lossless is true in both."
+				break
+			}
 			records := diffStringMaps(before, after)
 			report.IndexedDBRecords = &records
 			areas = append(areas, records)
@@ -1307,7 +1317,7 @@ func indexedDBRecordValues(snapshot storageSnapshot) map[string]string {
 	dump := snapshot.Dump
 	if dump.Operation != "dump" || dump.Origin == "" || dump.Origin != snapshot.Origin ||
 		dump.Database == "" || dump.Store == "" || dump.JSONLossless == nil || !*dump.JSONLossless ||
-		!dump.complete() || dump.Count != len(dump.Records) {
+		dump.Count != len(dump.Records) {
 		return nil
 	}
 	values := make(map[string]string, dump.Count)

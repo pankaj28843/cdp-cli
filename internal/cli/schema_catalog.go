@@ -2360,7 +2360,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the storage snapshot completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "Explicit 1-based page index; workers do not consume indexes and storage values are not part of this evidence."},
-				{Name: "snapshot", Type: "storage_snapshot", Required: true, Description: "Origin, localStorage, sessionStorage, cookies, IndexedDB metadata, Cache Storage request metadata, service worker registrations, and quota data; --redact safe replaces storage and cookie values with <redacted>."},
+				{Name: "snapshot", Type: "storage_snapshot", Required: true, Description: "Origin, localStorage, sessionStorage, cookies, IndexedDB metadata, optional indexeddb_dump records with fidelity and pagination markers, Cache Storage request metadata, service worker registrations, and quota data; --redact safe replaces storage and cookie values with <redacted>."},
 				{Name: "storage", Type: "storage_snapshot_summary", Required: true, Description: "Snapshot options, redaction mode, warning, and collector errors."},
 				{Name: "storage.artifact_safety", Type: "artifact_safety", Required: true, Description: "Shared artifact safety metadata: redaction mode, shareability classification, unsafe opt-in warning, and changed sensitive fields."},
 				{Name: "artifact", Type: "artifact", Required: false, Description: "JSON artifact metadata when --out is used."},
@@ -2390,7 +2390,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "left", Type: "string", Required: true, Description: "Left/before snapshot path."},
 				{Name: "right", Type: "string", Required: true, Description: "Right/after snapshot path."},
 				{Name: "has_diff", Type: "boolean", Required: true, Description: "True when any added, removed, or changed storage entries were found."},
-				{Name: "diff", Type: "storage_diff", Required: true, Description: "Added, removed, and changed entries grouped by storage area. indexeddb_records is present for complete JSON-lossless captures of the same store and origin."},
+				{Name: "diff", Type: "storage_diff", Required: true, Description: "Added, removed, and changed entries grouped by storage area. indexeddb_records is present for complete JSON-lossless captures of the same store and origin. indexeddb_records_skipped gives recovery instructions when a record capture cannot be compared."},
 			},
 		},
 		"workflow-visible-posts": {

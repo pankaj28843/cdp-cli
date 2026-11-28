@@ -795,7 +795,7 @@ jq '.snapshot.indexeddb_dump.records = [{key:"changed",value:false},{key:"added"
   | jq -e '.has_diff and .diff.summary == {added:1,removed:1,changed:1} and .diff.indexeddb_records.changed[0].before == "null" and .diff.indexeddb_records.changed[0].after == "false"' >/dev/null
 jq '.snapshot.indexeddb_dump.has_more = true' "$state_dir/idb-after.json" >"$state_dir/idb-partial.json"
 "$binary" storage diff --left "$state_dir/idb-before.json" --right "$state_dir/idb-partial.json" --json \
-  | jq -e '(.has_diff | not) and (.diff | has("indexeddb_records") | not)' >/dev/null
+  | jq -e '(.has_diff | not) and (.diff | has("indexeddb_records") | not) and (.diff.indexeddb_records_skipped | contains("--indexeddb-limit"))' >/dev/null
 storage_guard_commands=(
   "storage list --include localStorage"
   "storage get localStorage feature"
