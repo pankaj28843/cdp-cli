@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -136,4 +137,50 @@ func cacheRestoreExpression(dump cacheRestoreDump, apply, replace bool) string {
 			return {...result, failure: "write_or_inventory"};
 		}
 	})()`, jsStringLiteral(dump.Name), dump.Count, jsStringLiteral(dump.Origin), jsStringLiteral(string(dump.Entries)), replace, apply, apply)
+}
+
+func diffCacheDumps(left, right storageSnapshot) (*storageAreaDiff, string) {
+	before, after := left.CacheDump, right.CacheDump
+	if before == nil || after == nil || left.Origin != right.Origin ||
+		before.Origin != left.Origin || after.Origin != right.Origin ||
+		before.Name != after.Name {
+		return nil, "Export both snapshots on the same origin with matching --cache-name."
+	}
+	for _, dump := range []*cacheRestoreDump{before, after} {
+		if !dump.Complete {
+			if dump.Reason == "byte_limit" {
+				return nil, "Export the cache again with a larger --cache-max-bytes before comparing entries."
+			}
+			return nil, fmt.Sprintf("Cache export is incomplete (%s). Check snapshot.cache_dump.reason and export complete captures before comparing entries.", dump.Reason)
+		}
+	}
+	leftValues, rightValues := cacheEntryHashes(before), cacheEntryHashes(after)
+	if leftValues == nil || rightValues == nil {
+		return nil, "Cache entries are malformed. Export both snapshots again with cdp storage export --cache-name NAME."
+	}
+	diff := diffStringMaps(leftValues, rightValues)
+	return &diff, ""
+}
+
+func cacheEntryHashes(dump *cacheRestoreDump) map[string]string {
+	var entries []map[string]json.RawMessage
+	if dump.Origin == "" || dump.Name == "" || json.Unmarshal(dump.Entries, &entries) != nil ||
+		entries == nil || len(entries) != dump.Count {
+		return nil
+	}
+	byURL := make(map[string][]map[string]json.RawMessage)
+	for _, entry := range entries {
+		var url string
+		if json.Unmarshal(entry["url"], &url) != nil || url == "" {
+			return nil
+		}
+		// Retain the order of variants sharing a URL, which affects Cache.match.
+		byURL[url] = append(byURL[url], entry)
+	}
+	hashes := make(map[string]string, len(byURL))
+	for url, variants := range byURL {
+		data, _ := json.Marshal(variants)
+		hashes[url] = fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+	}
+	return hashes
 }

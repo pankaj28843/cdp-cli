@@ -807,6 +807,13 @@ jq '.snapshot.indexeddb_dump.records = [{key:"changed",value:false},{key:"added"
 jq '.snapshot.indexeddb_dump.has_more = true' "$state_dir/idb-after.json" >"$state_dir/idb-partial.json"
 "$binary" storage diff --left "$state_dir/idb-before.json" --right "$state_dir/idb-partial.json" --json \
   | jq -e '(.has_diff | not) and (.diff | has("indexeddb_records") | not) and (.diff.indexeddb_records_skipped | contains("--indexeddb-limit"))' >/dev/null
+jq -n '{snapshot:{origin:"https://example.test",cache_dump:{origin:"https://example.test",name:"fixture",complete:true,count:1,entries:[{url:"https://example.test/data",request_headers:[],status:200,status_text:"",response_headers:[],body:"AP8q"}]}}}' >"$state_dir/cache-before.json"
+jq '.snapshot.cache_dump.entries[0].body = "AP8r"' "$state_dir/cache-before.json" >"$state_dir/cache-after.json"
+"$binary" storage diff --left "$state_dir/cache-before.json" --right "$state_dir/cache-after.json" --json \
+  | jq -e '.has_diff and .diff.summary.changed == 1 and (.diff.cache_entries.changed | length == 1) and (.diff.cache_entries.changed[0] | .key == "https://example.test/data" and .before != .after and ([.before, .after] | all(test("^sha256:[a-f0-9]{64}$"))))' >/dev/null
+jq '.snapshot.cache_dump.complete = false | .snapshot.cache_dump.reason = "byte_limit"' "$state_dir/cache-after.json" >"$state_dir/cache-partial.json"
+"$binary" storage diff --left "$state_dir/cache-before.json" --right "$state_dir/cache-partial.json" --json \
+  | jq -e '(.has_diff | not) and (.diff | has("cache_entries") | not) and (.diff.cache_entries_skipped | contains("--cache-max-bytes"))' >/dev/null
 storage_guard_commands=(
   "storage list --include localStorage"
   "storage get localStorage feature"

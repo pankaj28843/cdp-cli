@@ -203,6 +203,8 @@ type storageDiffReport struct {
 	IndexedDBRecords        *storageAreaDiff `json:"indexeddb_records,omitempty"`
 	IndexedDBRecordsSkipped string           `json:"indexeddb_records_skipped,omitempty"`
 	CacheStorage            storageAreaDiff  `json:"cache_storage"`
+	CacheEntries            *storageAreaDiff `json:"cache_entries,omitempty"`
+	CacheEntriesSkipped     string           `json:"cache_entries_skipped,omitempty"`
 	ServiceWorkers          storageAreaDiff  `json:"service_workers"`
 	Summary                 map[string]int   `json:"summary"`
 }
@@ -1303,6 +1305,12 @@ func diffStorageSnapshots(left, right storageSnapshot) storageDiffReport {
 			records := diffStringMaps(before, after)
 			report.IndexedDBRecords = &records
 			areas = append(areas, records)
+		}
+	}
+	if left.CacheDump != nil || right.CacheDump != nil {
+		report.CacheEntries, report.CacheEntriesSkipped = diffCacheDumps(left, right)
+		if report.CacheEntries != nil {
+			areas = append(areas, *report.CacheEntries)
 		}
 	}
 	report.Summary = map[string]int{"added": 0, "removed": 0, "changed": 0}

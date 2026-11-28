@@ -2394,7 +2394,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "left", Type: "string", Required: true, Description: "Left/before snapshot path."},
 				{Name: "right", Type: "string", Required: true, Description: "Right/after snapshot path."},
 				{Name: "has_diff", Type: "boolean", Required: true, Description: "True when any added, removed, or changed storage entries were found."},
-				{Name: "diff", Type: "storage_diff", Required: true, Description: "Added, removed, and changed entries grouped by storage area. indexeddb_records is present for complete JSON-lossless captures of the same store and origin. indexeddb_records_skipped gives recovery instructions when a record capture cannot be compared."},
+				{Name: "diff", Type: "storage_diff", Required: true, Description: "Added, removed, and changed entries grouped by storage area. indexeddb_records is present for complete JSON-lossless captures of the same store and origin. indexeddb_records_skipped gives recovery instructions when a record capture cannot be compared. cache_entries contains hashes by URL for complete captures of the same named cache and origin. cache_entries_skipped explains when cache entries cannot be compared."},
 			},
 		},
 		"workflow-visible-posts": {
