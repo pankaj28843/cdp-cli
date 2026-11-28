@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/pankaj28843/cdp-cli/internal/cli"
@@ -704,6 +705,18 @@ func TestAssertAttributeTimeoutJSON(t *testing.T) {
 	}
 	if got.OK || got.Code != "timeout" || got.Data.Assertion.Selector != "button#checkout" || got.Data.Assertion.Attribute != "data-state" || !got.Data.Assertion.AttributePresent || got.Data.Assertion.Expected != "never" || got.Data.Assertion.Actual != "ready" || got.Data.Assertion.Mode != "exact" || got.Data.Assertion.Diff == nil || got.Data.Assertion.Diff.Mode != "exact" || got.Data.Assertion.Diff.Reason != "different" || got.Data.Assertion.Diff.ExpectedLength != 5 || got.Data.Assertion.Diff.ActualLength != 5 || got.Data.Assertion.Diff.ExpectedSnippet != "never" || got.Data.Assertion.Diff.ActualSnippet != "ready" || got.Data.Assertion.Passed || got.Data.Assertion.Count != 1 || got.Data.Assertion.Attempts < 2 || got.Data.Assertion.ElapsedMS <= 0 || got.Data.Assertion.PollInterval != "10ms" || !containsString(got.RemediationCommands, "cdp dom query 'button#checkout' --json") || !containsString(got.RemediationCommands, "cdp assert attribute 'button#checkout' data-state never --mode exact --json") {
 		t.Fatalf("assert attribute timeout = %+v, want timeout with last attribute diagnostics", got)
+	}
+}
+
+func TestAssertSensitiveAttributeTimeoutRedactsValues(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{{"targetId": "page-1", "type": "page", "url": "https://example.test/app"}})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"assert", "attribute", "button", "data-api-key", "synthetic-secret", "--timeout", "150ms", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitTimeout || strings.Contains(out.String()+errOut.String(), "synthetic-secret") {
+		t.Fatalf("assert attribute exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
 	}
 }
 

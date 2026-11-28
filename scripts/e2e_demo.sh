@@ -572,6 +572,12 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
 "$binary" assert count "Click target" 1 --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.expected == 1 and .assertion.actual == 1 and .assertion.count == 1 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.count == 1 and .locator.strict == true' >/dev/null
 jq -e '.assertion == "count" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null
+"$binary" eval 'document.querySelector("#action").setAttribute("data-api-key", "synthetic-attribute-secret")' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" assert attribute '#action' data-api-key synthetic-attribute-secret --timeout 2s --state-dir "$state_dir/cdp-state" --json >"$state_dir/attribute-redaction.json"
+jq -e '.matched and .actual == "<redacted>" and .expected == .actual and .assertion.actual == .actual' "$state_dir/attribute-redaction.json" >/dev/null
+if rg -q 'synthetic-attribute-secret' "$state_dir/attribute-redaction.json"; then
+  exit 1
+fi
 "$binary" assert attribute "Click target" id action --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.selector == "button#action" and .assertion.attribute == "id" and .assertion.attribute_present == true and .assertion.expected == "action" and .assertion.actual == "action" and .assertion.mode == "exact" and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action"' >/dev/null
 jq -e '.assertion == "attribute" and .matched and .count > 0 and .attempts > 0 and (has("selector") or has("items") or has("expected") or has("actual") | not)' "$state_dir/locator-evidence.json" >/dev/null

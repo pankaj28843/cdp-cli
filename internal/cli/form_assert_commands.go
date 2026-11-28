@@ -1772,6 +1772,12 @@ func (a *app) runAssertAttributeCommand(cmd *cobra.Command, query, attribute, ex
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForAttributeAssertion(assertionCtx, session, query, attribute, expected, mode, locatorOpts, poll, start)
+	if sensitiveAssertionAttribute(attribute, got.Expected) || sensitiveAssertionAttribute(attribute, got.Actual) {
+		got.Expected, got.Actual = artifacts.Redacted, artifacts.Redacted
+		if got.Diff != nil {
+			got.Diff.ExpectedSnippet, got.Diff.ActualSnippet = "", ""
+		}
+	}
 	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	if locator != nil {
 		report["locator"] = locator
@@ -1790,7 +1796,7 @@ func (a *app) runAssertAttributeCommand(cmd *cobra.Command, query, attribute, ex
 	}
 	if err != nil {
 		if timedOut {
-			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("attribute assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, attributeAssertionRemediations(query, attribute, expected, mode, selector, locatorOpts), report)
+			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("attribute assertion for %q did not pass before timeout: %v", query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, attributeAssertionRemediations(query, attribute, got.Expected, mode, selector, locatorOpts), report)
 		}
 		return err
 	}
@@ -3784,6 +3790,15 @@ func countAssertionCommand(query string, expected int, opts locatorActionOptions
 	return command + locatorAssertionFlagSuffix(opts) + " --json"
 }
 
+func sensitiveAssertionAttribute(attribute, value string) bool {
+	if artifacts.SensitiveName(attribute) || strings.EqualFold(attribute, "nonce") || artifacts.SensitiveValue(value) {
+		return true
+	}
+	redactor := artifacts.NewRedactor(artifacts.ModeSafe)
+	redactor.URL(value, "attribute")
+	return len(redactor.ChangedFields()) != 0
+}
+
 func attributeAssertionRemediations(query, attribute, expected, mode, selector string, opts locatorActionOptions) []string {
 	commands := []string{}
 	if opts.By != "css" {
@@ -3793,7 +3808,9 @@ func attributeAssertionRemediations(query, attribute, expected, mode, selector s
 		selector = query
 	}
 	commands = append(commands, "cdp dom query "+shellQuote(selector)+" --json")
-	commands = append(commands, attributeAssertionCommand(query, attribute, expected, mode, opts))
+	if expected != artifacts.Redacted && !sensitiveAssertionAttribute(attribute, expected) {
+		commands = append(commands, attributeAssertionCommand(query, attribute, expected, mode, opts))
+	}
 	return commands
 }
 
