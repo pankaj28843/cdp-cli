@@ -20,10 +20,13 @@ func (a *app) newCDPCommand() *cobra.Command {
 		Use:     "protocol",
 		Aliases: []string{"cdp"},
 		Short:   "Discover and execute raw CDP methods",
+		Long:    "Use native Chrome DevTools Protocol methods for operations without a dedicated cdp command. Discover methods with search and describe, then run them through the selected browser daemon with exec.",
 		Example: "  cdp protocol search screenshot\n" +
 			"  cdp protocol describe Page.captureScreenshot\n" +
 			"  cdp protocol examples Page.captureScreenshot\n" +
-			"  cdp protocol exec Browser.getVersion --validate --json",
+			"  cdp protocol exec Browser.getVersion --validate --json\n" +
+			"  cdp pages --json\n" +
+			"  cdp protocol exec Page.getFrameTree --target <target-id> --validate --json",
 	}
 	cmd.AddCommand(a.newProtocolMetadataCommand())
 	cmd.AddCommand(a.newProtocolDomainsCommand())
