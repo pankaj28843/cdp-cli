@@ -227,7 +227,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "snapshot",
 		Aliases: []string{"export"},
-		Short:   "Write a local forensic storage snapshot",
+		Short:   "Capture storage with snapshot or redacted export",
 		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json\n  cdp storage export --format playwright --target PAGE_ID --redact none --out private/state.json --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

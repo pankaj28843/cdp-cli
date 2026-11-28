@@ -20,7 +20,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "restore [localStorage|sessionStorage]",
 		Aliases: []string{"import"},
-		Short:   "Preview or restore application storage into an exact page target",
+		Short:   "Preview or restore storage, or import Playwright state into a new context",
 		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --redact none --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope or the explicit --playwright-url scope.",
 		Example: "  cdp storage import --new-context --from state.local.json --apply --json\n  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json\n  cdp storage import --only localStorage --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json\n  cdp storage import --only localStorage,cookies --playwright-url https://example.test/app --target PAGE_ID --from state.local.json --json\n  cdp storage import --only opfs --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json",
 		Args:    cobra.MaximumNArgs(1),
