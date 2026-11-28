@@ -858,6 +858,7 @@ func commandExamples(path string) []string {
 		},
 		"cdp workflow network-failures": {
 			"cdp workflow network-failures --wait 2s --json",
+			"cdp workflow network-failures --include-response-bodies --wait 2s --json",
 			"cdp workflow network-failures --url-contains localhost --json",
 			"cdp workflow network-failures --target-index 2 --wait 2s --json",
 		},

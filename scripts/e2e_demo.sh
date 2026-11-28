@@ -1221,6 +1221,14 @@ sleep 0.5
 wait "$network_pid"
 require_artifact "$network_output"
 jq -e --arg probe "$probe_id" '.ok == true and (.requests[] | select((.url | contains($probe)) and .status == 503))' "$network_output" >/dev/null
+failure_body_output="$state_dir/network-failure-bodies.json"
+TMPDIR="$state_dir" "$binary" workflow network-failures --include-response-bodies --wait 3s --state-dir "$state_dir/cdp-state" --json >"$failure_body_output" &
+failure_body_pid=$!
+sleep 0.5
+"$binary" eval "Promise.all([fetch('$app_url/api/ok'), fetch('$app_url/api/fail?body=$probe_id')]).then(rs => Promise.all(rs.map(r => r.text())))" --state-dir "$state_dir/cdp-state" --await-promise --json >/dev/null
+wait "$failure_body_pid"
+failure_body_path="$(jq -er --arg probe "$probe_id" '.body_artifacts | select(length == 1) | .[0] | select((.url | endswith($probe)) and (.safety.shareable == false)) | .path' "$failure_body_output")"
+jq -e '.ok == false' "$failure_body_path" >/dev/null
 network_control_target_id="$("$binary" pages --state-dir "$state_dir/cdp-state" --json | jq -er --arg url "$app_url" '([.pages[] | select(.url | startswith($url))][0].id) | select(type == "string" and length > 0)')"
 network_control_target_index="$("$binary" pages --state-dir "$state_dir/cdp-state" --json | jq -er --arg id "$network_control_target_id" '([.pages[].id] | index($id)) as $index | if $index == null then empty else $index + 1 end')"
 network_block_probe="$(date +%s%N)"

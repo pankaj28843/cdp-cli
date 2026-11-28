@@ -2,9 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/pankaj28843/cdp-cli/internal/artifacts"
 	"github.com/spf13/cobra"
 )
 
@@ -88,7 +90,7 @@ func (a *app) newWorkflowNetworkFailuresCommand() *cobra.Command {
 	var urlContains string
 	var titleContains string
 	var targetIndex int
-	var dryRun bool
+	var dryRun, includeResponseBodies bool
 	var wait time.Duration
 	var limit int
 	cmd := &cobra.Command{
@@ -104,7 +106,11 @@ func (a *app) newWorkflowNetworkFailuresCommand() *cobra.Command {
 				return commandError("usage", "usage", "--wait and --limit must be non-negative", ExitUsage, []string{"cdp workflow network-failures --wait 2s --json"})
 			}
 			if dryRun {
-				return a.renderDiagnosticPlan(cmd, "", targetIndex, wait, []string{"Network.enable"}, []string{"Summarize failed requests"})
+				actions := []string{"Summarize failed requests"}
+				if includeResponseBodies {
+					actions = append(actions, "Network.getResponseBody", "Write bounded HTTP error bodies to a private temporary directory")
+				}
+				return a.renderDiagnosticPlan(cmd, "", targetIndex, wait, []string{"Network.enable"}, actions)
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -126,7 +132,6 @@ func (a *app) newWorkflowNetworkFailuresCommand() *cobra.Command {
 				)
 			}
 			lines := networkRequestLines(requests)
-			_ = session.Close(ctx)
 			report := map[string]any{
 				"ok":       true,
 				"target":   pageRow(target),
@@ -143,6 +148,43 @@ func (a *app) newWorkflowNetworkFailuresCommand() *cobra.Command {
 					},
 				},
 			}
+			if includeResponseBodies {
+				const bodyCountLimit, bodySizeLimit = 20, 256 * 1024
+				records := make([]networkCaptureRecord, 0, bodyCountLimit)
+				attempted := 0
+				for _, request := range requests {
+					if attempted == bodyCountLimit || ctx.Err() != nil {
+						break
+					}
+					if request.Status < 400 {
+						continue
+					}
+					attempted++
+					record := networkCaptureRecord{ID: request.ID, URL: request.URL, MimeType: request.MimeType}
+					_ = enrichResponseBody(ctx, client, session.SessionID, &record, bodySizeLimit)
+					if record.Body != nil && record.Body.Text != "" {
+						records = append(records, record)
+					}
+				}
+				report["body_artifacts"] = []map[string]any{}
+				if len(records) > 0 {
+					dir, err := os.MkdirTemp("", "cdp-network-bodies-")
+					if err != nil {
+						return fmt.Errorf("create private response body directory: %w", err)
+					}
+					safety := artifacts.NewRedactor(artifacts.ModeNone).Metadata(true, "Response bodies may contain private data. Keep these files local.")
+					bodies, _, err := writeNetworkBodyArtifacts(dir, records, bodyCountLimit, safety)
+					if err != nil {
+						_ = os.RemoveAll(dir)
+						return err
+					}
+					report["body_artifacts"] = bodies
+					for _, body := range bodies {
+						lines = append(lines, fmt.Sprintf("Response body %s: %s", body["request_id"], body["path"]))
+					}
+				}
+			}
+			_ = session.Close(ctx)
 			report["executed_commands"] = commands.snapshot()
 			addWorkflowTargetIndex(report, targetIndex)
 			return a.render(ctx, strings.Join(lines, "\n"), report)
@@ -155,5 +197,6 @@ func (a *app) newWorkflowNetworkFailuresCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the planned operations without connecting to Chrome")
 	cmd.Flags().DurationVar(&wait, "wait", time.Second, "how long to collect network events")
 	cmd.Flags().IntVar(&limit, "limit", 50, "maximum number of requests to return; use 0 for no limit")
+	cmd.Flags().BoolVar(&includeResponseBodies, "include-response-bodies", false, "save up to 20 HTTP error bodies as private temporary files (256 KiB each)")
 	return cmd
 }

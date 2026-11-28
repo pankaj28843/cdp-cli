@@ -981,6 +981,9 @@ grep -Fq 'validated non-empty JSON and HTML' <<<"$lighthouse_help"
 "$binary" schema workflow-console-errors --json | jq -e '.ok == true and .schema.name == "workflow-console-errors" and (.schema.fields | map(.name) | index("target_index"))' >/dev/null
 "$binary" schema workflow-network-failures --json | jq -e '.ok == true and .schema.name == "workflow-network-failures" and (.schema.fields | map(.name) | index("target_index"))' >/dev/null
 "$binary" schema workflow-submit-search --json | jq -e '.ok == true and .schema.name == "workflow-submit-search" and (.schema.fields | map(.name) | index("target_index")) and (.schema.fields | map(.name) | index("stop_state"))' >/dev/null
+TMPDIR="$state_dir" "$binary" workflow network-failures --include-response-bodies --dry-run --json \
+  | jq -e '.ok and .dry_run and (.source_commands | any(. == "Network.getResponseBody"))' >/dev/null
+test -z "$(find "$state_dir" -maxdepth 1 -name 'cdp-network-bodies-*' -print)"
 for workflow in verify perf a11y console-errors network-failures; do
   plan_args=()
   case "$workflow" in verify|perf|a11y) plan_args=(https://example.test);; esac

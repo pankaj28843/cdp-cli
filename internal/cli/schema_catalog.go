@@ -2912,6 +2912,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for selection when --target-index was supplied."},
 				{Name: "requests", Type: "array<network_request>", Required: true, Description: "Failed request rows."},
+				{Name: "body_artifacts", Type: "array<network_body_artifact>", Description: "Local-only paths for available HTTP error bodies when --include-response-bodies is used."},
 				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "Workflow name, count, wait, truncation, and suggested next commands."},
 			},
 		},
