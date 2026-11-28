@@ -391,6 +391,7 @@ func TestProtocolExecClassifiesChromeRejection(t *testing.T) {
 			}
 
 			var got struct {
+				Message             string   `json:"message"`
 				OK                  bool     `json:"ok"`
 				Code                string   `json:"code"`
 				Class               string   `json:"err_class"`
@@ -411,6 +412,9 @@ func TestProtocolExecClassifiesChromeRejection(t *testing.T) {
 			}
 			if got.Data.Method != test.method || got.Data.ProtocolCode != -32601 || got.Data.ProtocolMessage != "method not found" || got.Data.Scope != test.name || got.Data.TargetID != test.target {
 				t.Fatalf("protocol rejection data = %+v, want method/code/message/scope/target", got.Data)
+			}
+			if !strings.Contains(got.Message, "unavailable in "+test.name+" scope") || !strings.Contains(got.Message, "static metadata") {
+				t.Fatalf("method-not-found error lacks scope and metadata guidance: %q", got.Message)
 			}
 			for _, remediation := range got.RemediationCommands {
 				if strings.Contains(remediation, "doctor") || strings.Contains(remediation, "daemon") {

@@ -733,17 +733,16 @@ func protocolCommandError(method, scope, targetID string, err error) error {
 	if targetID != "" {
 		data["target_id"] = targetID
 	}
-	return commandErrorWithData(
-		"cdp_command_failed",
-		"protocol",
-		fmt.Sprintf("Chrome rejected %s: %s (%d)", method, protocolErr.Message, protocolErr.Code),
-		ExitCheckFailed,
-		[]string{
-			"cdp protocol describe " + method + " --json",
-			"cdp protocol examples " + method + " --json",
-		},
-		data,
-	)
+	message := fmt.Sprintf("Chrome rejected %s: %s (%d)", method, protocolErr.Message, protocolErr.Code)
+	remediation := []string{"cdp protocol describe " + method + " --json", "cdp protocol examples " + method + " --json"}
+	if protocolErr.Code == -32601 {
+		message = fmt.Sprintf("%s is unavailable in %s scope on this Chrome runtime (%d). Check the documented scope before retrying. Protocol describe reports static metadata.", method, scope, protocolErr.Code)
+		if method == "PWA.getOsAppState" {
+			message += " For native Chrome app identity and standalone launch checks, see the PWA instructions in cdp guide."
+			remediation = []string{"cdp guide"}
+		}
+	}
+	return commandErrorWithData("cdp_command_failed", "protocol", message, ExitCheckFailed, remediation, data)
 }
 
 func (a *app) attachProtocolTargetSession(ctx context.Context, targetID, urlContains, titleContains, targetType string) (*cdp.PageSession, cdp.TargetInfo, error) {
