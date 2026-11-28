@@ -2343,6 +2343,18 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "storage", Type: "indexeddb_result", Required: true, Description: "Database/store metadata, record values, dump pagination, json_lossless, restore preview and apply fields, mutation booleans, and counts."},
 			},
 		},
+		"storage-service-worker-restore": {
+			Name:        "storage-service-worker-restore",
+			Description: "Preview or restore a selected service worker registration from a snapshot.",
+			Fields: []schemaField{
+				{Name: "ok", Type: "boolean", Required: true, Description: "True when the preview or registration completed."},
+				{Name: "dry_run", Type: "boolean", Required: true, Description: "True when Chrome did not attempt registration."},
+				{Name: "applied", Type: "boolean", Required: true, Description: "Chrome accepted registration. Activation can follow later."},
+				{Name: "scope_url", Type: "string", Required: true, Description: "Saved registration scope."},
+				{Name: "script_url", Type: "string", Required: true, Description: "Saved active worker script URL."},
+				{Name: "type", Type: "string", Required: true, Description: "Explicit registration script type."},
+			},
+		},
 		"storage-service-workers": {
 			Name:        "storage-service-workers",
 			Description: "Service worker registration list/unregister result with optional page-only 1-based --target-index selection.",

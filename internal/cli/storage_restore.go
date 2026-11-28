@@ -294,6 +294,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	indexedDB.Use = "indexeddb"
 	indexedDB.Example = "  cdp storage restore indexeddb --target PAGE_ID --from snapshot.local.json --apply --json"
 	cmd.AddCommand(indexedDB)
+	cmd.AddCommand(a.newStorageServiceWorkerRestoreCommand())
 	return cmd
 }
 

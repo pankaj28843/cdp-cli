@@ -1496,8 +1496,21 @@ cache_restore=(storage import --only cache "${cache_scope[@]}" --from "$cache_sn
   | jq -e '.ok == true and (.storage.cleared | index("cdp-demo-cache"))' >/dev/null
 "$binary" storage service-workers list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e --arg scope "$app_url/" '.ok == true and (.storage.registrations[] | select(.scope_url == $scope))' >/dev/null
+"$binary" storage export --include service-workers --out "$state_dir/workers.local.json" "${cache_scope[@]}" \
+  | jq -e --arg script "$app_url/sw.js" 'any(.snapshot.service_workers[]; .active.script_url == $script)' >/dev/null
 "$binary" storage service-workers unregister --scope "$app_url/" --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e --arg scope "$app_url/" '.ok == true and .storage.found == true and (.storage.unregistered[] | select(.scope_url == $scope and .result == true))' >/dev/null
+jq --arg scope "$app_url/" '(.snapshot.service_workers[] | select(.scope_url == $scope) | .active.script_url) = "https://example.test/sw.js"' "$state_dir/workers.local.json" >"$state_dir/workers-wrong-origin.local.json"
+if "$binary" storage restore service-workers --scope "$app_url/" --type classic --from "$state_dir/workers-wrong-origin.local.json" "${cache_scope[@]}" --apply >"$state_dir/worker-rejected.json"; then
+  echo "cross-origin service worker was accepted" >&2
+  exit 1
+fi
+jq -e '.code == "service_worker_origin_mismatch" and (.message | contains("Preview again without --apply"))' "$state_dir/worker-rejected.json" >/dev/null
+worker_restore=(storage restore service-workers --scope "$app_url/" --type classic --from "$state_dir/workers.local.json" "${cache_scope[@]}")
+"$binary" "${worker_restore[@]}" | jq -e '.ok and .dry_run and (.applied | not)' >/dev/null
+"$binary" storage service-workers list "${cache_scope[@]}" | jq -e '.storage.count == 0' >/dev/null
+"$binary" "${worker_restore[@]}" --apply | jq -e --arg script "$app_url/sw.js" '.ok and .applied and .script_url == $script' >/dev/null
+"$binary" storage service-workers list "${cache_scope[@]}" | jq -e --arg scope "$app_url/" 'any(.storage.registrations[]; .scope_url == $scope)' >/dev/null
 "$binary" screenshot --state-dir "$state_dir/cdp-state" --out "$state_dir/demo.png" --json \
   | jq -e --arg path "$state_dir/demo.png" '.ok == true and .screenshot.path == $path and .screenshot.bytes > 0' >/dev/null
 require_artifact "$state_dir/demo.png"

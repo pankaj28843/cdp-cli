@@ -814,6 +814,11 @@ jq '.snapshot.cache_dump.entries[0].body = "AP8r"' "$state_dir/cache-before.json
 jq '.snapshot.cache_dump.complete = false | .snapshot.cache_dump.reason = "byte_limit"' "$state_dir/cache-after.json" >"$state_dir/cache-partial.json"
 "$binary" storage diff --left "$state_dir/cache-before.json" --right "$state_dir/cache-partial.json" --json \
   | jq -e '(.has_diff | not) and (.diff | has("cache_entries") | not) and (.diff.cache_entries_skipped | contains("--cache-max-bytes"))' >/dev/null
+"$binary" schema storage-service-worker-restore --json | jq -e '.ok and any(.schema.fields[]; .name == "applied")' >/dev/null
+if "$binary" storage restore service-workers --target fixture --scope https://example.test/ --type classic --from "$state_dir/missing-snapshot.json" --json >"$state_dir/sw-restore.json"; then
+  exit 1
+fi
+jq -e '.code == "invalid_service_worker_snapshot"' "$state_dir/sw-restore.json" >/dev/null
 storage_guard_commands=(
   "storage list --include localStorage"
   "storage get localStorage feature"
