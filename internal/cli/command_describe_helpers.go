@@ -799,7 +799,7 @@ func commandExamples(path string) []string {
 		},
 		"cdp workflow a11y": {
 			"cdp workflow a11y 'https://example.com' --wait 5s --json",
-			"cdp workflow a11y 'https://example.com' --limit 50 --wait 5s --json",
+			"cdp workflow a11y 'https://example.com' --interactive-only --json",
 			"cdp workflow a11y --target-index 2 --wait 5s --json",
 			"cdp workflow a11y 'https://example.com' --target-index 2 --wait 5s --json",
 		},

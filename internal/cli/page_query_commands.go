@@ -188,6 +188,8 @@ type evalError struct {
 	Message string `json:"message"`
 }
 
+const observeInteractiveSelector = "a[href], button, input, textarea, select, [role=button], [role=link], [role=menuitem], [contenteditable=true]"
+
 func (a *app) newObserveCommand() *cobra.Command {
 	var targetID string
 	var urlContains string
@@ -242,7 +244,7 @@ func (a *app) newObserveCommand() *cobra.Command {
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
-	cmd.Flags().StringVar(&selector, "selector", "a[href], button, input, textarea, select, [role=button], [role=link], [role=menuitem], [contenteditable=true]", "CSS selector for candidate interactive elements")
+	cmd.Flags().StringVar(&selector, "selector", observeInteractiveSelector, "CSS selector for candidate interactive elements")
 	cmd.Flags().IntVar(&limit, "limit", 50, "maximum interactive elements to return; use 0 for no limit")
 	return cmd
 }

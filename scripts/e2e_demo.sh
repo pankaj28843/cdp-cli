@@ -1770,6 +1770,13 @@ jq -e --arg id "$protocol_index_target_id" --argjson index "$protocol_index" '.o
 diagnostic_a11y_index_report="$state_dir/workflow-a11y-target-index.json"
 "$binary" workflow a11y --target-index "$protocol_index" --wait 0s --limit 1 --state-dir "$state_dir/cdp-state" --json >"$diagnostic_a11y_index_report"
 jq -e --arg id "$protocol_index_target_id" --argjson index "$protocol_index" '.ok == true and .target.id == $id and .target_index == $index and .workflow.requested_url == "" and (.workflow.collector_errors | length == 0)' "$diagnostic_a11y_index_report" >/dev/null
+diagnostic_a11y_interactive=(workflow a11y --interactive-only --target-index "$protocol_index" --wait 0s --state-dir "$state_dir/cdp-state" --json)
+"$binary" "${diagnostic_a11y_interactive[@]}" >"$state_dir/workflow-a11y-interactive-before.json"
+"$binary" eval 'document.body.insertAdjacentHTML("beforeend", "<section id=a11y-synthetic-probe><h1>First</h1><h4>Skipped</h4><img width=10 height=10><button></button><button disabled></button><button hidden></button><button aria-label=Named></button></section>"); true' --target "$protocol_index_target_id" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .result.value' >/dev/null
+"$binary" "${diagnostic_a11y_interactive[@]}" \
+  | jq -e --slurpfile before "$state_dir/workflow-a11y-interactive-before.json" '.ok and .a11y.interactive_only and .a11y.images_without_alt == 0 and .a11y.heading_skips == 0 and .a11y.form_controls_without_name == ($before[0].a11y.form_controls_without_name + 1) and .workflow.issue_count == ($before[0].workflow.issue_count + 1)' >/dev/null
+"$binary" eval 'document.querySelector("#a11y-synthetic-probe").remove(); true' --target "$protocol_index_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
 diagnostic_perf_index_trace="$state_dir/workflow-perf-target-index.json"
 diagnostic_perf_index_report="$state_dir/workflow-perf-target-index-report.json"
 "$binary" workflow perf --target-index "$protocol_index" --wait 0s --trace "$diagnostic_perf_index_trace" --state-dir "$state_dir/cdp-state" --json >"$diagnostic_perf_index_report"

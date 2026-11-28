@@ -2781,7 +2781,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "cleanup", Type: "workflow_page_cleanup", Required: true, Description: "Metadata-only exact-target cleanup for URL-created pages; closed is reported only after target_gone, while caller-owned indexed pages report skipped=true and reason=caller_owned."},
 				{Name: "requests", Type: "array<network_request>", Required: true, Description: "Failed network request rows observed during the signal window."},
 				{Name: "messages", Type: "array<console_message>", Required: true, Description: "Console/log errors and warnings observed during the signal window."},
-				{Name: "a11y", Type: "object", Required: true, Description: "Accessibility signal counts and suggested follow-up commands."},
+				{Name: "a11y", Type: "object", Required: true, Description: "Accessibility signal counts and suggested follow-up commands. With interactive_only enabled, passive checks report zero and issue_count counts each unnamed interactive element once."},
 				{Name: "workflow", Type: "workflow_summary", Required: true, Description: "Workflow name, created_page ownership, counts, wait, truncation, collector metadata, and next commands."},
 			},
 		},

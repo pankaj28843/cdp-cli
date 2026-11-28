@@ -438,8 +438,8 @@ func collectPageLoadStorageKeys(ctx context.Context, session *cdp.PageSession) (
 	return storage, nil
 }
 
-func workflowA11yExpression() string {
-	return `(() => {
+func workflowA11yExpression(interactiveOnly bool) string {
+	return fmt.Sprintf(`(() => {
   "__cdp_cli_workflow_a11y__";
   const byTag = (selector, all = false) => {
     try {
@@ -459,6 +459,20 @@ func workflowA11yExpression() string {
       (element.getAttribute("value") || "").trim() !== ""
     );
   };
+  if (%t) {
+    const norm = (value) => String(value ?? "").trim().replace(/\s+/g, " ");
+    %s
+    const unnamed = byTag(%s + ", area[href], summary, [tabindex], [contenteditable=''], [contenteditable=plaintext-only], [role=checkbox], [role=combobox], [role=radio], [role=slider], [role=switch], [role=tab], [role=textbox]").filter((element) =>
+      !element.matches(":disabled, input[type=hidden]") &&
+      !element.closest("[inert], [aria-hidden=true], [aria-disabled=true]") &&
+      element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible" &&
+      !accessibleName(element)
+    );
+    return {
+      form_controls_without_name: unnamed.filter((element) => element.matches("button, input, textarea, select")).length,
+      focusable_without_label: unnamed.length,
+    };
+  }
   const images = byTag("img");
   const controls = byTag("button, input, textarea, select, option");
   const focusables = byTag("a, button, input, textarea, select, [tabindex]");
@@ -481,7 +495,7 @@ func workflowA11yExpression() string {
     heading_skips: headingSkips,
     focusable_without_label: focusables.filter((element) => !hasAccessibleName(element)).length,
   };
-})();`
+})();`, interactiveOnly, accessibleNameHelpersJS(), jsStringLiteral(observeInteractiveSelector))
 }
 
 func pageLoadStorageExpression() string {

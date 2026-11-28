@@ -201,7 +201,7 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 	var wait time.Duration
 	var limit int
 	var targetIndex int
-	var dryRun bool
+	var dryRun, interactiveOnly bool
 	cmd := &cobra.Command{
 		Use:     "a11y [url]",
 		Short:   "Run a focused accessibility workflow",
@@ -220,7 +220,11 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 				return err
 			}
 			if dryRun {
-				return a.renderDiagnosticPlan(cmd, rawURL, targetIndex, wait, []string{"Runtime.enable", "Log.enable", "Network.enable"}, []string{"Runtime.evaluate (accessibility signals)"})
+				signal := "Runtime.evaluate (accessibility signals)"
+				if interactiveOnly {
+					signal = "Runtime.evaluate (interactive accessibility signals)"
+				}
+				return a.renderDiagnosticPlan(cmd, rawURL, targetIndex, wait, []string{"Runtime.enable", "Log.enable", "Network.enable"}, []string{signal})
 			}
 			fallback := wait + 10*time.Second
 			if fallback < 30*time.Second {
@@ -295,7 +299,7 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 				errorMessages[i].ID = i
 			}
 
-			signalResult, err := session.Evaluate(ctx, workflowA11yExpression(), true)
+			signalResult, err := session.Evaluate(ctx, workflowA11yExpression(interactiveOnly), true)
 			if err != nil {
 				collectorErrors = append(collectorErrors, collectorError("signals", err))
 			}
@@ -308,6 +312,9 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 				}
 			}
 			issueCount := a11ySignals.ImagesWithoutAlt + a11ySignals.FormControlsWithoutName + a11ySignals.HeadingSkips + a11ySignals.FocusableWithoutLabel
+			if interactiveOnly {
+				issueCount = a11ySignals.FocusableWithoutLabel
+			}
 
 			cleanup := cleanupGuard.cleanup()
 			closeRenderedExtractSession(session, nil)
@@ -318,6 +325,7 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 				"requests": failedRequests,
 				"messages": errorMessages,
 				"a11y": map[string]any{
+					"interactive_only":           interactiveOnly,
 					"images_without_alt":         a11ySignals.ImagesWithoutAlt,
 					"form_controls_without_name": a11ySignals.FormControlsWithoutName,
 					"heading_skips":              a11ySignals.HeadingSkips,
@@ -356,5 +364,6 @@ func (a *app) newWorkflowA11yCommand() *cobra.Command {
 	cmd.Flags().DurationVar(&wait, "wait", 5*time.Second, "how long to collect evidence before sampling signals")
 	cmd.Flags().IntVar(&limit, "limit", 100, "maximum number of events per collector; use 0 for no limit")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "use the 1-based existing page index; workers do not consume indexes")
+	cmd.Flags().BoolVar(&interactiveOnly, "interactive-only", false, "check accessible names of visible, enabled interactive elements")
 	return cmd
 }

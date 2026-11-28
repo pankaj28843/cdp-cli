@@ -136,7 +136,7 @@ func collectResponsiveViewport(ctx context.Context, client browserEventClient, s
 	}
 	if includeSet["a11y"] {
 		var signals workflowA11ySignals
-		if err := evaluateJSONValue(ctx, session, workflowA11yExpression(), "responsive-audit a11y", &signals); err == nil {
+		if err := evaluateJSONValue(ctx, session, workflowA11yExpression(false), "responsive-audit a11y", &signals); err == nil {
 			viewportReport["a11y"] = signals
 		} else {
 			collectorErrors = append(collectorErrors, collectorError("a11y", err))
