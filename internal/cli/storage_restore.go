@@ -20,21 +20,27 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 		Use:     "restore [localStorage|sessionStorage]",
 		Aliases: []string{"import"},
 		Short:   "Preview or restore application storage into an exact page target",
-		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only localStorage,sessionStorage --target PAGE_ID --from snapshot.local.json --json",
+		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction. If a later Web Storage write fails, check the reported counts before retrying.",
+		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only localStorage,sessionStorage,indexeddb --target PAGE_ID --from snapshot.local.json --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names := args
 			if cmd.Flags().Changed("only") {
 				if len(args) != 0 || len(only) == 0 {
-					return commandError("usage", "usage", "Select Web Storage with either a positional backend or --only localStorage,sessionStorage.", ExitUsage, []string{"cdp storage restore --help"})
+					return commandError("usage", "usage", "Select one positional backend or pass --only localStorage,sessionStorage,indexeddb.", ExitUsage, []string{"cdp storage restore --help"})
 				}
 				names = only
 			}
 			if len(names) == 0 {
-				return commandError("usage", "usage", "Select localStorage or sessionStorage, or pass --only localStorage,sessionStorage.", ExitUsage, []string{"cdp storage restore --help"})
+				return commandError("usage", "usage", "Select a backend such as localStorage, or pass --only localStorage,sessionStorage,indexeddb.", ExitUsage, []string{"cdp storage restore --help"})
 			}
 			var backends []webStorageBackend
+			var includeIndexedDB bool
 			for _, name := range names {
+				if strings.EqualFold(strings.TrimSpace(name), "indexeddb") {
+					includeIndexedDB = true
+					continue
+				}
 				backend, err := normalizeWebStorageBackend(name)
 				if err != nil {
 					return err
@@ -47,9 +53,33 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			if targetID == "" || path == "" {
 				return commandError("usage", "usage", "storage restore requires --from and an exact --target ID", ExitUsage, []string{"cdp storage restore --help"})
 			}
-			origin, areas, err := readWebStorageRestore(path, backends)
+			data, err := os.ReadFile(path)
 			if err != nil {
 				return commandError("invalid_storage_snapshot", "usage", err.Error(), ExitUsage, []string{"cdp storage snapshot --help"})
+			}
+			var origin string
+			var areas map[string][]storageRestoreEntry
+			if len(backends) > 0 {
+				origin, areas, err = decodeWebStorageRestore(data, backends)
+				if err != nil {
+					return commandError("invalid_storage_snapshot", "usage", err.Error(), ExitUsage, []string{"cdp storage snapshot --help"})
+				}
+			}
+			var dump indexedDBOperationResult
+			var indexedDBExpression string
+			if includeIndexedDB {
+				dump, err = decodeIndexedDBRestore(data, replace)
+				if err != nil {
+					return invalidIndexedDBDump(err)
+				}
+				if origin != "" && origin != dump.Origin {
+					return invalidIndexedDBDump(fmt.Errorf("IndexedDB and Web Storage origins differ. Export both from one page and retry"))
+				}
+				origin = dump.Origin
+				indexedDBExpression, err = indexedDBRestoreExpression(dump, apply, replace)
+				if err != nil {
+					return err
+				}
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -106,12 +136,20 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 					return {origin_matches: true, applied, removed, remove_candidates, failed: true};
 				}
 			})()`, jsStringLiteral(origin), input, replace, apply)
+			if includeIndexedDB {
+				expression = fmt.Sprintf(`(async () => {
+					const indexeddb = await %s;
+					if (indexeddb.failure) return {indexeddb};
+					return {...%s, indexeddb};
+				})()`, indexedDBExpression, expression)
+			}
 			var result struct {
-				OriginMatches    bool `json:"origin_matches"`
-				Applied          int  `json:"applied"`
-				Removed          int  `json:"removed"`
-				RemoveCandidates int  `json:"remove_candidates"`
-				Failed           bool `json:"failed"`
+				OriginMatches    bool                   `json:"origin_matches"`
+				Applied          int                    `json:"applied"`
+				Removed          int                    `json:"removed"`
+				RemoveCandidates int                    `json:"remove_candidates"`
+				Failed           bool                   `json:"failed"`
+				IndexedDB        indexedDBRestoreResult `json:"indexeddb"`
 			}
 			if err := evaluateJSONValueInContext(ctx, session, contextID, expression, "storage restore", &result); err != nil {
 				return err
@@ -125,19 +163,31 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			if len(backends) == 1 && !cmd.Flags().Changed("only") {
 				report["backend"] = backends[0].Output
 			} else {
-				selected := make([]string, 0, len(backends))
+				selected := make([]string, 0, len(names))
 				for _, backend := range backends {
 					selected = append(selected, backend.Output)
 				}
+				if includeIndexedDB {
+					selected = append(selected, "indexeddb")
+				}
 				report["backends"] = selected
+			}
+			if includeIndexedDB {
+				report["indexeddb"] = result.IndexedDB.report(dump, apply, replace)
+				if err := result.IndexedDB.err(origin, report); err != nil {
+					return err
+				}
 			}
 			if !result.OriginMatches {
 				return commandErrorWithData("storage_origin_mismatch", "check_failed", "Choose a destination page on "+origin+" and retry with its exact --target ID.", ExitCheckFailed, []string{"cdp pages --json"}, report)
 			}
 			if result.Failed {
-				return commandErrorWithData("storage_restore_failed", "check_failed", "Check the applied and removed counts before retrying. If the destination is out of quota, free space and retry with the same snapshot.", ExitCheckFailed, []string{"cdp storage list --help"}, report)
+				return commandErrorWithData("storage_restore_failed", "check_failed", "Check the applied and removed counts, including any committed IndexedDB records, before retrying. If the destination is out of quota, free space and retry with the same snapshot.", ExitCheckFailed, []string{"cdp storage list --help"}, report)
 			}
-			human := fmt.Sprintf("storage restore applied %d of %d entries", result.Applied, total)
+			human := fmt.Sprintf("storage restore applied %d of %d Web Storage entries", result.Applied, total)
+			if includeIndexedDB {
+				human += fmt.Sprintf(", applied %d of %d IndexedDB records", result.IndexedDB.applied(dump, apply), dump.Count)
+			}
 			if replace {
 				human += fmt.Sprintf(", removed %d of %d extra entries", result.Removed, result.RemoveCandidates)
 			}
@@ -147,8 +197,8 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	cmd.Flags().StringVar(&targetID, "target", "", "exact destination page target ID")
 	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp storage snapshot file")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
-	cmd.Flags().BoolVar(&replace, "replace", false, "remove destination keys absent from the snapshot after captured writes succeed")
-	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated Web Storage backends to restore")
+	cmd.Flags().BoolVar(&replace, "replace", false, "replace selected storage instead of merging; IndexedDB requires a complete dump")
+	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated backends to restore: localStorage, sessionStorage, indexeddb")
 	indexedDB := a.newStorageIndexedDBRestoreCommand()
 	indexedDB.Use = "indexeddb"
 	indexedDB.Example = "  cdp storage restore indexeddb --target PAGE_ID --from snapshot.local.json --apply --json"
@@ -161,11 +211,7 @@ type storageRestoreEntry struct {
 	Value *string `json:"value"`
 }
 
-func readWebStorageRestore(path string, backends []webStorageBackend) (string, map[string][]storageRestoreEntry, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", nil, err
-	}
+func decodeWebStorageRestore(data []byte, backends []webStorageBackend) (string, map[string][]storageRestoreEntry, error) {
 	type areaSnapshot struct {
 		Count   int                   `json:"count"`
 		Entries []storageRestoreEntry `json:"entries"`

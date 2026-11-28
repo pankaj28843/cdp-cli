@@ -23,9 +23,13 @@ func (a *app) newStorageIndexedDBRestoreCommand() *cobra.Command {
 			if targetID == "" || path == "" {
 				return commandError("usage", "usage", "IndexedDB restore requires --from and an exact --target ID", ExitUsage, []string{"cdp storage indexeddb restore --help"})
 			}
-			dump, err := readIndexedDBRestore(path, replace)
+			data, err := os.ReadFile(path)
 			if err != nil {
-				return commandError("invalid_indexeddb_dump", "usage", err.Error(), ExitUsage, []string{"cdp storage indexeddb dump --help"})
+				return invalidIndexedDBDump(err)
+			}
+			dump, err := decodeIndexedDBRestore(data, replace)
+			if err != nil {
+				return invalidIndexedDBDump(err)
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -34,10 +38,7 @@ func (a *app) newStorageIndexedDBRestoreCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			var result struct {
-				Failure  string `json:"failure"`
-				Existing int    `json:"existing"`
-			}
+			var result indexedDBRestoreResult
 			expression, err := indexedDBRestoreExpression(dump, apply, replace)
 			if err != nil {
 				return err
@@ -45,24 +46,11 @@ func (a *app) newStorageIndexedDBRestoreCommand() *cobra.Command {
 			if err := evaluateJSONValueInContext(ctx, session, contextID, expression, "indexeddb restore", &result); err != nil {
 				return err
 			}
-			applied := 0
-			if apply && result.Failure == "" {
-				applied = dump.Count
+			report := map[string]any{"ok": result.Failure == "", "target": pageRow(target), "storage": result.report(dump, apply, replace)}
+			if err := result.err(dump.Origin, report); err != nil {
+				return err
 			}
-			report := map[string]any{"ok": result.Failure == "", "target": pageRow(target), "storage": map[string]any{
-				"operation": "restore", "origin": dump.Origin, "database": dump.Database, "store": dump.Store,
-				"dry_run": !apply, "replace": replace, "count": dump.Count, "applied": applied, "existing": result.Existing,
-			}}
-			switch result.Failure {
-			case "":
-				return a.render(ctx, fmt.Sprintf("indexeddb restore applied %d of %d records", applied, dump.Count), report)
-			case "origin":
-				return commandErrorWithData("storage_origin_mismatch", "check_failed", "Choose a destination page on "+dump.Origin+" and retry with its exact --target ID.", ExitCheckFailed, []string{"cdp pages --json"}, report)
-			case "store":
-				return commandErrorWithData("indexeddb_store_unavailable", "check_failed", "Open the destination app and let it initialize the database and store before retrying in preview mode.", ExitCheckFailed, []string{"cdp storage indexeddb list --help"}, report)
-			default:
-				return commandErrorWithData("indexeddb_restore_aborted", "check_failed", "The transaction rolled back. Check that the dump keys match the destination store key path and that the records satisfy its unique indexes before retrying.", ExitCheckFailed, []string{"cdp storage indexeddb list --help"}, report)
-			}
+			return a.render(ctx, fmt.Sprintf("indexeddb restore applied %d of %d records", result.applied(dump, apply), dump.Count), report)
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "exact destination page target ID")
@@ -72,7 +60,43 @@ func (a *app) newStorageIndexedDBRestoreCommand() *cobra.Command {
 	return cmd
 }
 
-func readIndexedDBRestore(path string, replace bool) (indexedDBOperationResult, error) {
+type indexedDBRestoreResult struct {
+	Failure  string `json:"failure"`
+	Existing int    `json:"existing"`
+}
+
+func (r indexedDBRestoreResult) applied(dump indexedDBOperationResult, apply bool) int {
+	if apply && r.Failure == "" {
+		return dump.Count
+	}
+	return 0
+}
+
+func (r indexedDBRestoreResult) report(dump indexedDBOperationResult, apply, replace bool) map[string]any {
+	return map[string]any{
+		"operation": "restore", "origin": dump.Origin, "database": dump.Database, "store": dump.Store,
+		"dry_run": !apply, "replace": replace, "count": dump.Count, "applied": r.applied(dump, apply), "existing": r.Existing,
+	}
+}
+
+func (r indexedDBRestoreResult) err(origin string, report map[string]any) error {
+	switch r.Failure {
+	case "":
+		return nil
+	case "origin":
+		return commandErrorWithData("storage_origin_mismatch", "check_failed", "Choose a destination page on "+origin+" and retry with its exact --target ID.", ExitCheckFailed, []string{"cdp pages --json"}, report)
+	case "store":
+		return commandErrorWithData("indexeddb_store_unavailable", "check_failed", "Open the destination app and let it initialize the database and store before retrying in preview mode.", ExitCheckFailed, []string{"cdp storage indexeddb list --help"}, report)
+	default:
+		return commandErrorWithData("indexeddb_restore_aborted", "check_failed", "The transaction rolled back. Check that the dump keys match the destination store key path and that the records satisfy its unique indexes before retrying.", ExitCheckFailed, []string{"cdp storage indexeddb list --help"}, report)
+	}
+}
+
+func invalidIndexedDBDump(err error) error {
+	return commandError("invalid_indexeddb_dump", "usage", err.Error(), ExitUsage, []string{"cdp storage indexeddb dump --help"})
+}
+
+func decodeIndexedDBRestore(data []byte, replace bool) (indexedDBOperationResult, error) {
 	var file struct {
 		OK      bool `json:"ok"`
 		Storage struct {
@@ -83,10 +107,6 @@ func readIndexedDBRestore(path string, replace bool) (indexedDBOperationResult, 
 			Origin string                    `json:"origin"`
 			Dump   *indexedDBOperationResult `json:"indexeddb_dump"`
 		} `json:"snapshot"`
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return file.Storage.indexedDBOperationResult, err
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		return file.Storage.indexedDBOperationResult, fmt.Errorf("decode IndexedDB dump: %w", err)

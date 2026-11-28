@@ -1433,7 +1433,21 @@ fi
 jq -e '.code == "indexeddb_restore_aborted" and .data.storage.applied == 0 and (.message | contains("rolled back")) and .remediation_commands[0] == "cdp storage indexeddb list --help"' "$state_dir/indexeddb-aborted.json" >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
   | jq -e '.ok and .storage.count == 1 and .storage.records[0].key == "restore-sentinel"' >/dev/null
-"$binary" storage import indexeddb --target "$collector_target_id" --from "$state_dir/indexeddb-snapshot.local.json" --state-dir "$state_dir/cdp-state" --replace --apply --json | jq -e '.ok and (.storage.applied > 0)' >/dev/null
+for backend in localStorage sessionStorage; do
+  "$binary" storage set "$backend" restore-extra temporary --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
+done
+combined_restore=(storage import --only localStorage,sessionStorage,indexeddb --target "$collector_target_id" --from "$state_dir/indexeddb-snapshot.local.json" --state-dir "$state_dir/cdp-state" --replace --json)
+"$binary" "${combined_restore[@]}" | jq -e '.ok and .dry_run and .applied == 0 and .indexeddb.applied == 0 and .indexeddb.existing == 1 and .remove_candidates == 2' >/dev/null
+jq '.snapshot.indexeddb_dump.records += [{"key":null,"value":1}] | .snapshot.indexeddb_dump.count += 1' "$state_dir/indexeddb-snapshot.local.json" >"$state_dir/mixed-invalid.local.json"
+if "$binary" "${combined_restore[@]}" --from "$state_dir/mixed-invalid.local.json" --apply >"$state_dir/mixed-aborted.json"; then
+  exit 1
+fi
+jq -e '.code == "indexeddb_restore_aborted" and .data.applied == 0 and .data.indexeddb.applied == 0' "$state_dir/mixed-aborted.json" >/dev/null
+for backend in localStorage sessionStorage; do
+  "$binary" storage get "$backend" restore-extra --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json \
+    | jq -e '.storage.value == "temporary"' >/dev/null
+done
+"$binary" "${combined_restore[@]}" --apply | jq -e '.ok and .applied == .entries and .removed == 2 and .indexeddb.applied > 0 and .backends == ["localStorage","sessionStorage","indexeddb"]' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
   | jq -e '.ok and all(.storage.records[]; .key != "restore-sentinel") and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
 "$binary" storage cache list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
