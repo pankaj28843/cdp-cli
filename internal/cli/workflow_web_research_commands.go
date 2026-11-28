@@ -80,7 +80,11 @@ coverage means at least one external candidate or captured Google AI response
 from an unblocked page. --strict-exit returns 1 for zero_coverage after
 printing the same report and saving its artifacts. The default exits 0 for
 a completed report, even after an incomplete batch. Deadline retry entries
-retain the original zero-based query index, engine, time filter, and pages.`,
+retain the original zero-based query index, engine, time filter, and pages.
+Keep any candidates from partial runs and use retry_queries to select remaining
+deadline work for a smaller batch or longer timeout. For blocked pages, inspect
+failures and the reported fallback outcome before deciding whether to use
+another configured engine or stop for operator input.`,
 		Example: `  printf '%s\t%s\n' 'agentic engineering' 'cdr:1,cd_min:07/01/2026,cd_max:07/01/2026' > tmp/research/queries.txt
   cdp --browser-mode headed workflow web-research serp --query-file tmp/research/queries.txt --serp google --parallel 1 --navigation-delay 30s --wait 30s --settle 3s --out-dir tmp/research --json
   cdp --browser-mode headed workflow web-research serp --query-file tmp/research/queries.txt --serp google --google-ai mode --parallel 1 --wait 30s --settle 3s --out-dir tmp/research-ai-mode --strict-exit --json`,
@@ -664,6 +668,10 @@ retain the original zero-based query index, engine, time filter, and pages.`,
 					fastFailTriggered = true
 				}
 			}
+			nextCommands := []string{}
+			if len(candidates) > 0 {
+				nextCommands = []string{"jq -r '.[].url' " + candidateOut + " > " + filepath.Join(outDir, "visit-urls.txt"), "cdp workflow web-research extract --url-file " + filepath.Join(outDir, "visit-urls.txt") + " --out-dir " + filepath.Join(outDir, "pages") + " --json"}
+			}
 			report := map[string]any{
 				"ok":             batchOutcome == "success",
 				"batch_outcome":  batchOutcome,
@@ -720,7 +728,7 @@ retain the original zero-based query index, engine, time filter, and pages.`,
 					"navigation_delay":          navigationDelay.String(),
 					"parallel":                  parallel,
 					"out_dir":                   outDir,
-					"next_commands":             []string{"jq -r '.[].url' " + candidateOut + " > " + filepath.Join(outDir, "visit-urls.txt"), "cdp workflow web-research extract --url-file " + filepath.Join(outDir, "visit-urls.txt") + " --out-dir " + filepath.Join(outDir, "pages") + " --json"},
+					"next_commands":             nextCommands,
 				},
 			}
 			// Reporting and jq must be able to run after the sampling deadline.

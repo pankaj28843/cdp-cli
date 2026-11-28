@@ -3600,6 +3600,9 @@ func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
 				QueryOutcomes []struct {
 					Status string `json:"status"`
 				} `json:"query_outcomes"`
+				Workflow struct {
+					NextCommands []string `json:"next_commands"`
+				} `json:"workflow"`
 				Failures []struct {
 					Class   string   `json:"err_class"`
 					Domains []string `json:"candidate_domains"`
@@ -3610,6 +3613,9 @@ func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
 			}
 			if result.BatchOutcome != tc.outcome || result.OK != (tc.outcome == "success") || len(result.QueryOutcomes) != len(tc.statuses) {
 				t.Fatalf("unexpected report: %+v", result)
+			}
+			if commands := result.Workflow.NextCommands; commands == nil || (len(commands) > 0) != (tc.outcome != "zero_coverage") {
+				t.Fatalf("unexpected extraction guidance for %s: %#v", tc.outcome, commands)
 			}
 			for i, status := range tc.statuses {
 				if got := result.QueryOutcomes[i].Status; got != status {
