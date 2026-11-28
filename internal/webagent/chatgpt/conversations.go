@@ -1196,7 +1196,7 @@ func extractConversationText(payload map[string]any) extractedConversation {
 		if role != "assistant" && role != "tool" {
 			continue
 		}
-		text := strings.TrimSpace(messageText(message, true))
+		text := messageText(message, true)
 		attachments, attachmentsTruncated := conversationAttachments(message)
 		if conversationIDPattern.MatchString(node.id) {
 			for attachmentIndex := range attachments {

@@ -3463,3 +3463,23 @@ func TestBrowserReadObservationFailureOffersRenderedRecovery(t *testing.T) {
 		t.Fatalf("recovery=%s", commands)
 	}
 }
+
+func TestExtractConversationTextPreservesProviderMarkdownWhitespace(t *testing.T) {
+	const markdown = "    indented code\n\nA hard break  \n"
+	got := extractConversationText(map[string]any{
+		"current_node": "answer",
+		"mapping": map[string]any{
+			"answer": map[string]any{
+				"message": map[string]any{
+					"author":   map[string]any{"role": "assistant"},
+					"status":   "finished_successfully",
+					"end_turn": true,
+					"content":  map[string]any{"content_type": "text", "parts": []any{markdown}},
+				},
+			},
+		},
+	})
+	if got.completionState != "terminal" || got.text != markdown {
+		t.Fatalf("state = %q, text = %q", got.completionState, got.text)
+	}
+}

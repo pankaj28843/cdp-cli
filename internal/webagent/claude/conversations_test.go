@@ -70,6 +70,7 @@ func TestListConversationsUsesObservedPrivateTemplate(t *testing.T) {
 
 func TestDetailAndAwaitUseProviderTerminalSemanticsWithoutPromptLeak(t *testing.T) {
 	t.Run("terminal detail", func(t *testing.T) {
+		const markdown = "    indented code\n\nUseful review  \n"
 		config := newReadTestConfig(t)
 		config.HTTPClient = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 			if request.URL.Path != "/api/organizations/org-1/chat_conversations/conversation-1" ||
@@ -78,7 +79,10 @@ func TestDetailAndAwaitUseProviderTerminalSemanticsWithoutPromptLeak(t *testing.
 				request.URL.Query().Get("render_all_tools") != "true" {
 				t.Fatalf("detail URL = %s", request.URL)
 			}
-			return jsonResponse(http.StatusOK, terminalDetailPayload("Review private migration")), nil
+			payload := terminalDetailPayload("Review private migration")
+			leaf := payload["chat_messages"].([]map[string]any)[1]
+			leaf["content"].([]map[string]any)[1]["text"] = markdown
+			return jsonResponse(http.StatusOK, payload), nil
 		})}
 
 		result := DetailConversation(context.Background(), config, "conversation-1")
@@ -90,7 +94,7 @@ func TestDetailAndAwaitUseProviderTerminalSemanticsWithoutPromptLeak(t *testing.
 		}
 		data, ok := result.Data.(ConversationDetailData)
 		if !ok ||
-			data.Text != "Useful review" ||
+			data.Text != markdown ||
 			data.CompletionState != "terminal" ||
 			data.Metadata["prompt_fingerprint"] != fingerprintPrompt("Review private migration") {
 			t.Fatalf("detail data = %#v", result.Data)

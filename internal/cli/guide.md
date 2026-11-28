@@ -746,6 +746,21 @@ cdp --browser-mode headed daemon status --json
 cdp --browser-mode headed daemon keepalive --auto-connect --probe passive --json
 ```
 
+### Export a stored answer as Markdown
+
+ChatGPT and Claude conversation detail preserve provider text on successful
+HTTP reads. Check the read mode before exporting, since rendered fallback can
+return visible text with formatting removed.
+
+```bash
+(umask 077
+ set -o pipefail
+ cdp workflow agent chatgpt conversations detail CONVERSATION_ID --fresh --json |
+   jq -ej 'select(.ok and .data.read_mode == "observed_stable_http" and .data.completion_state == "terminal") | .data.text | select(length > 0)' > answer.md)
+```
+
+Use `claude` in place of `chatgpt` to export a stored Claude answer.
+
 ### Provider conversation read cache
 
 `workflow agent <provider> conversations list` and `detail` share an owner-only

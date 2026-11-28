@@ -457,7 +457,7 @@ func fetchConversationDetail(
 		if block.Type != "text" || strings.TrimSpace(block.Text) == "" {
 			continue
 		}
-		textBlocks = append(textBlocks, strings.TrimSpace(block.Text))
+		textBlocks = append(textBlocks, block.Text)
 		if !presentJSONValue(block.StopTimestamp) {
 			terminalBlocks = false
 		}
