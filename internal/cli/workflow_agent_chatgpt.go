@@ -231,7 +231,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsDownloadAttachmentsCommand() *
 		Short: "Export every attachment from one terminal ChatGPT answer",
 		Long: "Read one exact hydrated terminal answer, resolve only admitted ChatGPT attachment sources, and export bounded original provider bytes plus a deterministic owner-only manifest. " +
 			"Existing paths are never overwritten; independent item failures produce an explicit partial batch. " +
-			"Use --native-image for an exact conversation with one terminal generated image when canonical attachment export cannot recover its original.",
+			"If the canonical answer is incomplete or the browser-context read fails, try native recovery for one proven terminal generated image. Use --native-image to go directly to the viewer.",
 		Example: "  cdp workflow agent chatgpt conversations download-attachments CONVERSATION_ID --output-dir ./designs --json\n" +
 			"  cdp workflow agent chatgpt conversations download-attachments CONVERSATION_ID --native-image --output-dir ./original --json",
 		Args: cobra.ExactArgs(1),

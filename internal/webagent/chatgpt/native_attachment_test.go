@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/pankaj28843/cdp-cli/internal/testsupport"
@@ -49,13 +51,17 @@ func TestNativeImageDownloadMatchesExactFrameAndGUID(t *testing.T) {
 }
 
 type nativeImageBrowser struct {
-	*testsupport.Browser
+	*authenticatedReadBrowser
 	nativeDownloadEvents
 	original []byte
+	armed    bool
 	restored bool
 }
 
 func (b *nativeImageBrowser) ReadEvent(ctx context.Context) (cdp.Event, error) {
+	if !b.armed {
+		return b.authenticatedReadBrowser.ReadEvent(ctx)
+	}
 	return b.nativeDownloadEvents.ReadEvent(ctx)
 }
 
@@ -63,13 +69,14 @@ func (b *nativeImageBrowser) DrainEvents(context.Context) ([]cdp.Event, error) {
 
 func (b *nativeImageBrowser) Call(ctx context.Context, method string, params any, result any) error {
 	if method != "Browser.setDownloadBehavior" {
-		return b.Browser.Call(ctx, method, params, result)
+		return b.authenticatedReadBrowser.Call(ctx, method, params, result)
 	}
 	options := params.(map[string]any)
 	if options["behavior"] == "default" {
 		b.restored = true
 		return nil
 	}
+	b.armed = true
 	return os.WriteFile(filepath.Join(options["downloadPath"].(string), "owned"), b.original, 0600)
 }
 
@@ -77,17 +84,28 @@ func (b *nativeImageBrowser) CallSession(ctx context.Context, session, method st
 	if method == "Page.getFrameTree" {
 		return json.Unmarshal([]byte(`{"frameTree":{"frame":{"id":"exact","url":"https://chatgpt.com/c/conversation-safe"}}}`), result)
 	}
-	return b.Browser.CallSession(ctx, session, method, params, result)
+	return b.authenticatedReadBrowser.CallSession(ctx, session, method, params, result)
 }
 
 func TestNativeImageAttachmentPublishesOriginalAndClosesRecoveryTab(t *testing.T) {
-	browser := &nativeImageBrowser{Browser: testsupport.NewBrowser("unrelated"), original: syntheticPNG(t, 4, 3)}
-	browser.events = []cdp.Event{
+	for _, mode := range []string{"explicit", "canonical-incomplete", "browser-not-found"} {
+		t.Run(mode, func(t *testing.T) { testNativeImageRecovery(t, mode) })
+	}
+}
+
+func testNativeImageRecovery(t *testing.T, mode string) {
+	browser := &nativeImageBrowser{authenticatedReadBrowser: newAuthenticatedReadBrowser(nil), original: syntheticPNG(t, 4, 3)}
+	browser.nativeDownloadEvents.events = []cdp.Event{
 		{Method: "Browser.downloadWillBegin", Params: []byte(`{"frameId":"exact","guid":"owned"}`)},
 		{Method: "Browser.downloadProgress", Params: []byte(`{"guid":"owned","state":"completed"}`)},
 	}
 	browser.Evaluate = func(expression string, _ *testsupport.Browser) (any, error) {
-		if strings.Contains(expression, "elementFromPoint") {
+		switch {
+		case strings.Contains(expression, "signed_in:"):
+			return map[string]any{"signed_in": true}, nil
+		case strings.Contains(expression, "/backend-api/conversation/conversation-safe"):
+			return map[string]any{"status_code": http.StatusNotFound}, nil
+		case strings.Contains(expression, "elementFromPoint"):
 			return map[string]any{"ready": true, "x": 20, "y": 20}, nil
 		}
 		return renderedObservation{
@@ -100,9 +118,18 @@ func TestNativeImageAttachmentPublishesOriginalAndClosesRecoveryTab(t *testing.T
 		t.Fatal(err)
 	}
 	output := filepath.Join(localAttachmentTestDir(t), "export")
+	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
+	client := fixedHTTPClient(http.StatusOK, `{"conversation_id":"conversation-safe","mapping":{}}`)
+	if mode == "browser-not-found" {
+		client = fixedHTTPClient(http.StatusUnauthorized, "")
+	}
 	result := DownloadAttachments(context.Background(), AttachmentBatchConfig{
-		ReadConfig: ReadConfig{BrowserConfig: &BrowserConfig{Client: browser, Engine: engine, Journal: journal}},
-		OutputDir:  output, NativeImage: true,
+		ReadConfig: ReadConfig{
+			Store: newReadTestStore(t, now), Now: func() time.Time { return now },
+			HTTPClient:    client,
+			BrowserConfig: &BrowserConfig{Client: browser, Engine: engine, Journal: journal},
+		},
+		OutputDir: output, NativeImage: mode == "explicit",
 	}, "conversation-safe")
 	data, ok := result.Data.(AttachmentBatchData)
 	if !result.OK || !result.Cleanup.TargetClosed || !browser.restored ||
@@ -111,7 +138,7 @@ func TestNativeImageAttachmentPublishesOriginalAndClosesRecoveryTab(t *testing.T
 		t.Fatalf("native recovery result = %+v", result)
 	}
 	_, _, _, _, _, _, targets := browser.Snapshot()
-	if len(targets) != 1 || targets["unrelated"].TargetID != "unrelated" {
+	if len(targets) != 1 || targets["user-page"].TargetID != "user-page" {
 		t.Fatalf("remaining targets = %+v", targets)
 	}
 }

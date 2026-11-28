@@ -197,6 +197,31 @@ func DownloadAttachments(
 	if config.NativeImage {
 		return downloadNativeImage(ctx, config, runID, conversationID, initial)
 	}
+	result := downloadCanonicalAttachments(ctx, config, runID, conversationID, initial)
+	if result.Error == nil || ctx.Err() != nil ||
+		(config.BrowserConfig == nil && config.BrowserFallback == nil) {
+		return result
+	}
+	switch result.Error.Code {
+	case "chatgpt_attachment_conversation_incomplete", "chatgpt_browser_fetch_failed":
+		recovery := downloadNativeImage(ctx, config, webagent.NewRunID(), conversationID, initial)
+		if recovery.OK || recovery.Cleanup.State == webagent.CleanupFailed {
+			return recovery
+		}
+		if data, ok := recovery.Data.(AttachmentBatchData); ok && data.ManifestPath != "" {
+			return recovery
+		}
+	}
+	return result
+}
+
+func downloadCanonicalAttachments(
+	ctx context.Context,
+	config AttachmentBatchConfig,
+	runID string,
+	conversationID string,
+	initial AttachmentBatchData,
+) webagent.Result {
 	directConfig := config.ReadConfig
 	directConfig.BrowserConfig = nil
 	directConfig.BrowserFallback = nil
