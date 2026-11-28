@@ -225,7 +225,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 		Use:     "snapshot",
 		Aliases: []string{"export"},
 		Short:   "Write a local forensic storage snapshot",
-		Example: "  cdp storage snapshot --target PAGE_ID --redact none --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json",
+		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			includeSet, err := parseStorageInclude(include)
@@ -234,7 +234,10 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			redact = strings.ToLower(strings.TrimSpace(redact))
 			if redact == "" {
-				redact = "safe"
+				redact = "none"
+				if cmd.CalledAs() == "export" {
+					redact = "safe"
+				}
 			}
 			if redact != "none" && redact != "safe" {
 				return commandError("usage", "usage", "--redact must be none or safe", ExitUsage, []string{"cdp storage snapshot --redact safe --json"})
@@ -320,7 +323,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	addStorageTargetFlags(cmd, &targetID, &urlContains, &titleContains)
 	cmd.Flags().StringVar(&include, "include", "localStorage,sessionStorage,cookies,quota", "comma-separated storage areas: localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota,buckets,all")
 	cmd.Flags().StringVar(&outPath, "out", "", "optional path for the JSON storage snapshot artifact")
-	cmd.Flags().StringVar(&redact, "redact", "safe", "redaction preset for output and artifacts: none or safe")
+	cmd.Flags().StringVar(&redact, "redact", "", "redaction preset for output and artifacts: none or safe (snapshot defaults to none, export defaults to safe)")
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
 	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture records from this IndexedDB store")
 	cmd.Flags().IntVar(&indexedDBLimit, "indexeddb-limit", 500, "maximum IndexedDB records to capture")

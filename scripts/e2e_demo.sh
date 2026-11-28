@@ -1322,7 +1322,7 @@ fi
 "$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.found == true and .storage.value == "disabled"' >/dev/null
 storage_restore_source="$state_dir/storage-restore.local.json"
-"$binary" storage snapshot --redact none --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage --out "$storage_restore_source" --json >/dev/null
+"$binary" storage snapshot --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage --out "$storage_restore_source" --json >/dev/null
 "$binary" storage set localStorage restore-extra extra --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
 "$binary" storage set localStorage feature changed --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
 "$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$storage_restore_source" --json \
@@ -1402,7 +1402,7 @@ fi
 jq -e '.ok and .storage.json_lossless == true and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' "$state_dir/indexeddb-dump.local.json" >/dev/null
 "$binary" storage export --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/indexeddb-snapshot.local.json" --json >/dev/null
 jq -e '.ok and .snapshot.indexeddb_dump.json_lossless and any(.snapshot.indexeddb_dump.records[]; .key == "agent" and .value == null)' "$state_dir/indexeddb-snapshot.local.json" >/dev/null
-"$binary" storage snapshot --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --indexeddb-limit 1 --json \
+"$binary" storage snapshot --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --indexeddb-limit 1 --json \
   | jq -e '.snapshot.indexeddb_dump | .count == 1 and .has_more' >/dev/null
 typed_cursor_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json)
 "$binary" eval 'new Promise((resolve, reject) => {

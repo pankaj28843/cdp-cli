@@ -54,8 +54,14 @@ func TestStorageListAndSnapshotJSON(t *testing.T) {
 
 	out.Reset()
 	errOut.Reset()
+	code = cli.Execute(context.Background(), []string{"storage", "snapshot", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitOK || !bytes.Contains(out.Bytes(), []byte(`"value": "secret"`)) {
+		t.Fatal("local storage snapshot must preserve raw values by default")
+	}
+	out.Reset()
+	errOut.Reset()
 	outPath := filepath.Join(t.TempDir(), "storage.local.json")
-	code = cli.Execute(context.Background(), []string{"storage", "snapshot", "--out", outPath, "--json"}, &out, &errOut, cli.BuildInfo{})
+	code = cli.Execute(context.Background(), []string{"storage", "export", "--out", outPath, "--json"}, &out, &errOut, cli.BuildInfo{})
 	if code != cli.ExitOK {
 		t.Fatalf("storage snapshot exit code = %d, want %d; stdout=%s stderr=%s", code, cli.ExitOK, out.String(), errOut.String())
 	}
