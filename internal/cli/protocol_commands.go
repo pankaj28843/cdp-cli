@@ -20,6 +20,10 @@ func (a *app) newCDPCommand() *cobra.Command {
 		Use:     "protocol",
 		Aliases: []string{"cdp"},
 		Short:   "Discover and execute raw CDP methods",
+		Example: "  cdp protocol search screenshot\n" +
+			"  cdp protocol describe Page.captureScreenshot\n" +
+			"  cdp protocol examples Page.captureScreenshot\n" +
+			"  cdp protocol exec Browser.getVersion --validate --json",
 	}
 	cmd.AddCommand(a.newProtocolMetadataCommand())
 	cmd.AddCommand(a.newProtocolDomainsCommand())
