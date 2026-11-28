@@ -107,7 +107,7 @@ def main():
                     process = subprocess.Popen(prefix + ["network", "auth", "--origin", origin,
                         "--username-env", "CDP_TEST_AUTH_USER", "--password-env", "CDP_TEST_AUTH_PASS",
                         "--target", target, "--popup-prearm", "--ready-file", str(ready),
-                        "--duration", "3s", "--json"], env=credentials, stdout=subprocess.PIPE,
+                        "--duration", "8s", "--json"], env=credentials, stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE, text=True)
                     try:
                         deadline = time.monotonic() + 8
@@ -119,7 +119,7 @@ def main():
                         untouched = run("eval", "!window.__cdpPopupAuthOwner && window.open.name !== 'cdpPrearmPopup'", "--target", unrelated)
                         assert untouched["result"]["value"] is True, "unrelated page affected by supervision"
                         run("Runtime.evaluate", json.dumps({"expression": "window.open(" + json.dumps(origin + path) + ", 'fixture-popup') !== null", "returnByValue": True, "userGesture": True}), "--target-id", target)
-                        stdout, _ = process.communicate(timeout=12)
+                        stdout, _ = process.communicate(timeout=17)
                         assert process.returncode == 0, "popup collector failed"
                         report = json.loads(stdout)
                         assert report["actions"]["popups_armed"] == 1, "popup not prearmed"

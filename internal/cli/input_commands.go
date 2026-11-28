@@ -462,11 +462,11 @@ func (a *app) newClickCommand() *cobra.Command {
 				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, fileChooser, dialog, formTokenName, writeDiagnostics)
 			}
 
-			var selector string
+			selector := args[0]
 			var locator *locatorFindResult
 			var snapshotObject string
 			if snapshotRef {
-				selector, snapshotObject, err = resolveSnapshotClick(ctx, session, args[0])
+				snapshotObject, err = resolveSnapshotClick(ctx, session, args[0])
 				if snapshotObject != "" {
 					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "cdp-snapshot-click"}, nil)
 				}
@@ -477,7 +477,15 @@ func (a *app) newClickCommand() *cobra.Command {
 				return err
 			}
 
-			actionability, err := evaluateActionabilityWithStrategy(ctx, session, selector, "click", strategy)
+			probe := func() (actionabilityResult, error) {
+				if snapshotObject == "" {
+					return evaluateActionabilityWithStrategy(ctx, session, selector, "click", strategy)
+				}
+				var result actionabilityResult
+				err := evaluateSnapshotElement(ctx, session, snapshotObject, actionabilityExpressionForElement(selector, "click", strategy, true), &result)
+				return result, err
+			}
+			actionability, err := probe()
 			if err != nil {
 				return err
 			}
@@ -488,7 +496,12 @@ func (a *app) newClickCommand() *cobra.Command {
 			bindSemanticLocatorIdentity(&actionability, locator)
 			var autoScroll *scrollResult
 			if !trial && shouldAutoScrollBeforePointerAction("click", actionability) {
-				scrolled, err := autoScrollPointerTarget(ctx, session, selector)
+				var scrolled scrollResult
+				if snapshotObject == "" {
+					scrolled, err = autoScrollPointerTarget(ctx, session, selector)
+				} else {
+					err = evaluateSnapshotElement(ctx, session, snapshotObject, scrollExpressionForElement(selector, "center", "nearest", true, true), &scrolled)
+				}
 				if err != nil {
 					return err
 				}
@@ -497,7 +510,7 @@ func (a *app) newClickCommand() *cobra.Command {
 					autoScroll.Selector = args[0]
 				}
 				if scrolled.Error == nil && scrolled.After.InViewport {
-					actionability, err = evaluateActionabilityWithStrategy(ctx, session, selector, "click", strategy)
+					actionability, err = probe()
 					if err != nil {
 						return err
 					}
@@ -601,7 +614,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 
 			if semanticLocatorNeedsIdentityBinding(locator) {
-				actionability, err = evaluateActionabilityWithStrategy(ctx, session, selector, "click", strategy)
+				actionability, err = probe()
 				if err != nil {
 					return err
 				}
@@ -667,7 +680,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				}
 				verification = &wait
 				verified = wait.Matched
-				if !verified && clickStrategy == "auto" && !result.FormSubmit {
+				if !verified && clickStrategy == "auto" && !result.FormSubmit && snapshotObject == "" {
 					fallback, err := performClick(ctx, session, selector, "raw-input", "")
 					if err != nil {
 						return err
@@ -891,14 +904,13 @@ func performClickWithDispatch(ctx context.Context, session *cdp.PageSession, sel
 		if snapshotObject == "" {
 			return evaluateJSONValue(ctx, session, expression, label, out)
 		}
-		return callSnapshotObject(ctx, session, snapshotObject,
-			"function(){ if (!this.isConnected || document.querySelector("+jsStringLiteral(selector)+") !== this) return null; return "+expression+"; }", out)
+		return evaluateSnapshotElement(ctx, session, snapshotObject, expression, out)
 	}
 
 	if strategy == "auto" || strategy == "dom" {
 		var result clickResult
 		if err := run(ctx, func(ctx context.Context) error {
-			return evaluate(ctx, clickExpression(selector), "click", &result)
+			return evaluate(ctx, clickExpressionForElement(selector, snapshotObject != ""), "click", &result)
 		}); err != nil {
 			return clickResult{}, err
 		}
@@ -906,7 +918,7 @@ func performClickWithDispatch(ctx context.Context, session *cdp.PageSession, sel
 		return result, nil
 	}
 	var result clickResult
-	if err := evaluate(ctx, rawClickPointExpression(selector, formTokenName), "click point", &result); err != nil {
+	if err := evaluate(ctx, rawClickPointExpressionForElement(selector, formTokenName, snapshotObject != ""), "click point", &result); err != nil {
 		return clickResult{}, err
 	}
 	if result.Error != nil || !result.Clicked {

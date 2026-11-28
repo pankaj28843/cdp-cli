@@ -2268,13 +2268,17 @@ const isFormSubmitControl = `(element) => (
 ) && !!element.form`
 
 func clickExpression(selector string) string {
+	return clickExpressionForElement(selector, false)
+}
+
+func clickExpressionForElement(selector string, bound bool) string {
 	selectorJSON, _ := json.Marshal(selector)
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_click__";
   const selector = %s;
   let elements;
   try {
-    elements = Array.from(document.querySelectorAll(selector));
+    elements = %s;
   } catch (error) {
     return { url: location.href, title: document.title, selector, count: 0, clicked: false, error: { name: error.name, message: error.message }, marker };
   }
@@ -2290,10 +2294,14 @@ func clickExpression(selector string) string {
     return { url: location.href, title: document.title, selector, count: 0, clicked: false, error: { name: error.name, message: error.message }, marker };
   }
   return { url: location.href, title: document.title, selector, count: elements.length, clicked: true, form_submit: formSubmit, marker };
-})()`, string(selectorJSON), isFormSubmitControl)
+})()`, string(selectorJSON), actionElementsJS(bound), isFormSubmitControl)
 }
 
 func rawClickPointExpression(selector, formTokenName string) string {
+	return rawClickPointExpressionForElement(selector, formTokenName, false)
+}
+
+func rawClickPointExpressionForElement(selector, formTokenName string, bound bool) string {
 	selectorJSON, _ := json.Marshal(selector)
 	formTokenNameJSON, _ := json.Marshal(formTokenName)
 	return fmt.Sprintf(`(() => {
@@ -2302,7 +2310,7 @@ func rawClickPointExpression(selector, formTokenName string) string {
   const tokenName = %s;
   let elements;
   try {
-    elements = Array.from(document.querySelectorAll(selector));
+    elements = %s;
   } catch (error) {
     return { url: location.href, title: document.title, selector, count: 0, clicked: false, strategy: "raw-input", x: 0, y: 0, rect: { x: 0, y: 0, width: 0, height: 0 }, error: { name: error.name, message: error.message }, marker };
   }
@@ -2331,7 +2339,7 @@ func rawClickPointExpression(selector, formTokenName string) string {
   return { url: location.href, title: document.title, selector, count: elements.length, clicked: true, strategy: "raw-input", x, y, rect: box, form_preflight: preflight, marker };
 
   %s
-})()`, string(selectorJSON), string(formTokenNameJSON), formSubmitPreflightFunction)
+})()`, string(selectorJSON), string(formTokenNameJSON), actionElementsJS(bound), formSubmitPreflightFunction)
 }
 
 func formSubmitPreflightExpression(selector, tokenName string) string {
@@ -2620,6 +2628,10 @@ func dragExpression(selector string, dx, dy int) string {
 }
 
 func scrollExpression(selector, block, inline string, mutate bool) string {
+	return scrollExpressionForElement(selector, block, inline, mutate, false)
+}
+
+func scrollExpressionForElement(selector, block, inline string, mutate bool, bound bool) string {
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_scroll__";
   const selector = %s;
@@ -2652,7 +2664,7 @@ func scrollExpression(selector, block, inline string, mutate bool) string {
   const changed = (before, after) => Math.abs(before.scroll_x - after.scroll_x) > 0.5 || Math.abs(before.scroll_y - after.scroll_y) > 0.5 || Math.abs(before.rect.x - after.rect.x) > 0.5 || Math.abs(before.rect.y - after.rect.y) > 0.5;
   let elements;
   try {
-    elements = Array.from(document.querySelectorAll(selector));
+    elements = %s;
   } catch (error) {
     const empty = zeroViewport();
     return { url: location.href, title: document.title, selector, count: 0, scrolled: false, changed: false, trial: !mutate, block, inline, before: empty, after: empty, error: { name: error.name, message: error.message }, marker };
@@ -2672,7 +2684,7 @@ func scrollExpression(selector, block, inline string, mutate bool) string {
       resolve({ url: location.href, title: document.title, selector, count: elements.length, scrolled: mutate && after.in_viewport, changed: changed(before, after), trial: !mutate, block, inline, before, after, marker });
     });
   });
-})()`, jsStringLiteral(selector), jsStringLiteral(block), jsStringLiteral(inline), mutate)
+})()`, jsStringLiteral(selector), jsStringLiteral(block), jsStringLiteral(inline), mutate, actionElementsJS(bound))
 }
 
 func observeExpression(selector string, limit int) string {

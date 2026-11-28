@@ -307,6 +307,10 @@ func actionabilityExpression(selector, action string) string {
 }
 
 func actionabilityExpressionWithStrategy(selector, action, strategy string) string {
+	return actionabilityExpressionForElement(selector, action, strategy, false)
+}
+
+func actionabilityExpressionForElement(selector, action, strategy string, bound bool) string {
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_actionability__";
   const selector = %s;
@@ -439,7 +443,7 @@ func actionabilityExpressionWithStrategy(selector, action, strategy string) stri
   };
   let elements;
   try {
-    elements = Array.from(document.querySelectorAll(selector));
+    elements = %s;
   } catch (error) {
     const empty = emptyChecks();
     return { url: location.href, title: document.title, selector, action, trial: false, count: 0, actionable: false, required_checks: empty.requiredChecks, checks: empty.checks, target: {}, rect: { x: 0, y: 0, width: 0, height: 0 }, point: { x: 0, y: 0, target_matches: false }, error: { name: error.name, message: error.message }, marker };
@@ -465,7 +469,8 @@ func actionabilityExpressionWithStrategy(selector, action, strategy string) stri
     const y = rect.y + rect.height / 2;
     const pointX = Math.min(Math.max(x, 0), Math.max(window.innerWidth - 1, 0));
     const pointY = Math.min(Math.max(y, 0), Math.max(window.innerHeight - 1, 0));
-    const hit = inViewport ? document.elementFromPoint(pointX, pointY) : null;
+    const hitTest = %s;
+    const hit = inViewport ? hitTest(el, pointX, pointY) : null;
     const targetMatches = Boolean(hit && (hit === el || el.contains(hit)));
     const hitPath = inViewport && typeof document.elementsFromPoint === "function" ? document.elementsFromPoint(pointX, pointY).slice(0, 8).map((node) => ({
       tag: node.tagName ? node.tagName.toLowerCase() : "",
@@ -480,7 +485,7 @@ func actionabilityExpressionWithStrategy(selector, action, strategy string) stri
       if (pseudo.measured && pseudo.rect.width > 0 && pseudo.rect.height > 0) {
         const pseudoX = pseudo.rect.x + pseudo.rect.width / 2;
         const pseudoY = pseudo.rect.y + pseudo.rect.height / 2;
-        const pseudoHit = pseudoX >= 0 && pseudoY >= 0 && pseudoX < window.innerWidth && pseudoY < window.innerHeight ? document.elementFromPoint(pseudoX, pseudoY) : null;
+        const pseudoHit = pseudoX >= 0 && pseudoY >= 0 && pseudoX < window.innerWidth && pseudoY < window.innerHeight ? hitTest(el, pseudoX, pseudoY) : null;
         pseudo.hit_matches = Boolean(pseudoHit && (pseudoHit === el || el.contains(pseudoHit)));
       }
       pseudoElements[key] = pseudo;
@@ -561,5 +566,5 @@ func actionabilityExpressionWithStrategy(selector, action, strategy string) stri
       nextLayoutSample(() => resolve(readResult(mid, el.getBoundingClientRect())));
     });
   });
-	})()`, jsStringLiteral(selector), jsStringLiteral(action), jsStringLiteral(strategy), accessibleNameHelpersJS())
+	})()`, jsStringLiteral(selector), jsStringLiteral(action), jsStringLiteral(strategy), accessibleNameHelpersJS(), actionElementsJS(bound), elementHitTestJS)
 }
