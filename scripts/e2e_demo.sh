@@ -1367,8 +1367,15 @@ if "$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --t
   exit 1
 fi
 jq -e '.code == "invalid_storage_snapshot"' "$state_dir/storage-restore-rejected.json" >/dev/null
-"$binary" storage indexeddb list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
-  | jq -e '.ok == true and (.storage.databases[] | select(.name == "cdp-demo-db" and (.stores[] | select(.name == "settings" and .count >= 1))))' >/dev/null
+if "$binary" storage indexeddb dump cdp-demo-missing-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json >/dev/null; then
+  echo "IndexedDB dump unexpectedly opened a missing database" >&2
+  exit 1
+fi
+if ! "$binary" storage indexeddb list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
+  | jq -e '.ok and all(.storage.databases[]; .name != "cdp-demo-missing-db") and any(.storage.databases[]; .name == "cdp-demo-db" and any(.stores[]; .name == "settings" and .count >= 1))' >/dev/null; then
+  echo "IndexedDB dump changed the fixture database inventory" >&2
+  exit 1
+fi
 "$binary" storage indexeddb get cdp-demo-db settings feature --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.found == true and .storage.value.enabled == true' >/dev/null
 "$binary" storage indexeddb put cdp-demo-db settings agent null --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

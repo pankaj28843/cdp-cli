@@ -524,29 +524,12 @@ func runIndexedDBOperation(ctx context.Context, session *cdp.PageSession, expres
 }
 
 func indexedDBListExpression() string {
-	return `(async () => {
+	return fmt.Sprintf(`(async () => {
   "__cdp_cli_indexeddb_list__";
-  if (typeof indexedDB === "undefined") {
-    throw new Error("IndexedDB is not available in this page context");
-  }
+  %s
   if (typeof indexedDB.databases !== "function") {
     throw new Error("indexedDB.databases is not available in this browser");
   }
-  const requestPromise = (request) => new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("IndexedDB request failed"));
-  });
-  const transactionDone = (transaction) => new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error || new Error("IndexedDB transaction failed"));
-    transaction.onabort = () => reject(transaction.error || new Error("IndexedDB transaction aborted"));
-  });
-  const openDB = (name) => new Promise((resolve, reject) => {
-    const request = indexedDB.open(name);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("IndexedDB open failed"));
-    request.onblocked = () => reject(new Error("IndexedDB open blocked"));
-  });
   const storeInfo = async (db, storeName) => {
     const transaction = db.transaction(storeName, "readonly");
     const done = transactionDone(transaction);
@@ -586,7 +569,7 @@ func indexedDBListExpression() string {
     databases.push(row);
   }
   return {url: location.href, origin: location.origin, operation: "list", available: true, count: databases.length, databases};
-})()`
+})()`, indexedDBOperationHelpers())
 }
 
 func indexedDBGetExpression(database, store, key string, keyJSON bool) string {
@@ -805,6 +788,7 @@ func indexedDBOperationHelpers() string {
   });
   const openDB = (name) => new Promise((resolve, reject) => {
     const request = indexedDB.open(name);
+    request.onupgradeneeded = () => request.transaction.abort();
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error("IndexedDB open failed"));
     request.onblocked = () => reject(new Error("IndexedDB open blocked"));
