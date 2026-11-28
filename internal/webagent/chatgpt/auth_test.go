@@ -145,7 +145,7 @@ func TestRefreshAuthRequiresNewReadEvidence(t *testing.T) {
 			if result.OK != observed || result.Cleanup.State != webagent.CleanupClosed {
 				t.Fatalf("refresh = %+v, want success=%v with owned target closed", result, observed)
 			}
-			if !observed && (result.Error == nil || result.Error.Code != "chatgpt_read_request_not_observed") {
+			if !observed && (result.Error == nil || result.Error.Code != "chatgpt_read_request_not_observed" || result.Error.ErrClass != "connection") {
 				t.Fatalf("missing request error = %+v", result.Error)
 			}
 			template, err := store.LoadTemplate(context.Background())

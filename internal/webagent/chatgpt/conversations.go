@@ -2719,17 +2719,15 @@ func readNextCommands(
 	operation webagent.Operation,
 	conversation *webagent.ConversationRef,
 ) []string {
-	commands := []string{"cdp workflow agent chatgpt auth refresh --json"}
-	if conversation != nil && conversation.ID != "" {
-		commands = append(
-			commands,
-			fmt.Sprintf(
-				"cdp workflow agent chatgpt conversations detail %s --json",
-				conversation.ID,
-			),
-		)
+	const refresh = "cdp workflow agent chatgpt auth refresh --json"
+	if conversation == nil || conversation.ID == "" {
+		return []string{refresh}
 	}
-	return commands
+	detail := fmt.Sprintf("cdp workflow agent chatgpt conversations detail %s --json", conversation.ID)
+	if operation == webagent.OperationConversationsAwait {
+		return []string{detail, refresh}
+	}
+	return []string{refresh, detail}
 }
 
 func conversationRef(id string) *webagent.ConversationRef {

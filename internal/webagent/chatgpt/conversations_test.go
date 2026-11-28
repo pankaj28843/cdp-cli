@@ -2880,6 +2880,12 @@ func TestAwaitBrowserReplacesOnlyCompletedObservations(t *testing.T) {
 			}, "conversation-1", 10*time.Second)
 
 			data, _ := result.Data.(ConversationDetailData)
+			if test.wantStatus == http.StatusForbidden {
+				const detail = "cdp workflow agent chatgpt conversations detail conversation-1 --json"
+				if len(result.NextCommands) == 0 || result.NextCommands[0] != detail {
+					t.Fatalf("expected exact detail first after failed await, got %v", result.NextCommands)
+				}
+			}
 			_, stale := data.Metadata["model_slug"]
 			errorCode := ""
 			if result.Error != nil {

@@ -197,7 +197,7 @@ func RefreshAuth(ctx context.Context, config AuthRefreshConfig) webagent.Result 
 					data.AuthState = "request_not_observed"
 					return authFailure(
 						runID, config, webagent.StageObserveTerminal, target, pending,
-						"chatgpt_read_request_not_observed", "auth",
+						"chatgpt_read_request_not_observed", "connection",
 						"No successful authenticated ChatGPT backend GET matched https://chatgpt.com/backend-api/*",
 						data,
 					)
