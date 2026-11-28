@@ -1382,6 +1382,8 @@ fi
   | jq -e '.ok == true and .storage.created == true and .storage.value_source == "inline"' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --out "$state_dir/indexeddb-dump.local.json" --json >/dev/null
 jq -e '.ok and .storage.json_lossless == true and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' "$state_dir/indexeddb-dump.local.json" >/dev/null
+"$binary" storage snapshot --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/indexeddb-snapshot.local.json" --json >/dev/null
+jq -e '.ok and .snapshot.indexeddb_dump.json_lossless and any(.snapshot.indexeddb_dump.records[]; .key == "agent" and .value == null)' "$state_dir/indexeddb-snapshot.local.json" >/dev/null
 write_non_json='new Promise((resolve, reject) => {
   const open = indexedDB.open("cdp-demo-db");
   open.onerror = () => reject(open.error);
@@ -1408,10 +1410,10 @@ jq -e '.storage.records += [{"key":null,"value":1}] | .storage.count += 1' "$sta
 if "$binary" "${indexeddb_restore[@]}" --from "$state_dir/indexeddb-invalid.local.json" --replace --apply >"$state_dir/indexeddb-aborted.json"; then
   exit 1
 fi
-jq -e '.code == "indexeddb_restore_aborted" and .data.storage.applied == 0' "$state_dir/indexeddb-aborted.json" >/dev/null
+jq -e '.code == "indexeddb_restore_aborted" and .data.storage.applied == 0 and (.message | contains("rolled back")) and .remediation_commands[0] == "cdp storage indexeddb list --help"' "$state_dir/indexeddb-aborted.json" >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
   | jq -e '.ok and .storage.count == 1 and .storage.records[0].key == "restore-sentinel"' >/dev/null
-"$binary" "${indexeddb_restore[@]}" --replace --apply | jq -e '.ok and (.storage.applied > 0)' >/dev/null
+"$binary" "${indexeddb_restore[@]}" --from "$state_dir/indexeddb-snapshot.local.json" --replace --apply | jq -e '.ok and (.storage.applied > 0)' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
   | jq -e '.ok and all(.storage.records[]; .key != "restore-sentinel") and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
 "$binary" storage cache list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

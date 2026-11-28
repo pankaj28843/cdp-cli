@@ -2319,6 +2319,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata for browser-backed commands."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "Explicit 1-based page index when --target-index selected the target; workers do not consume indexes."},
 				{Name: "storage", Type: "storage_result", Required: true, Description: "Storage area snapshot, operation result, or command metadata."},
+				{Name: "snapshot", Type: "object", Required: false, Description: "Storage snapshot with optional indexeddb_dump containing one store’s records, JSON fidelity, and pagination metadata."},
 				{Name: "collector_errors", Type: "array<collector_error>", Required: false, Description: "Non-fatal collector errors for optional areas such as quota."},
 			},
 		},

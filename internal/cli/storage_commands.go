@@ -219,10 +219,12 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var include string
 	var outPath string
 	var redact string
+	var database, store string
 	cmd := &cobra.Command{
-		Use:   "snapshot",
-		Short: "Write a local forensic storage snapshot",
-		Args:  cobra.NoArgs,
+		Use:     "snapshot",
+		Short:   "Write a local forensic storage snapshot",
+		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			includeSet, err := parseStorageInclude(include)
 			if err != nil {
@@ -235,6 +237,9 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			if redact != "none" && redact != "safe" {
 				return commandError("usage", "usage", "--redact must be none or safe", ExitUsage, []string{"cdp storage snapshot --redact safe --json"})
 			}
+			if (database == "") != (store == "") || (database != "" && redact != "none") {
+				return commandError("usage", "usage", "Pass both --indexeddb-database and --indexeddb-store with --redact none to capture IndexedDB records.", ExitUsage, []string{"cdp storage snapshot --help"})
+			}
 			ctx, cancel := a.commandContextWithDefault(cmd, 10*time.Second)
 			defer cancel()
 			session, target, targetIndex, err := a.attachStoragePageSession(ctx, cmd, targetID, urlContains, titleContains)
@@ -246,9 +251,19 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if database != "" {
+				dump, err := runIndexedDBOperation(ctx, session, indexedDBDumpExpression(database, store, indexedDBDumpOptions{Limit: 500, Direction: "next"}))
+				if err != nil {
+					return err
+				}
+				if dump.Origin != snapshot.Origin {
+					return commandError("storage_origin_mismatch", "check_failed", "page origin changed during storage capture", ExitCheckFailed, nil)
+				}
+				snapshot.Dump = &dump
+			}
 			redactor := artifacts.NewRedactor(redact)
 			applyStorageRedaction(&snapshot, redactor)
-			artifactWarning := "storage snapshot may include cookies, tokens, localStorage values, and sessionStorage values; keep this artifact local"
+			artifactWarning := "storage snapshot may include cookies, tokens, Web Storage values, and IndexedDB records; keep this artifact local"
 			artifactSafety := redactor.Metadata(strings.TrimSpace(outPath) != "", artifactWarning)
 			meta := map[string]any{
 				"include":          setKeys(includeSet),
@@ -286,6 +301,8 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&include, "include", "localStorage,sessionStorage,cookies,quota", "comma-separated storage areas: localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota,all")
 	cmd.Flags().StringVar(&outPath, "out", "", "optional path for the JSON storage snapshot artifact")
 	cmd.Flags().StringVar(&redact, "redact", "none", "redaction preset for output and artifacts: none or safe")
+	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
+	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture up to 500 records from this IndexedDB store")
 	return cmd
 }
 
