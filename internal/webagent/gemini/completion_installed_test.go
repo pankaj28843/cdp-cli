@@ -58,6 +58,39 @@ func TestGeminiCompletionInstalled(t *testing.T) {
 			}
 		})
 	}
+	t.Run("captures native Markdown only for the confirmed answer", func(t *testing.T) {
+		const markdown = "    indented code\n\n**Synthetic answer**  \n"
+		body, _ := json.Marshal(answer)
+		browser.Eval(t, fmt.Sprintf("document.body.innerHTML=%s; true", body), nil)
+		browser.Eval(t, fmt.Sprintf(`
+		  Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {}});
+		  document.querySelector('button').onclick = () => {
+		    setTimeout(() => navigator.clipboard.write([{
+		      types: ['text/html', 'text/plain'],
+		      getType: async type => new Blob([%q], {type})
+		    }]), 50);
+		  };
+		  true
+		`, markdown), nil)
+		var observation detailObservation
+		browser.Eval(t, expression, &observation)
+		copy, err := renderedDetailExpression(id, &observation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copy = `(location => ` + copy + `)({origin:'https://gemini.google.com',pathname:'/app/` + id + `'})`
+		var got string
+		browser.Eval(t, copy, &got)
+		if got != markdown {
+			t.Fatalf("copied Markdown = %q", got)
+		}
+		browser.Eval(t, `document.querySelector('message-content div').innerText = 'Changed answer'; true`, nil)
+		browser.Eval(t, copy, &got)
+		if got != "" {
+			t.Fatalf("copied a changed answer: %q", got)
+		}
+	})
+
 	t.Run("exact route required", func(t *testing.T) {
 		body, _ := json.Marshal(answer)
 		browser.Eval(t, fmt.Sprintf("document.body.innerHTML=%s; true", body), nil)

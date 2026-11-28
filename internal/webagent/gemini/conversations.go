@@ -27,6 +27,7 @@ type ReadConfig struct {
 	Store        *Store
 	Timeout      time.Duration
 	PollInterval time.Duration
+	CopyMarkdown bool
 }
 
 type ConversationSummary struct {
@@ -642,6 +643,26 @@ func readConversation(
 			terminal = terminal && pollErr == nil
 			if terminal {
 				data.Text = strings.TrimSpace(observation.Text)
+				if config.CopyMarkdown {
+					expression, err := renderedDetailExpression(conversationID, &observation)
+					var markdown string
+					if err == nil {
+						err = evaluateInto(ctx, session, expression, &markdown)
+					}
+					if err != nil || strings.TrimSpace(markdown) == "" {
+						_ = lease.MarkIncomplete(context.Background())
+						data.Text = ""
+						return readFailure(
+							runID, config, operation, webagent.StageObserveTerminal,
+							target, pending, conversation,
+							"gemini_answer_copy_unavailable", "provider",
+							"Gemini did not return text from the exact terminal answer's Copy control",
+							data,
+						)
+					}
+					data.Text = markdown
+					data.Metadata["source"] = "intercepted_copy_answer"
+				}
 				data.CompletionState = "terminal"
 				if err := lease.MarkTerminal(ctx); err != nil {
 					return readFailure(
@@ -810,7 +831,10 @@ func observeConversationList(
 	    };
 	  };
 	  const sidebarElements = document.querySelectorAll("button[aria-label='Open sidebar']");
-	  const recentsElements = document.querySelectorAll("button[aria-label='Toggle Recents']");
+	  const recentsElements = document.querySelectorAll(
+	    ".sidenav-with-history-container button[aria-label='Toggle Recents'], " +
+	    ".sidenav-with-history-container button[aria-label='Toggle All']"
+	  );
 	  const loading = Array.from(
 	    document.querySelectorAll('[role=progressbar], mat-progress-spinner')
 	  ).some(element =>
@@ -843,9 +867,8 @@ func observeConversationList(
 	    sidebar_expanded: Boolean(
 	      document.querySelector('.sidenav-with-history-container:not(.collapsed)')
 	    ),
-	    recents_expanded: Array.from(recentsElements).some(button =>
-	      button.getAttribute('aria-expanded') === 'true'
-	    ),
+	    recents_expanded: recentsElements.length === 1 &&
+	      recentsElements[0].getAttribute('aria-expanded') === 'true',
 	    loading,
 	    sidebar: inspect(sidebarElements),
 	    recents: inspect(recentsElements),
@@ -875,44 +898,69 @@ func observeConversationDetail(
 }
 
 func conversationDetailExpression(conversationID string) (string, error) {
+	return renderedDetailExpression(conversationID, nil)
+}
+
+func renderedDetailExpression(conversationID string, copyFrom *detailObservation) (string, error) {
 	idJSON, err := json.Marshal(conversationID)
 	if err != nil {
 		return "", fmt.Errorf("encode Gemini conversation id")
 	}
+	result := "return observe();"
+	if copyFrom != nil {
+		snapshot, err := json.Marshal(copyFrom)
+		if err != nil {
+			return "", fmt.Errorf("encode confirmed Gemini answer: %w", err)
+		}
+		result = fmt.Sprintf(`%s
+		  const prior = %s;
+		  const current = observe();
+		  const sameAnswer = next => next.route_matches && next.completion_ready &&
+		    next.answer_count === prior.answer_count && next.text === prior.text;
+		  if (!sameAnswer(current)) return '';
+		  const response = latestResponse();
+		  return captureCopyText(copyButtons(response)[0]).then(({text}) =>
+		    response === latestResponse() && sameAnswer(observe()) ? text : '');
+		`, geminiClipboardCapture, snapshot)
+	}
 	expression := fmt.Sprintf(`(() => {
 	  const expected = %s;
-	  const match = location.pathname.match(/^\/app\/([A-Za-z0-9_-]{16})$/);
-	  const answers = Array.from(
-	    document.querySelectorAll('model-response message-content')
-	  ).map(element =>
-	    (element.innerText || element.textContent || '').trim()
-	  ).filter(Boolean);
-	  const streaming = Array.from(document.querySelectorAll('button')).some(button => {
-	    const rect = button.getBoundingClientRect(), style = getComputedStyle(button);
-	    return /^stop(?: response)?$/i.test((button.getAttribute('aria-label') || '').trim()) &&
-	      rect.width > 0 && rect.height > 0 && style.display !== 'none' &&
-	      style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0;
-	  });
-	  const response = Array.from(document.querySelectorAll('model-response')).at(-1);
-	  const content = response?.querySelector('message-content');
-	  const busy = Array.from(content?.querySelectorAll('[aria-busy]') || []);
-	  const copyButtons = Array.from(response?.querySelectorAll('button') || []).filter(button => {
+	  const latestResponse = () => Array.from(document.querySelectorAll('model-response')).at(-1);
+	  const copyButtons = response => Array.from(response?.querySelectorAll('button') || []).filter(button => {
 	    const rect = button.getBoundingClientRect(), style = getComputedStyle(button);
 	    return button.getAttribute('aria-label') === 'Copy' && !button.disabled &&
 	      button.getAttribute('aria-disabled') !== 'true' && rect.width > 0 && rect.height > 0 &&
 	      style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0;
 	  });
-	  return {
-	    route_matches: location.origin === 'https://gemini.google.com' &&
-	      Boolean(match) && (expected === '' || match[1] === expected),
-	    conversation_id: match ? match[1] : '',
-	    text: (content?.innerText || content?.textContent || '').trim(),
-	    is_streaming: streaming,
-	    completion_ready: !streaming && busy.length > 0 &&
-	      busy.every(element => element.getAttribute('aria-busy') === 'false') && copyButtons.length === 1,
-	    answer_count: answers.length
+	  const observe = () => {
+	    const match = location.pathname.match(/^\/app\/([A-Za-z0-9_-]{16})$/);
+	    const answers = Array.from(
+	      document.querySelectorAll('model-response message-content')
+	    ).map(element =>
+	      (element.innerText || element.textContent || '').trim()
+	    ).filter(Boolean);
+	    const streaming = Array.from(document.querySelectorAll('button')).some(button => {
+	      const rect = button.getBoundingClientRect(), style = getComputedStyle(button);
+	      return /^stop(?: response)?$/i.test((button.getAttribute('aria-label') || '').trim()) &&
+	        rect.width > 0 && rect.height > 0 && style.display !== 'none' &&
+	        style.visibility !== 'hidden' && Number(style.opacity || '1') !== 0;
+	    });
+	    const response = latestResponse();
+	    const content = response?.querySelector('message-content');
+	    const busy = Array.from(content?.querySelectorAll('[aria-busy]') || []);
+	    return {
+	      route_matches: location.origin === 'https://gemini.google.com' &&
+	        Boolean(match) && (expected === '' || match[1] === expected),
+	      conversation_id: match ? match[1] : '',
+	      text: (content?.innerText || content?.textContent || '').trim(),
+	      is_streaming: streaming,
+	      completion_ready: !streaming && busy.length > 0 &&
+	        busy.every(element => element.getAttribute('aria-busy') === 'false') && copyButtons(response).length === 1,
+	      answer_count: answers.length
+	    };
 	  };
-	})()`, idJSON)
+	  %s
+	})()`, idJSON, result)
 	return expression, nil
 }
 
@@ -934,6 +982,7 @@ func captureExactRenderedPrompt(
 	observation *promptCaptureObservation,
 ) error {
 	return evaluateInto(ctx, session, `(async () => {
+`+geminiClipboardCapture+`
 	  const visible = element => {
 	    if (!(element instanceof HTMLElement)) return false;
 	    const style = getComputedStyle(element);
@@ -960,6 +1009,21 @@ func captureExactRenderedPrompt(
 	        (button.getAttribute('aria-label') || '').trim() === 'Copy prompt'
 	      )
 	    : [];
+	  const {text: prompt, clipboardIntercepted} = await captureCopyText(
+	    buttons.length === 1 ? buttons[0] : null
+	  );
+	  return {
+	    prompt,
+	    query_count: queries.length,
+	    copy_button_count: buttons.length,
+	    clipboard_intercepted: clipboardIntercepted,
+	    captured: clipboardIntercepted && prompt.length > 0
+	  };
+	})()`, observation)
+}
+
+const geminiClipboardCapture = `
+	const captureCopyText = async button => {
 	  const clipboard = navigator.clipboard;
 	  const prior = clipboard
 	    ? Object.getOwnPropertyDescriptor(clipboard, 'writeText')
@@ -967,18 +1031,18 @@ func captureExactRenderedPrompt(
 	  const priorWrite = clipboard
 	    ? Object.getOwnPropertyDescriptor(clipboard, 'write')
 	    : null;
-	  let prompt = '';
+	  let text = '';
 	  let clipboardIntercepted = false;
 	  let captured;
 	  const copied = new Promise(resolve => { captured = resolve; });
-	  if (clipboard && buttons.length === 1) {
+	  if (clipboard && button) {
 	    const intercept = async value => {
-	      prompt = String(value);
+	      text = String(value);
 	      captured();
 	    };
 	    const interceptWrite = async items => {
 	      if (items.length !== 1 || !items[0].types.includes('text/plain')) return;
-	      prompt = await (await items[0].getType('text/plain')).text();
+	      text = await (await items[0].getType('text/plain')).text();
 	      captured();
 	    };
 	    try {
@@ -993,7 +1057,7 @@ func captureExactRenderedPrompt(
 	      clipboardIntercepted = clipboard.writeText === intercept &&
 	        clipboard.write === interceptWrite;
 	      if (clipboardIntercepted) {
-	        buttons[0].click();
+	        button.click();
 	        let timer;
 	        try {
 	          await Promise.race([copied, new Promise(resolve => { timer = setTimeout(resolve, 2000); })]);
@@ -1014,15 +1078,9 @@ func captureExactRenderedPrompt(
 	      }
 	    }
 	  }
-	  return {
-	    prompt,
-	    query_count: queries.length,
-	    copy_button_count: buttons.length,
-	    clipboard_intercepted: clipboardIntercepted,
-	    captured: clipboardIntercepted && prompt.length > 0
-	  };
-	})()`, observation)
-}
+	  return {text, clipboardIntercepted};
+	};
+`
 
 func fingerprintPrompt(prompt string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(prompt)))

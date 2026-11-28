@@ -336,11 +336,13 @@ func (a *app) newWorkflowAgentGeminiConversationsListCommand() *cobra.Command {
 }
 
 func (a *app) newWorkflowAgentGeminiConversationsDetailCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "detail CONVERSATION_ID",
-		Short:   "Read one exact rendered Gemini conversation",
-		Example: "  cdp workflow agent gemini conversations detail <conversation-id> --json",
-		Args:    cobra.ExactArgs(1),
+	var markdown bool
+	cmd := &cobra.Command{
+		Use:   "detail CONVERSATION_ID",
+		Short: "Read one exact rendered Gemini conversation",
+		Example: "  cdp workflow agent gemini conversations detail <conversation-id> --json\n" +
+			"  cdp workflow agent gemini conversations detail <conversation-id> --markdown --json",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := a.commandContextWithDefault(cmd, 45*time.Second)
 			defer cancel()
@@ -365,6 +367,7 @@ func (a *app) newWorkflowAgentGeminiConversationsDetailCommand() *cobra.Command 
 				BrowserConfig: config,
 				Store:         providerStore,
 				Timeout:       30 * time.Second,
+				CopyMarkdown:  markdown,
 			}, args[0])
 			human := fmt.Sprintf("gemini detail: %v", result.State)
 			if data, ok := result.Data.(gemini.ConversationDetailData); ok && data.Text != "" {
@@ -373,6 +376,8 @@ func (a *app) newWorkflowAgentGeminiConversationsDetailCommand() *cobra.Command 
 			return a.renderWebAgentResult(ctx, human, result)
 		},
 	}
+	cmd.Flags().BoolVar(&markdown, "markdown", false, "capture the terminal answer using Gemini’s native Copy control")
+	return cmd
 }
 
 func (a *app) newWorkflowAgentGeminiConversationsAwaitCommand() *cobra.Command {

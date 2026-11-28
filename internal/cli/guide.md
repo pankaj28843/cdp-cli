@@ -761,6 +761,16 @@ return visible text with formatting removed.
 
 Use `claude` in place of `chatgpt` to export a stored Claude answer.
 
+For Gemini, opt in to the terminal answer's native Copy control. The daemon
+captures its text on the owned read tab without submitting a prompt.
+
+```bash
+(umask 077
+ set -o pipefail
+ cdp workflow agent gemini conversations detail CONVERSATION_ID --markdown --json |
+   jq -ej 'select(.ok and .data.metadata.source == "intercepted_copy_answer") | .data.text' > answer.md)
+```
+
 ### Provider conversation read cache
 
 `workflow agent <provider> conversations list` and `detail` share an owner-only
