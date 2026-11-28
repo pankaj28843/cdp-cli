@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
+	"github.com/pankaj28843/cdp-cli/internal/daemon"
 )
 
 // navigateStorageOrigin supplies a blank document without contacting the
@@ -144,7 +145,7 @@ func withStorageContextPage(ctx context.Context, client browserEventClient, cont
 	return transfer(client, session)
 }
 
-func (a *app) exportPlaywrightContext(ctx context.Context, contextID string, origins []string, out string, limit int, indexedDB, opfs bool) error {
+func (a *app) exportPlaywrightContext(ctx context.Context, contextID string, origins []string, out string, limit int, indexedDB, opfs, webAuthn bool) error {
 	selected := make([]string, 0, len(origins))
 	seen := map[string]bool{}
 	for _, raw := range origins {
@@ -162,6 +163,7 @@ func (a *app) exportPlaywrightContext(ctx context.Context, contextID string, ori
 
 	entries := make([]map[string]any, 0, len(selected))
 	var cookies []map[string]any
+	var credentials json.RawMessage
 	err := a.withStorageContextPage(ctx, contextID, func(client browserEventClient, session *cdp.PageSession) error {
 		var result struct {
 			Cookies []map[string]any
@@ -195,12 +197,19 @@ func (a *app) exportPlaywrightContext(ctx context.Context, contextID string, ori
 			}
 			entries = append(entries, entry)
 		}
+		if webAuthn {
+			return client.Call(ctx, daemon.RPCMethodExportWebAuthnContext, map[string]string{"browserContextId": contextID}, &credentials)
+		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(map[string]any{"cookies": cookies, "origins": entries}, "", "  ")
+	state := map[string]any{"cookies": cookies, "origins": entries}
+	if webAuthn {
+		state["credentials"] = credentials
+	}
+	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
 	}

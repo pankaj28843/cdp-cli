@@ -802,6 +802,7 @@ done
 "$binary" storage indexeddb restore --help | grep -F -- "restore --target PAGE_ID --from records.local.json --apply" >/dev/null
 "$binary" storage export --help | grep -F -- '--indexeddb-limit' >/dev/null
 "$binary" storage export --help | grep -F -- '--opfs' >/dev/null
+"$binary" storage export --help | grep -F -- '--webauthn' >/dev/null
 "$binary" storage export --help | grep -F -- '--browser-context' >/dev/null
 "$binary" storage export --help | grep -F -- '--origin' >/dev/null
 "$binary" schema storage-restore --json | jq -e '.schema.fields | any(.name == "opfs")' >/dev/null
@@ -813,7 +814,7 @@ printf '%s\n' '{"cookies":[],"origins":[],"credentials":[{}]}' >"$state_dir/cont
 if "$binary" storage import --new-context --from "$state_dir/context-credentials.json" --apply --json >"$state_dir/context-credentials-error.json"; then
   exit 1
 fi
-jq -e '.code == "invalid_playwright_state" and (.message | contains("virtual WebAuthn credentials"))' "$state_dir/context-credentials-error.json" >/dev/null
+jq -e '.code == "invalid_playwright_state" and (.message | contains("virtual WebAuthn credential"))' "$state_dir/context-credentials-error.json" >/dev/null
 "$binary" schema storage-context-restore --json | jq -e '.schema.fields | any(.name == "browser_context_id" and (.required | not))' >/dev/null
 "$binary" storage import --help | grep -F -- "--playwright-origin" >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null

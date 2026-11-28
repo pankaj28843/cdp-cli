@@ -550,8 +550,20 @@ context. Use the returned `browser_context_id` with `open --browser-context`.
 The preview validates file metadata without launching Chrome. Chrome validates
 IndexedDB contents and storage constraints during application. An application
 failure disposes the new context. Context transfers preserve Chromium
-partitioned cookies, including the cross-site ancestor flag. Imports reject
-nonempty virtual WebAuthn credentials before creating a context.
+partitioned cookies, including the cross-site ancestor flag. Preview validates
+virtual WebAuthn credential records without printing them. To apply a state
+with credentials, start a dedicated managed headless daemon in a separate
+state directory:
+```bash
+CDP_DAEMON_VIRTUAL_WEBAUTHN=1 cdp --state-dir ./webauthn-runtime --browser-mode headless daemon keepalive --repair
+cdp --state-dir ./webauthn-runtime --browser-mode headless storage import --new-context --from state.json --apply
+```
+Use the same state directory and browser mode for subsequent commands.
+This runtime reserves target supervision for WebAuthn and supports one
+virtual WebAuthn context at a time. Dispose it before importing another.
+Daemon disconnect disposes the context and releases the in-memory registry.
+To preserve the current credential counters in a private context export, add
+`--webauthn` to the Playwright export command below.
 
 Export the cookies in an isolated context and storage for explicitly selected
 origins with `storage export --format playwright --browser-context CONTEXT_ID

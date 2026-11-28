@@ -221,7 +221,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var redact, format string
 	var database, store, cacheName string
 	var indexedDBLimit, cacheBytes int
-	var opfs, allDatabases bool
+	var opfs, allDatabases, webAuthn bool
 	var contextID string
 	var origins []string
 	cmd := &cobra.Command{
@@ -275,11 +275,14 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			ctx, cancel := a.commandContextWithDefault(cmd, 10*time.Second)
 			defer cancel()
+			if webAuthn && (format != "playwright" || contextID == "") {
+				return commandError("usage", "usage", "--webauthn requires --format playwright and --browser-context.", ExitUsage, []string{"cdp storage export --help"})
+			}
 			if contextID != "" {
 				if targetID != "" || urlContains != "" || titleContains != "" || cmd.Flags().Changed("target-index") || database != "" || len(origins) == 0 {
 					return commandError("usage", "usage", "Context export requires --origin and accepts --indexeddb for all databases. Omit page selectors and --indexeddb-database.", ExitUsage, []string{"cdp storage export --help"})
 				}
-				return a.exportPlaywrightContext(ctx, contextID, origins, outPath, indexedDBLimit, allDatabases, opfs)
+				return a.exportPlaywrightContext(ctx, contextID, origins, outPath, indexedDBLimit, allDatabases, opfs, webAuthn)
 			}
 			if len(origins) != 0 {
 				return commandError("usage", "usage", "--origin requires --browser-context.", ExitUsage, []string{"cdp storage export --help"})
@@ -382,6 +385,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&contextID, "browser-context", "", "export an isolated browser context")
 	cmd.Flags().StringArrayVar(&origins, "origin", nil, "origin to include in context export; repeat for each origin")
 	cmd.Flags().BoolVar(&allDatabases, "indexeddb", false, "include all databases for the selected origin in Playwright export")
+	cmd.Flags().BoolVar(&webAuthn, "webauthn", false, "include restored virtual WebAuthn credentials in a private Playwright context export")
 	cmd.Flags().BoolVar(&opfs, "opfs", false, "include the origin private filesystem in Playwright export (up to 500 entries and 8 MiB of file bytes)")
 	cmd.Flags().StringVar(&redact, "redact", "", "redaction preset for output and artifacts: none or safe (snapshot defaults to none, export defaults to safe)")
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
+	"github.com/pankaj28843/cdp-cli/internal/daemon"
 	"github.com/spf13/cobra"
 )
 
@@ -537,6 +538,9 @@ func (a *app) newProtocolExecCommand() *cobra.Command {
 		Long:  "Execute one native CDP method through the selected browser daemon. Each target-scoped invocation opens and closes its own CDP session. Stateful sequences such as WebAuthn setup require a client that keeps the target session attached.",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(args[0]) == daemon.RPCMethodExportWebAuthnContext {
+				return commandError("usage", "usage", "Export virtual WebAuthn credentials with cdp storage export --webauthn and --out.", ExitUsage, []string{"cdp storage export --help"})
+			}
 			if len(args) == 2 && cmd.Flags().Changed("params") {
 				return commandError(
 					"conflicting_params",

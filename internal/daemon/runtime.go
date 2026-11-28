@@ -29,19 +29,21 @@ const RuntimeSocketFileName = "daemon.sock"
 const RuntimeLogFileName = "daemon.log"
 
 const (
-	RPCMethodDrainEvents          = "Daemon.drainEvents"
-	RPCMethodReadEvent            = "Daemon.readEvent"
-	RPCMethodDrainSessionEvents   = "Daemon.drainSessionEvents"
-	RPCMethodReadSessionEvent     = "Daemon.readSessionEvent"
-	RPCMethodFetchProtocol        = "Daemon.fetchProtocol"
-	RPCMethodBeginInvocationLease = "Daemon.beginInvocationLease"
-	RPCMethodRenewInvocationLease = "Daemon.renewInvocationLease"
-	RPCMethodEndInvocationLease   = "Daemon.endInvocationLease"
-	RPCMethodMarkTargetDisposable = "Daemon.markTargetDisposable"
-	RPCMethodMarkTargetPersistent = "Daemon.markTargetPersistent"
-	RPCMethodEnableWindowMarker   = "Daemon.enableWindowMarker"
-	RPCMethodDisableWindowMarker  = "Daemon.disableWindowMarker"
-	RPCMethodWindowMarkerStatus   = "Daemon.windowMarkerStatus"
+	RPCMethodDrainEvents           = "Daemon.drainEvents"
+	RPCMethodReadEvent             = "Daemon.readEvent"
+	RPCMethodDrainSessionEvents    = "Daemon.drainSessionEvents"
+	RPCMethodReadSessionEvent      = "Daemon.readSessionEvent"
+	RPCMethodFetchProtocol         = "Daemon.fetchProtocol"
+	RPCMethodBeginInvocationLease  = "Daemon.beginInvocationLease"
+	RPCMethodRenewInvocationLease  = "Daemon.renewInvocationLease"
+	RPCMethodEndInvocationLease    = "Daemon.endInvocationLease"
+	RPCMethodMarkTargetDisposable  = "Daemon.markTargetDisposable"
+	RPCMethodMarkTargetPersistent  = "Daemon.markTargetPersistent"
+	RPCMethodEnableWindowMarker    = "Daemon.enableWindowMarker"
+	RPCMethodDisableWindowMarker   = "Daemon.disableWindowMarker"
+	RPCMethodExportWebAuthnContext = "Daemon.exportWebAuthnContext"
+	RPCMethodCreateWebAuthnContext = "Daemon.createWebAuthnContext"
+	RPCMethodWindowMarkerStatus    = "Daemon.windowMarkerStatus"
 )
 
 const rpcResponseWriteTimeout = 5 * time.Second
@@ -212,6 +214,7 @@ func IsInvocationLeaseNotFound(err error) bool {
 }
 
 type holdOptions struct {
+	webAuthn              *webAuthnContexts
 	checkDesktop          func(context.Context) availability.Result
 	fetchProtocolFallback func(context.Context) (cdp.Protocol, error)
 }
@@ -1342,15 +1345,20 @@ func holdConnection(ctx context.Context, stateDir, socketPath string, client *cd
 
 	cycleCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	marker := newWindowMarkerController(stateDir, browserMode, client)
-	if err := marker.rehydrate(cycleCtx); err != nil {
-		appendLogForMode(context.Background(), stateDir, browserMode, LogEntry{Level: "warn", Event: "window_marker_rehydrate_failed", Message: err.Error(), PID: pid})
+	var marker *windowMarkerController
+	if browserMode == "headless" && runtime.ManagedBrowser != nil && os.Getenv("CDP_DAEMON_VIRTUAL_WEBAUTHN") == "1" {
+		opts.webAuthn = &webAuthnContexts{lifetime: cycleCtx, endpoint: client.Endpoint()}
+	} else {
+		marker = newWindowMarkerController(stateDir, browserMode, client)
+		if err := marker.rehydrate(cycleCtx); err != nil {
+			appendLogForMode(context.Background(), stateDir, browserMode, LogEntry{Level: "warn", Event: "window_marker_rehydrate_failed", Message: err.Error(), PID: pid})
+		}
+		defer func() {
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer closeCancel()
+			_ = marker.close(closeCtx)
+		}()
 	}
-	defer func() {
-		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = marker.close(closeCtx)
-		closeCancel()
-	}()
 	go leases.Run(cycleCtx, client, func(result LeaseReconcileResult, reconcileErr error) {
 		if reconcileErr != nil {
 			appendLogForMode(context.Background(), stateDir, browserMode, LogEntry{Level: "warn", Event: "lease_reconcile_failed", Message: reconcileErr.Error(), PID: pid})
@@ -1520,6 +1528,39 @@ func handleRPC(ctx context.Context, conn net.Conn, client runtimeRPCClient, opts
 		}
 		writeRPCResult(responseCtx, conn, map[string]any{"target_id": params.TargetID, "disposable": disposable})
 		return
+	case RPCMethodExportWebAuthnContext:
+		var params struct{ BrowserContextID string }
+		if opts.webAuthn == nil || json.Unmarshal(req.Params, &params) != nil || params.BrowserContextID == "" {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponse("webauthn_context_required", "usage", "select a browser context with restored virtual WebAuthn credentials"))
+			return
+		}
+		records, err := opts.webAuthn.export(params.BrowserContextID)
+		if err != nil {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponseForError("webauthn_context_export_failed", "lifecycle", err))
+			return
+		}
+		writeRPCResult(responseCtx, conn, records)
+		return
+	case RPCMethodCreateWebAuthnContext:
+		if opts.webAuthn == nil {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponse("webauthn_runtime_required", "usage", "start a dedicated managed headless daemon with CDP_DAEMON_VIRTUAL_WEBAUTHN=1 and a separate --state-dir"))
+			return
+		}
+		var records []json.RawMessage
+		if json.Unmarshal(req.Params, &records) != nil || len(records) == 0 {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponse("webauthn_credentials_required", "usage", "virtual WebAuthn credentials are required"))
+			return
+		}
+		id, err := opts.webAuthn.create(callCtx, records)
+		if err != nil {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponseForError("webauthn_context_create_failed", "lifecycle", err))
+			return
+		}
+		result, _ := json.Marshal(map[string]string{"browserContextId": id})
+		if err := writeRPCResponse(responseCtx, conn, RPCResponse{OK: true, Result: result}); err != nil {
+			opts.webAuthn.release(id)
+		}
+		return
 	case RPCMethodEnableWindowMarker:
 		if marker == nil {
 			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponse("window_marker_unavailable", "lifecycle", "window marker controller is unavailable"))
@@ -1630,12 +1671,23 @@ func handleRPC(ctx context.Context, conn net.Conn, client runtimeRPCClient, opts
 		}
 		defer finish()
 	}
-	err := client.CallSession(callCtx, req.SessionID, req.Method, params, &result)
+	var err error
+	if opts.webAuthn != nil && req.SessionID == "" && req.Method == "Target.createTarget" && len(req.Params) != 0 {
+		err = opts.webAuthn.createTarget(callCtx, client, req.Params, &result)
+	} else {
+		err = client.CallSession(callCtx, req.SessionID, req.Method, params, &result)
+	}
 	if err != nil {
 		// A request deadline may bound one observation inside a longer workflow.
 		// Only explicit end or lease expiry owns whole-invocation cleanup.
 		_ = writeRPCResponse(responseCtx, conn, rpcErrorResponseForError("rpc_call_failed", "connection", err))
 		return
+	}
+	if opts.webAuthn != nil && req.Method == "Target.disposeBrowserContext" {
+		var disposed struct{ BrowserContextID string }
+		if json.Unmarshal(req.Params, &disposed) == nil {
+			opts.webAuthn.release(disposed.BrowserContextID)
+		}
 	}
 	if ownerID != "" && req.Method == "Target.createTarget" {
 		var created struct {

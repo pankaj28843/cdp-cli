@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
+	"github.com/pankaj28843/cdp-cli/internal/daemon"
+	"github.com/pankaj28843/cdp-cli/internal/webauthn"
 	"github.com/spf13/cobra"
 )
 
@@ -22,7 +24,7 @@ type playwrightContextOrigin struct {
 }
 
 func (a *app) restorePlaywrightContext(cmd *cobra.Command, path string, apply bool) error {
-	origins, cookies, err := readPlaywrightContext(path)
+	origins, cookies, credentials, err := readPlaywrightContext(path)
 	if err != nil {
 		return commandError("invalid_playwright_state", "usage", err.Error(), ExitUsage, []string{"cdp storage import --help"})
 	}
@@ -32,7 +34,7 @@ func (a *app) restorePlaywrightContext(cmd *cobra.Command, path string, apply bo
 	}
 	ctx, cancel := a.browserCommandContext(cmd)
 	defer cancel()
-	id, err := a.applyPlaywrightContext(ctx, origins, cookies)
+	id, err := a.applyPlaywrightContext(ctx, origins, cookies, credentials)
 	if err != nil {
 		return err
 	}
@@ -40,10 +42,10 @@ func (a *app) restorePlaywrightContext(cmd *cobra.Command, path string, apply bo
 	return a.render(ctx, id, report)
 }
 
-func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string]any, error) {
+func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string]any, []json.RawMessage, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var state struct {
 		Origins     []playwrightContextOrigin
@@ -51,17 +53,17 @@ func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string
 		Credentials []json.RawMessage
 	}
 	if json.Unmarshal(data, &state) != nil || state.Origins == nil || state.Cookies == nil {
-		return nil, nil, fmt.Errorf("Playwright state needs origins and cookies arrays")
+		return nil, nil, nil, fmt.Errorf("Playwright state needs origins and cookies arrays")
 	}
-	if len(state.Credentials) > 0 {
-		return nil, nil, fmt.Errorf("this import cannot restore virtual WebAuthn credentials. Restore them with the originating Playwright workflow. For target-scoped diagnostics, see cdp protocol describe WebAuthn.enable")
+	if _, err := webauthn.ParsePlaywright(state.Credentials); err != nil {
+		return nil, nil, nil, err
 	}
 	seen := map[string]bool{}
 	for _, entry := range state.Origins {
 		origin, err := url.Parse(entry.Origin)
 		if err != nil || origin.User != nil || origin.Hostname() == "" || (origin.Scheme != "http" && origin.Scheme != "https") ||
 			origin.Scheme+"://"+origin.Host != entry.Origin || seen[entry.Origin] || entry.LocalStorage == nil {
-			return nil, nil, fmt.Errorf("each origin must be unique, use HTTP(S), and include a localStorage array")
+			return nil, nil, nil, fmt.Errorf("each origin must be unique, use HTTP(S), and include a localStorage array")
 		}
 		seen[entry.Origin] = true
 		entries := make([]storageRestoreEntry, 0, len(entry.LocalStorage))
@@ -69,7 +71,7 @@ func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string
 			entries = append(entries, storageRestoreEntry{Key: item.Name, Value: item.Value})
 		}
 		if err := validateStorageRestoreEntries(entries, "localStorage"); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		databases := map[string]bool{}
 		for _, raw := range entry.IndexedDB {
@@ -80,13 +82,13 @@ func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string
 			}
 			if json.Unmarshal(raw, &database) != nil || database.Name == nil ||
 				database.Version < 1 || database.Version > (1<<53)-1 || database.Stores == nil || databases[*database.Name] {
-				return nil, nil, fmt.Errorf("Playwright state contains invalid or duplicate IndexedDB metadata")
+				return nil, nil, nil, fmt.Errorf("Playwright state contains invalid or duplicate IndexedDB metadata")
 			}
 			databases[*database.Name] = true
 		}
 		if entry.OPFS != nil {
 			if err := validatePlaywrightOPFS(entry.OPFS); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 		}
 	}
@@ -101,7 +103,7 @@ func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string
 		}
 		scope := &url.URL{Scheme: scheme, Host: strings.TrimPrefix(domain, "."), Path: path, RawPath: path}
 		if scope.Hostname() == "" {
-			return nil, nil, fmt.Errorf("Playwright state contains a cookie without a valid domain")
+			return nil, nil, nil, fmt.Errorf("Playwright state contains a cookie without a valid domain")
 		}
 		if key := cookie["partitionKey"]; key != nil {
 			site, ok := key.(string)
@@ -111,33 +113,33 @@ func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string
 				parsed.User != nil || parsed.Port() != "" || parsed.Path != "" ||
 				parsed.ForceQuery || parsed.RawQuery != "" || strings.Contains(site, "#") ||
 				cookie["secure"] != true {
-				return nil, nil, fmt.Errorf("Playwright partitioned cookies need a schemeful site and secure: true")
+				return nil, nil, nil, fmt.Errorf("Playwright partitioned cookies need a schemeful site and secure: true")
 			}
 			crossSite := true
 			if ancestor := cookie["_crHasCrossSiteAncestor"]; ancestor != nil {
 				crossSite, ok = ancestor.(bool)
 				if !ok {
-					return nil, nil, fmt.Errorf("Playwright partitioned cookie _crHasCrossSiteAncestor must be a boolean")
+					return nil, nil, nil, fmt.Errorf("Playwright partitioned cookie _crHasCrossSiteAncestor must be a boolean")
 				}
 			}
 			cookie["partitionKey"] = map[string]any{"topLevelSite": site, "hasCrossSiteAncestor": crossSite}
 		}
 		restore, err := prepareCookieRestore(scope, []map[string]any{cookie})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		for key, params := range restore.writes {
 			if seen[key] {
-				return nil, nil, fmt.Errorf("Playwright state repeats a cookie identity")
+				return nil, nil, nil, fmt.Errorf("Playwright state repeats a cookie identity")
 			}
 			seen[key] = true
 			cookies = append(cookies, params)
 		}
 	}
-	return state.Origins, cookies, nil
+	return state.Origins, cookies, state.Credentials, nil
 }
 
-func (a *app) applyPlaywrightContext(ctx context.Context, origins []playwrightContextOrigin, cookies []map[string]any) (id string, err error) {
+func (a *app) applyPlaywrightContext(ctx context.Context, origins []playwrightContextOrigin, cookies []map[string]any, credentials []json.RawMessage) (id string, err error) {
 	client, closeClient, err := a.browserEventCDPClient(ctx)
 	if err != nil {
 		return "", err
@@ -149,7 +151,11 @@ func (a *app) applyPlaywrightContext(ctx context.Context, origins []playwrightCo
 	}
 	defer func() { err = errors.Join(err, cleanup(closeClient)) }()
 	var created struct{ BrowserContextID string }
-	if err := client.Call(ctx, "Target.createBrowserContext", nil, &created); err != nil {
+	method, createParams := "Target.createBrowserContext", any(nil)
+	if len(credentials) > 0 {
+		method, createParams = daemon.RPCMethodCreateWebAuthnContext, credentials
+	}
+	if err := client.Call(ctx, method, createParams, &created); err != nil {
 		return "", err
 	}
 	params := map[string]any{"browserContextId": created.BrowserContextID}
