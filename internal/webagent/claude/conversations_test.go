@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,45 @@ func TestListConversationsUsesObservedPrivateTemplate(t *testing.T) {
 	cookie, err := observed.Cookie("sessionKey")
 	if err != nil || cookie.Value != "private-session-cookie" {
 		t.Fatalf("observed session cookie = %+v err=%v", cookie, err)
+	}
+}
+
+func TestDetailTurnsUseStoredActiveBranch(t *testing.T) {
+	const markdown = "    code\n"
+	config := newReadTestConfig(t)
+	config.IncludeTurns = true
+	payload := terminalDetailPayload("Latest prompt")
+	messages := payload["chat_messages"].([]map[string]any)
+	messages[0]["parent_message_uuid"] = "earlier"
+	messages[1]["parent_message_uuid"] = "human-1"
+	messages[1]["content"].([]map[string]any)[1]["text"] = markdown
+	earlier := map[string]any{
+		"uuid": "earlier", "parent_message_uuid": "00000000-0000-4000-8000-000000000000",
+		"sender": "human", "content": []map[string]any{{"type": "text", "text": "Earlier prompt"}},
+	}
+	alternate := map[string]any{
+		"uuid": "sibling", "parent_message_uuid": "earlier",
+		"sender": "assistant", "content": []map[string]any{{"type": "text", "text": "Alternate reply"}},
+	}
+	payload["chat_messages"] = append(messages, alternate, earlier)
+	config.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, payload), nil
+	})}
+	result := DetailConversation(context.Background(), config, "conversation-1")
+	data, ok := result.Data.(ConversationDetailData)
+	want := []webagent.ConversationTurn{
+		{Role: "user", Text: "Earlier prompt"}, {Role: "user", Text: "Latest prompt"}, {Role: "assistant", Text: markdown},
+	}
+	if !result.OK || !ok || !slices.Equal(data.Turns, want) {
+		t.Fatalf("detail turns = %#v, want %#v", data.Turns, want)
+	}
+	for _, invalidParent := range []string{"", "missing", "assistant-1"} {
+		earlier["parent_message_uuid"] = invalidParent
+		result := DetailConversation(context.Background(), config, "conversation-1")
+		data, ok := result.Data.(ConversationDetailData)
+		if !result.OK || !ok || data.Turns != nil {
+			t.Fatalf("invalid parent %q produced turns %#v", invalidParent, data.Turns)
+		}
 	}
 }
 

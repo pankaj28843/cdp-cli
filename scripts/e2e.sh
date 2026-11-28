@@ -408,6 +408,8 @@ grep -q -- '--provider gemini,grok' <<<"$aggregate_capabilities_help"
 "$binary" schema webagent-operation --json | jq -e '.ok == true and .schema.name == "webagent-operation" and (.schema.fields | map(.name) | index("cleanup")) and (.schema.fields | map(.name) | index("evidence"))' >/dev/null
 "$binary" describe --command "workflow agent chatgpt conversations detail" --json | jq -e '.commands.flags[] | select(.name == "turns" and .type == "bool")' >/dev/null
 "$binary" schema chatgpt-conversation-detail --json | jq -e '.ok and any(.schema.fields[]; .name == "turns" and .required == false)' >/dev/null
+"$binary" describe --command "workflow agent claude conversations detail" --json | jq -e '.commands.flags[] | select(.name == "turns" and .type == "bool")' >/dev/null
+"$binary" schema claude-conversation-detail --json | jq -e '.ok and any(.schema.fields[]; .name == "turns" and .required == false)' >/dev/null
 "$binary" schema chatgpt-ask --json | jq -e '.ok == true and (.schema.fields | map(.name) | index("input_attachments")) and (.schema.description | contains("one batch") and contains("human_required"))' >/dev/null
 "$binary" workflow agent chatgpt ask --help | grep -Fq -- '--file mobile.png --file desktop.png --file contract.md'
 "$binary" workflow agent chatgpt ask --help | grep -Fq -- '--clear-owned-restored-draft-from prior-result.json'

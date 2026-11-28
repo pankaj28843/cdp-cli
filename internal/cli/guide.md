@@ -761,7 +761,7 @@ return visible text with formatting removed.
 
 Use `claude` or `grok` in place of `chatgpt` to export those providers’ stored answers.
 
-For ChatGPT, add `--turns` to export visible user and assistant text from the
+For ChatGPT or Claude, add `--turns` to export visible user and assistant text from the
 stored active branch, in order. The field is available when the stored branch
 can be read and verified. It excludes attachments and tool messages.
 

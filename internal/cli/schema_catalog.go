@@ -3486,6 +3486,10 @@ func schemaCatalog() map[string]schemaInfo {
 		catalog[name] = schema
 	}
 	catalog["emulation"] = emulationCommandSchema("emulation", "Target emulation result.", "Applied emulation metadata and cleanup command.")
+	claudeDetail := catalog["chatgpt-conversation-detail"]
+	claudeDetail.Name = "claude-conversation-detail"
+	claudeDetail.Description = "Claude conversation detail data inside the webagent-operation envelope."
+	catalog[claudeDetail.Name] = claudeDetail
 	return catalog
 }
 

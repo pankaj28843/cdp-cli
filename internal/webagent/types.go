@@ -116,6 +116,11 @@ type ActionEvidence struct {
 	PendingPersisted bool     `json:"pending_persisted"`
 }
 
+type ConversationTurn struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
 type ConversationRef struct {
 	ID  string `json:"id,omitempty"`
 	URL string `json:"url,omitempty"`

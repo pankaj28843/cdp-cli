@@ -95,22 +95,17 @@ type ConversationListData struct {
 }
 
 type ConversationDetailData struct {
-	SchemaVersion    string                   `json:"schema_version"`
-	StatusCode       int                      `json:"status_code"`
-	ConversationID   string                   `json:"conversation_id"`
-	Text             string                   `json:"text"`
-	Attachments      []ConversationAttachment `json:"attachments"`
-	CompletionState  string                   `json:"completion_state"`
-	CompletionReason string                   `json:"completion_reason,omitempty"`
-	ReadMode         string                   `json:"read_mode"`
-	Metadata         map[string]any           `json:"metadata"`
-	Turns            []ConversationTurn       `json:"turns,omitempty"`
+	SchemaVersion    string                      `json:"schema_version"`
+	StatusCode       int                         `json:"status_code"`
+	ConversationID   string                      `json:"conversation_id"`
+	Text             string                      `json:"text"`
+	Attachments      []ConversationAttachment    `json:"attachments"`
+	CompletionState  string                      `json:"completion_state"`
+	CompletionReason string                      `json:"completion_reason,omitempty"`
+	ReadMode         string                      `json:"read_mode"`
+	Metadata         map[string]any              `json:"metadata"`
+	Turns            []webagent.ConversationTurn `json:"turns,omitempty"`
 	includeTurns     bool
-}
-
-type ConversationTurn struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
 }
 
 type ConversationAttachment struct {
@@ -1153,11 +1148,11 @@ const (
 )
 
 // extractConversationTurns returns visible text only after verifying the entire active ancestry.
-func extractConversationTurns(payload map[string]any) []ConversationTurn {
+func extractConversationTurns(payload map[string]any) []webagent.ConversationTurn {
 	mapping, _ := payload["mapping"].(map[string]any)
 	current, _ := payload["current_node"].(string)
 	seen := make(map[string]bool)
-	var turns []ConversationTurn
+	var turns []webagent.ConversationTurn
 	for current != "" {
 		node, valid := mapping[current].(map[string]any)
 		if !valid || seen[current] {
@@ -1169,7 +1164,7 @@ func extractConversationTurns(payload map[string]any) []ConversationTurn {
 		if (role == "user" || role == "assistant") && message["channel"] != "analysis" && terminalAssistantEnvelopeValid(message) {
 			text := messageText(message, false)
 			if strings.TrimSpace(text) != "" && (role == "user" || !deepResearchControlPayload(text)) {
-				turns = append(turns, ConversationTurn{Role: role, Text: text})
+				turns = append(turns, webagent.ConversationTurn{Role: role, Text: text})
 			}
 		}
 		parent, exists := node["parent"]

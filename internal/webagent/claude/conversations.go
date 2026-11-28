@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +42,7 @@ type ReadConfig struct {
 	Now                 func() time.Time
 	AwaitDelays         []time.Duration
 	NewRenderedFallback RenderedFallbackFactory
+	IncludeTurns        bool
 }
 
 type ConversationSummary struct {
@@ -59,13 +61,14 @@ type ConversationListData struct {
 }
 
 type ConversationDetailData struct {
-	SchemaVersion   string         `json:"schema_version"`
-	StatusCode      int            `json:"status_code"`
-	ConversationID  string         `json:"conversation_id"`
-	Text            string         `json:"text"`
-	CompletionState string         `json:"completion_state"`
-	ReadMode        string         `json:"read_mode"`
-	Metadata        map[string]any `json:"metadata"`
+	SchemaVersion   string                      `json:"schema_version"`
+	StatusCode      int                         `json:"status_code"`
+	ConversationID  string                      `json:"conversation_id"`
+	Text            string                      `json:"text"`
+	CompletionState string                      `json:"completion_state"`
+	ReadMode        string                      `json:"read_mode"`
+	Metadata        map[string]any              `json:"metadata"`
+	Turns           []webagent.ConversationTurn `json:"turns,omitempty"`
 }
 
 type readFailure struct {
@@ -385,6 +388,19 @@ func fetchConversationList(
 	}, nil
 }
 
+type conversationMessage struct {
+	UUID      string `json:"uuid"`
+	Parent    string `json:"parent_message_uuid"`
+	Sender    string `json:"sender"`
+	Index     any    `json:"index"`
+	Truncated *bool  `json:"truncated"`
+	Content   []struct {
+		Type          string `json:"type"`
+		Text          string `json:"text"`
+		StopTimestamp any    `json:"stop_timestamp"`
+	} `json:"content"`
+}
+
 func fetchConversationDetail(
 	ctx context.Context,
 	config ReadConfig,
@@ -407,18 +423,9 @@ func fetchConversationDetail(
 	}
 	defer response.Body.Close()
 	var payload struct {
-		CurrentLeafMessageUUID string `json:"current_leaf_message_uuid"`
-		ChatMessages           []struct {
-			UUID      string `json:"uuid"`
-			Sender    string `json:"sender"`
-			Index     any    `json:"index"`
-			Truncated *bool  `json:"truncated"`
-			Content   []struct {
-				Type          string `json:"type"`
-				Text          string `json:"text"`
-				StopTimestamp any    `json:"stop_timestamp"`
-			} `json:"content"`
-		} `json:"chat_messages"`
+		UUID                   string                `json:"uuid"`
+		CurrentLeafMessageUUID string                `json:"current_leaf_message_uuid"`
+		ChatMessages           []conversationMessage `json:"chat_messages"`
 	}
 	if err := decodeBoundedJSON(response.Body, &payload); err != nil {
 		return ConversationDetailData{}, &readFailure{
@@ -437,6 +444,9 @@ func fetchConversationDetail(
 		Metadata: map[string]any{
 			"source": "observed_chat_conversation_http",
 		},
+	}
+	if config.IncludeTurns && payload.UUID == conversationID {
+		data.Turns = extractConversationTurns(payload.ChatMessages, payload.CurrentLeafMessageUUID)
 	}
 	leafIndex := -1
 	for index := range payload.ChatMessages {
@@ -746,17 +756,45 @@ func decodeBoundedJSON(reader io.Reader, target any) error {
 	return ensureJSONEOF(decoder)
 }
 
-func latestHumanPrompt(messages []struct {
-	UUID      string `json:"uuid"`
-	Sender    string `json:"sender"`
-	Index     any    `json:"index"`
-	Truncated *bool  `json:"truncated"`
-	Content   []struct {
-		Type          string `json:"type"`
-		Text          string `json:"text"`
-		StopTimestamp any    `json:"stop_timestamp"`
-	} `json:"content"`
-}, before int) string {
+func extractConversationTurns(messages []conversationMessage, leaf string) []webagent.ConversationTurn {
+	const root = "00000000-0000-4000-8000-000000000000"
+	nodes := make(map[string]conversationMessage, len(messages))
+	for _, message := range messages {
+		if _, duplicate := nodes[message.UUID]; duplicate || message.UUID == "" || message.UUID == root {
+			return nil
+		}
+		nodes[message.UUID] = message
+	}
+	var turns []webagent.ConversationTurn
+	for id := leaf; id != root; {
+		message, ok := nodes[id]
+		if !ok {
+			return nil
+		}
+		delete(nodes, id)
+		id = message.Parent
+		role := message.Sender
+		if role == "human" {
+			role = "user"
+		}
+		if role != "user" && role != "assistant" {
+			continue
+		}
+		var blocks []string
+		for _, block := range message.Content {
+			if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+				blocks = append(blocks, block.Text)
+			}
+		}
+		if len(blocks) > 0 {
+			turns = append(turns, webagent.ConversationTurn{Role: role, Text: strings.Join(blocks, "\n\n")})
+		}
+	}
+	slices.Reverse(turns)
+	return turns
+}
+
+func latestHumanPrompt(messages []conversationMessage, before int) string {
 	for index := before - 1; index >= 0; index-- {
 		if messages[index].Sender != "human" {
 			continue

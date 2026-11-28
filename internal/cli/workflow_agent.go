@@ -339,10 +339,11 @@ func (a *app) newWorkflowAgentClaudeConversationsListCommand() *cobra.Command {
 }
 
 func (a *app) newWorkflowAgentClaudeConversationsDetailCommand() *cobra.Command {
-	return &cobra.Command{
+	var turns bool
+	cmd := &cobra.Command{
 		Use:     "detail CONVERSATION_ID",
 		Short:   "Read one exact stored Claude conversation",
-		Example: "  cdp workflow agent claude conversations detail <conversation-id> --json",
+		Example: "  cdp workflow agent claude conversations detail CONVERSATION_ID --turns --json",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := a.commandContextWithDefault(cmd, 30*time.Second)
@@ -351,6 +352,7 @@ func (a *app) newWorkflowAgentClaudeConversationsDetailCommand() *cobra.Command 
 			if unavailable != nil {
 				return a.renderWebAgentResult(ctx, "claude detail: unavailable", *unavailable)
 			}
+			config.IncludeTurns = turns
 			result := claude.DetailConversation(ctx, config, args[0])
 			human := fmt.Sprintf("claude detail: %v", result.State)
 			if data, ok := result.Data.(claude.ConversationDetailData); ok && data.Text != "" {
@@ -359,6 +361,8 @@ func (a *app) newWorkflowAgentClaudeConversationsDetailCommand() *cobra.Command 
 			return a.renderWebAgentResult(ctx, human, result)
 		},
 	}
+	cmd.Flags().BoolVar(&turns, "turns", false, "include active-branch user and assistant text when the stored conversation is available")
+	return cmd
 }
 
 func (a *app) newWorkflowAgentClaudeConversationsAwaitCommand() *cobra.Command {

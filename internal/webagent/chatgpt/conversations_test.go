@@ -3510,7 +3510,7 @@ func TestConversationTurnsFollowVisibleActiveBranch(t *testing.T) {
 	}
 	data.includeTurns = true
 	got, _ = parseConversationDetailPayload(data, payload, 200)
-	want := []ConversationTurn{{"user", "first"}, {"assistant", "older"}, {"user", "follow-up"}, {"assistant", "    code\n"}}
+	want := []webagent.ConversationTurn{{Role: "user", Text: "first"}, {Role: "assistant", Text: "older"}, {Role: "user", Text: "follow-up"}, {Role: "assistant", Text: "    code\n"}}
 	if !slices.Equal(got.Turns, want) {
 		t.Fatalf("turns = %#v, want %#v", got.Turns, want)
 	}
