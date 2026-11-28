@@ -788,6 +788,7 @@ done
 "$binary" storage indexeddb restore --help | grep -F -- "restore --target PAGE_ID --from records.local.json --apply" >/dev/null
 "$binary" storage export --help | grep -F -- '--indexeddb-limit' >/dev/null
 "$binary" storage import indexeddb --help | grep -F -- '--replace' >/dev/null
+"$binary" storage import --help | grep -F -- "--playwright-origin" >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
 "$binary" schema storage-restore --json | jq -e '.schema.fields | map(.name) | contains(["indexeddb", "cookies", "cache"])' >/dev/null
 if "$binary" storage import --only localStorage,indexeddb --target fixture --from "$state_dir/missing-snapshot.json" --json >"$state_dir/mixed-restore.json"; then

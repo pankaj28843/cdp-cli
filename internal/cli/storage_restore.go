@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -13,7 +14,7 @@ import (
 )
 
 func (a *app) newStorageRestoreCommand() *cobra.Command {
-	var targetID, path string
+	var targetID, path, playwrightOrigin string
 	var only []string
 	var apply, replace bool
 	cmd := &cobra.Command{
@@ -21,7 +22,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 		Aliases: []string{"import"},
 		Short:   "Preview or restore application storage into an exact page target",
 		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --redact none --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope.",
-		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json",
+		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json\n  cdp storage import --only localStorage --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names := args
@@ -56,6 +57,15 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 					backends = append(backends, backend)
 				}
 			}
+			if cmd.Flags().Changed("playwright-origin") {
+				if len(names) != 1 || len(backends) != 1 || backends[0].JSName != "localStorage" {
+					return commandError("usage", "usage", "Select only localStorage with --playwright-origin.", ExitUsage, []string{"cdp storage import --help"})
+				}
+				u, err := url.Parse(playwrightOrigin)
+				if err != nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Scheme+"://"+u.Host != playwrightOrigin {
+					return commandError("usage", "usage", "Pass an HTTP or HTTPS origin without a path, query, or fragment to --playwright-origin.", ExitUsage, []string{"cdp storage import --help"})
+				}
+			}
 			targetID = strings.TrimSpace(targetID)
 			if targetID == "" || path == "" {
 				return commandError("usage", "usage", "storage restore requires --from and an exact --target ID", ExitUsage, []string{"cdp storage restore --help"})
@@ -67,7 +77,12 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			var origin string
 			var areas map[string][]storageRestoreEntry
 			if len(backends) > 0 {
-				origin, areas, err = decodeWebStorageRestore(data, backends)
+				if playwrightOrigin != "" {
+					origin = playwrightOrigin
+					areas, err = decodePlaywrightLocalStorage(data, origin)
+				} else {
+					origin, areas, err = decodeWebStorageRestore(data, backends)
+				}
 				if err != nil {
 					return commandError("invalid_storage_snapshot", "usage", err.Error(), ExitUsage, []string{"cdp storage snapshot --help"})
 				}
@@ -287,6 +302,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "exact destination page target ID")
 	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp storage snapshot file")
+	cmd.Flags().StringVar(&playwrightOrigin, "playwright-origin", "", "import localStorage for this HTTP(S) origin from a Playwright storage-state file")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "replace selected storage, requiring a complete IndexedDB dump and using the snapshot URL for cookie scope")
 	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated backends to restore: localStorage, sessionStorage, indexeddb, cookies, cache")
@@ -340,16 +356,58 @@ func decodeWebStorageRestore(data []byte, backends []webStorageBackend) (string,
 		if area.Error != "" || area.Entries == nil || area.Count != len(area.Entries) {
 			return "", nil, fmt.Errorf("snapshot has incomplete %s entries", backend.Output)
 		}
-		seen := make(map[string]bool, len(area.Entries))
-		for _, entry := range area.Entries {
-			if entry.Key == nil || entry.Value == nil || seen[*entry.Key] {
-				return "", nil, fmt.Errorf("snapshot has a missing or duplicate %s key or value", backend.Output)
-			}
-			seen[*entry.Key] = true
+		if err := validateStorageRestoreEntries(area.Entries, backend.Output); err != nil {
+			return "", nil, err
 		}
 		areas[backend.JSName] = area.Entries
 	}
 	return origin, areas, nil
+}
+
+func decodePlaywrightLocalStorage(data []byte, origin string) (map[string][]storageRestoreEntry, error) {
+	var file struct {
+		Origins []struct {
+			Origin       string `json:"origin"`
+			LocalStorage []struct {
+				Name  *string `json:"name"`
+				Value *string `json:"value"`
+			} `json:"localStorage"`
+		} `json:"origins"`
+	}
+	if json.Unmarshal(data, &file) != nil {
+		return nil, fmt.Errorf("Cannot read Playwright storage state. Export a fresh JSON file with browserContext.storageState()")
+	}
+	var entries []storageRestoreEntry
+	for _, item := range file.Origins {
+		if item.Origin != origin {
+			continue
+		}
+		if entries != nil || item.LocalStorage == nil {
+			return nil, fmt.Errorf("Playwright state must have exactly one localStorage array for the selected origin")
+		}
+		entries = make([]storageRestoreEntry, 0, len(item.LocalStorage))
+		for _, entry := range item.LocalStorage {
+			entries = append(entries, storageRestoreEntry{Key: entry.Name, Value: entry.Value})
+		}
+	}
+	if entries == nil {
+		return nil, fmt.Errorf("Selected origin is absent from Playwright state. Use an origin in the file that matches the destination page")
+	}
+	if err := validateStorageRestoreEntries(entries, "localStorage"); err != nil {
+		return nil, err
+	}
+	return map[string][]storageRestoreEntry{"localStorage": entries}, nil
+}
+
+func validateStorageRestoreEntries(entries []storageRestoreEntry, backend string) error {
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if entry.Key == nil || entry.Value == nil || seen[*entry.Key] {
+			return fmt.Errorf("snapshot has a missing or duplicate %s key or value", backend)
+		}
+		seen[*entry.Key] = true
+	}
+	return nil
 }
 
 func (a *app) attachStorageRestore(ctx context.Context, targetID string) (*cdp.PageSession, cdp.TargetInfo, int, error) {

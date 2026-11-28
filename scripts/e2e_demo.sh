@@ -1321,6 +1321,19 @@ fi
   | jq -e '.ok == true and .storage.backend == "localStorage" and .storage.value == "disabled"' >/dev/null
 "$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.found == true and .storage.value == "disabled"' >/dev/null
+playwright_state="$state_dir/playwright.local.json"
+jq -n --arg origin "$app_url" '{cookies: [], origins: [{origin: "https://other.example", localStorage: [{name:"other", value:"ignored"}]}, {origin: $origin, localStorage: [{name:"feature", value:"fixture-private"}]}]}' >"$playwright_state"
+playwright_import=(storage import --only localStorage --playwright-origin "$app_url" --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$playwright_state" --json)
+"$binary" "${playwright_import[@]}" | jq -e '.ok and .dry_run and .entries == 1 and .applied == 0' >/dev/null
+"$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json | jq -e '.storage.value == "disabled"' >/dev/null
+if "$binary" "${playwright_import[@]}" --playwright-origin https://other.example --apply >"$state_dir/playwright-rejected.json"; then
+  exit 1
+fi
+jq -e '.code == "storage_origin_mismatch"' "$state_dir/playwright-rejected.json" >/dev/null
+"$binary" "${playwright_import[@]}" --apply | jq -e '.ok and .applied == 1 and (tostring | contains("fixture-private") | not)' >/dev/null
+"$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json | jq -e '.storage.value == "fixture-private"' >/dev/null
+"$binary" storage get localStorage other --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json | jq -e '.ok and ((.storage.found // false) == false)' >/dev/null
+"$binary" storage set localStorage feature disabled --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
 storage_restore_source="$state_dir/storage-restore.local.json"
 "$binary" storage snapshot --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage --out "$storage_restore_source" --json >/dev/null
 "$binary" storage set localStorage restore-extra extra --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
