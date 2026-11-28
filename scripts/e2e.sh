@@ -789,6 +789,13 @@ done
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
 "$binary" schema storage-diff --json \
   | jq -e '.ok == true and ([.schema.fields[] | select(.name == "target_index")] | length == 0)' >/dev/null
+jq -n '{snapshot:{origin:"https://example.test",indexeddb_dump:{origin:"https://example.test",operation:"dump",database:"app",store:"settings",json_lossless:true,count:2,records:[{key:"changed",value:null},{key:"removed",value:1}]}}}' >"$state_dir/idb-before.json"
+jq '.snapshot.indexeddb_dump.records = [{key:"changed",value:false},{key:"added",value:2}]' "$state_dir/idb-before.json" >"$state_dir/idb-after.json"
+"$binary" storage diff --left "$state_dir/idb-before.json" --right "$state_dir/idb-after.json" --json \
+  | jq -e '.has_diff and .diff.summary == {added:1,removed:1,changed:1} and .diff.indexeddb_records.changed[0].before == "null" and .diff.indexeddb_records.changed[0].after == "false"' >/dev/null
+jq '.snapshot.indexeddb_dump.has_more = true' "$state_dir/idb-after.json" >"$state_dir/idb-partial.json"
+"$binary" storage diff --left "$state_dir/idb-before.json" --right "$state_dir/idb-partial.json" --json \
+  | jq -e '(.has_diff | not) and (.diff | has("indexeddb_records") | not)' >/dev/null
 storage_guard_commands=(
   "storage list --include localStorage"
   "storage get localStorage feature"

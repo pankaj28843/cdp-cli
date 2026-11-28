@@ -310,9 +310,11 @@ func (a *app) newStorageDiffCommand() *cobra.Command {
 	var leftPath string
 	var rightPath string
 	cmd := &cobra.Command{
-		Use:   "diff --left before.json --right after.json",
-		Short: "Diff two storage snapshot artifacts",
-		Args:  cobra.NoArgs,
+		Use:     "diff --left before.json --right after.json",
+		Short:   "Diff two storage snapshot artifacts",
+		Long:    "Compare storage snapshots. IndexedDB record changes require complete, JSON-lossless captures of the same store and origin.",
+		Example: "  cdp storage diff --left before.local.json --right after.local.json --json",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(leftPath) == "" || strings.TrimSpace(rightPath) == "" {
 				return commandError("usage", "usage", "--left and --right are required", ExitUsage, []string{"cdp storage diff --left before.local.json --right after.local.json --json"})

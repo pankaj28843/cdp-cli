@@ -2390,7 +2390,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "left", Type: "string", Required: true, Description: "Left/before snapshot path."},
 				{Name: "right", Type: "string", Required: true, Description: "Right/after snapshot path."},
 				{Name: "has_diff", Type: "boolean", Required: true, Description: "True when any added, removed, or changed storage entries were found."},
-				{Name: "diff", Type: "storage_diff", Required: true, Description: "Added, removed, and changed entries grouped by storage area."},
+				{Name: "diff", Type: "storage_diff", Required: true, Description: "Added, removed, and changed entries grouped by storage area. indexeddb_records is present for complete JSON-lossless captures of the same store and origin."},
 			},
 		},
 		"workflow-visible-posts": {

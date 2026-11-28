@@ -88,6 +88,10 @@ type indexedDBOperationResult struct {
 	Stores       []indexedDBObjectStore `json:"stores,omitempty"`
 }
 
+func (dump indexedDBOperationResult) complete() bool {
+	return !dump.HasMore && dump.NextCursor == "" && dump.Cursor == "" && dump.Offset == 0
+}
+
 type indexedDBRecord struct {
 	Key   json.RawMessage `json:"key,omitempty"`
 	Value json.RawMessage `json:"value,omitempty"`
@@ -191,13 +195,14 @@ type serviceWorkerInfo struct {
 }
 
 type storageDiffReport struct {
-	LocalStorage   storageAreaDiff `json:"local_storage"`
-	SessionStorage storageAreaDiff `json:"session_storage"`
-	Cookies        storageAreaDiff `json:"cookies"`
-	IndexedDB      storageAreaDiff `json:"indexeddb"`
-	CacheStorage   storageAreaDiff `json:"cache_storage"`
-	ServiceWorkers storageAreaDiff `json:"service_workers"`
-	Summary        map[string]int  `json:"summary"`
+	LocalStorage     storageAreaDiff  `json:"local_storage"`
+	SessionStorage   storageAreaDiff  `json:"session_storage"`
+	Cookies          storageAreaDiff  `json:"cookies"`
+	IndexedDB        storageAreaDiff  `json:"indexeddb"`
+	IndexedDBRecords *storageAreaDiff `json:"indexeddb_records,omitempty"`
+	CacheStorage     storageAreaDiff  `json:"cache_storage"`
+	ServiceWorkers   storageAreaDiff  `json:"service_workers"`
+	Summary          map[string]int   `json:"summary"`
 }
 
 type storageAreaDiff struct {
@@ -1277,12 +1282,47 @@ func diffStorageSnapshots(left, right storageSnapshot) storageDiffReport {
 	indexedDB := diffStringMaps(indexedDBValues(left.IndexedDB), indexedDBValues(right.IndexedDB))
 	cache := diffStringMaps(cacheStorageValues(left.CacheStorage), cacheStorageValues(right.CacheStorage))
 	serviceWorkers := diffStringMaps(serviceWorkerValues(left.ServiceWorkers), serviceWorkerValues(right.ServiceWorkers))
-	summary := map[string]int{
-		"added":   len(local.Added) + len(session.Added) + len(cookies.Added) + len(indexedDB.Added) + len(cache.Added) + len(serviceWorkers.Added),
-		"removed": len(local.Removed) + len(session.Removed) + len(cookies.Removed) + len(indexedDB.Removed) + len(cache.Removed) + len(serviceWorkers.Removed),
-		"changed": len(local.Changed) + len(session.Changed) + len(cookies.Changed) + len(indexedDB.Changed) + len(cache.Changed) + len(serviceWorkers.Changed),
+	report := storageDiffReport{LocalStorage: local, SessionStorage: session, Cookies: cookies, IndexedDB: indexedDB, CacheStorage: cache, ServiceWorkers: serviceWorkers}
+	areas := []storageAreaDiff{local, session, cookies, indexedDB, cache, serviceWorkers}
+	if left.Dump != nil && right.Dump != nil && left.Origin == right.Origin &&
+		left.Dump.Database == right.Dump.Database && left.Dump.Store == right.Dump.Store {
+		before := indexedDBRecordValues(left)
+		after := indexedDBRecordValues(right)
+		if before != nil && after != nil {
+			records := diffStringMaps(before, after)
+			report.IndexedDBRecords = &records
+			areas = append(areas, records)
+		}
 	}
-	return storageDiffReport{LocalStorage: local, SessionStorage: session, Cookies: cookies, IndexedDB: indexedDB, CacheStorage: cache, ServiceWorkers: serviceWorkers, Summary: summary}
+	report.Summary = map[string]int{"added": 0, "removed": 0, "changed": 0}
+	for _, area := range areas {
+		report.Summary["added"] += len(area.Added)
+		report.Summary["removed"] += len(area.Removed)
+		report.Summary["changed"] += len(area.Changed)
+	}
+	return report
+}
+
+func indexedDBRecordValues(snapshot storageSnapshot) map[string]string {
+	dump := snapshot.Dump
+	if dump.Operation != "dump" || dump.Origin == "" || dump.Origin != snapshot.Origin ||
+		dump.Database == "" || dump.Store == "" || dump.JSONLossless == nil || !*dump.JSONLossless ||
+		!dump.complete() || dump.Count != len(dump.Records) {
+		return nil
+	}
+	values := make(map[string]string, dump.Count)
+	for _, record := range dump.Records {
+		if len(record.Key) == 0 || len(record.Value) == 0 {
+			return nil
+		}
+		key, _ := json.Marshal(record.Key)
+		value, _ := json.Marshal(record.Value)
+		values[string(key)] = string(value)
+	}
+	if len(values) != dump.Count {
+		return nil
+	}
+	return values
 }
 
 func storageEntryValues(area storageAreaSnapshot) map[string]string {

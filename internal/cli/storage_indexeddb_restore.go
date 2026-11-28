@@ -106,7 +106,7 @@ func readIndexedDBRestore(path string, replace bool) (indexedDBOperationResult, 
 		(!strings.HasPrefix(dump.Origin, "https://") && !strings.HasPrefix(dump.Origin, "http://")) {
 		return dump, fmt.Errorf("Capture a fresh dump from an HTTP or HTTPS page with both keys and values. Check that storage.json_lossless is true before retrying.")
 	}
-	if replace && (dump.HasMore || dump.NextCursor != "" || dump.Cursor != "" || dump.Offset != 0) {
+	if replace && !dump.complete() {
 		return dump, fmt.Errorf("capture a complete artifact with cdp storage indexeddb dump using a larger --limit and no --cursor or --offset, then retry --replace")
 	}
 	for _, record := range dump.Records {
