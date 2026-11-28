@@ -2444,7 +2444,8 @@ func fillExpression(selector, value string) string {
     return { url: location.href, title: document.title, selector, count: 0, filled: false, previous: "", value: "", error: { name: "NotFoundError", message: "selector matched no elements" }, marker };
   }
   const element = elements[0];
-  if (!("value" in element)) {
+  const hasValue = "value" in element;
+  if (!hasValue && !element.isContentEditable) {
     return { url: location.href, title: document.title, selector, count: 0, filled: false, previous: "", value: "", error: { name: "InvalidTargetError", message: "target element does not support direct value assignment" }, marker };
   }
   const setNativeValue = (el, next) => {
@@ -2453,15 +2454,17 @@ func fillExpression(selector, value string) string {
     if (descriptor && typeof descriptor.set === "function") descriptor.set.call(el, next);
     else el.value = next;
   };
-  const previous = element.value ?? "";
+  const readValue = () => String((hasValue ? element.value : element.textContent) ?? "");
+  const previous = readValue();
   try {
     element.focus();
-    setNativeValue(element, value);
+    if (hasValue) setNativeValue(element, value);
+    else element.textContent = value;
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
-    return { url: location.href, title: document.title, selector, count: elements.length, filled: true, previous, value: String(element.value), marker };
+    return { url: location.href, title: document.title, selector, count: elements.length, filled: true, previous, value: readValue(), marker };
   } catch (error) {
-    return { url: location.href, title: document.title, selector, count: 0, filled: false, previous: String(previous), value: String(element.value ?? ""), error: { name: error.name, message: error.message }, marker };
+    return { url: location.href, title: document.title, selector, count: 0, filled: false, previous, value: readValue(), error: { name: error.name, message: error.message }, marker };
   }
 })()`, jsStringLiteral(selector), jsStringLiteral(value))
 }

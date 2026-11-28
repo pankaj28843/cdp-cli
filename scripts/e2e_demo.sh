@@ -1040,6 +1040,14 @@ frame_eval "setTimeout(() => { $frame_field }, 500); true" | jq -e '.result.resu
 "$binary" fill 'Owned field' synthetic --by label --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '[data-filled=yes]' --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" --arg parent "$frame_parent" '.ok and .frame_id == $frame and .parent_target_id == $parent and .fill.previous == "untouched" and .fill.filled and .fill.verified and .verification.matched' >/dev/null
 frame_eval 'document.querySelector("#owned-fill").value' | jq -e '.result.result.value == "synthetic"' >/dev/null
+frame_editor='(() => { const editor = document.createElement("div"); editor.id = "owned-editor"; editor.contentEditable = "true"; editor.setAttribute("role", "textbox"); editor.setAttribute("aria-label", "Owned editor"); editor.innerHTML = "<strong>Untouched</strong>"; editor.oninput = () => editor.dataset.edited = "yes"; document.body.append(editor); return true; })()'
+"$binary" eval "$frame_editor" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
+frame_eval "$frame_editor" | jq -e '.result.result.value' >/dev/null
+"$binary" fill 'Owned editor' '<em>plain text</em>' --by role --role textbox --exact --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '#owned-editor[data-edited=yes]' --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .fill.previous == "Untouched" and .fill.value == "<em>plain text</em>" and .fill.verified' >/dev/null
+frame_eval 'document.querySelector("#owned-editor").childElementCount === 0' | jq -e '.result.result.value' >/dev/null
+"$binary" eval 'document.querySelector("#owned-editor strong").textContent' --target "$frame_parent" --state-dir "$frame_state" --json \
+  | jq -e '.result.value == "Untouched"' >/dev/null
 "$binary" eval 'document.querySelector("#owned-fill").value' --target "$frame_parent" --state-dir "$frame_state" --json \
   | jq -e '.result.value == "untouched"' >/dev/null
 frame_eval '(() => { const field = document.querySelector("#owned-fill"); field.oninput = event => field.dataset.trusted = String(event.isTrusted); return true; })()' | jq -e '.result.result.value' >/dev/null
