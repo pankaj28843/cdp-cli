@@ -590,8 +590,10 @@ jq -e '.ok == false and .code == "locator_position_out_of_range"' "$state_dir/lo
 "$binary" eval 'document.querySelector("#locator-position-demo").innerHTML = String.raw`<input aria-label="Position input"><input aria-label="Position input">`; true' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" fill "Position input" synthetic --by label --exact --nth 1 --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok and .locator.count == 2 and .locator.matches[0].index == 1' >/dev/null
+"$binary" type "Position input" ' typed' --by label --exact --nth 1 --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .locator.count == 2 and .locator.matches[0].index == 1' >/dev/null
 "$binary" eval 'Array.from(document.querySelectorAll("#locator-position-demo input"), input => input.value)' --state-dir "$state_dir/cdp-state" --json \
-  | jq -e '.result.value == ["", "synthetic"]' >/dev/null
+  | jq -e '.result.value == ["", "synthetic typed"]' >/dev/null
 "$binary" eval 'document.querySelector("#locator-position-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" assert count "Click target" 1 --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/locator-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.expected == 1 and .assertion.actual == 1 and .assertion.count == 1 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.count == 1 and .locator.strict == true' >/dev/null

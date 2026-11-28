@@ -314,10 +314,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			if trial && strings.TrimSpace(diagnosticsOut) != "" {
 				return commandError("usage", "usage", "--trial returns actionability diagnostics inline; omit --diagnostics-out", ExitUsage, []string{"cdp click 'Search' --by role --role button --trial --json"})
 			}
-			if err := selection.apply(cmd, &locatorOpts); err != nil {
-				return err
-			}
-			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
+			if err := selection.normalize(cmd, &locatorOpts); err != nil {
 				return err
 			}
 
@@ -992,7 +989,7 @@ func (f *locatorPositionFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().IntVar(&f.nth, "nth", 0, "explicitly select a zero-based locator match")
 }
 
-func (f locatorPositionFlags) apply(cmd *cobra.Command, opts *locatorActionOptions) error {
+func (f locatorPositionFlags) normalize(cmd *cobra.Command, opts *locatorActionOptions) error {
 	if cmd.Flags().Changed("nth") {
 		if f.first || f.nth < 0 || f.nth >= opts.Limit {
 			return commandError("usage", "usage", "--nth must be nonnegative, below --locator-limit, and used without --first", ExitUsage, []string{"cdp " + cmd.Name() + " --help"})
@@ -1002,7 +999,7 @@ func (f locatorPositionFlags) apply(cmd *cobra.Command, opts *locatorActionOptio
 	if f.first {
 		opts.Position = 1
 	}
-	return nil
+	return normalizeLocatorActionOptions(opts)
 }
 
 func normalizeLocatorActionOptions(opts *locatorActionOptions) error {
@@ -1538,10 +1535,7 @@ func (a *app) newFillCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := selection.apply(cmd, &locatorOpts); err != nil {
-				return err
-			}
-			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
+			if err := selection.normalize(cmd, &locatorOpts); err != nil {
 				return err
 			}
 			if frameID != "" && targetID == "" {
@@ -1705,6 +1699,7 @@ func (a *app) newTypeCommand() *cobra.Command {
 	var titleContains string
 	var strategy string
 	var locatorOpts locatorActionOptions
+	var selection locatorPositionFlags
 	var trial bool
 	var force bool
 	var waitText string
@@ -1728,7 +1723,7 @@ func (a *app) newTypeCommand() *cobra.Command {
 			if strategy != "auto" && strategy != "dom" && strategy != "insert-text" {
 				return commandError("usage", "usage", "--strategy must be auto, dom, or insert-text", ExitUsage, []string{"cdp type '[contenteditable=true]' hello --strategy auto --json"})
 			}
-			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
+			if err := selection.normalize(cmd, &locatorOpts); err != nil {
 				return err
 			}
 			if frameID != "" && targetID == "" {
@@ -1878,6 +1873,7 @@ func (a *app) newTypeCommand() *cobra.Command {
 	addInputTargetIndexFlag(cmd)
 	cmd.Flags().StringVar(&strategy, "strategy", "auto", "text input strategy: auto, dom, or insert-text")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	selection.bind(cmd)
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without typing text")
 	cmd.Flags().BoolVar(&force, "force", false, "skip non-essential type actionability checks and record skipped checks in JSON")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")

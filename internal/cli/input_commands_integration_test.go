@@ -996,6 +996,7 @@ func TestInputExplicitLocatorPosition(t *testing.T) {
 		{"click second", []string{"click", "Duplicate menuitem"}, []string{"--nth", "1"}, 1},
 		{"fill first", []string{"fill", "Duplicate menuitem", "example"}, []string{"--first"}, 0},
 		{"fill second", []string{"fill", "Duplicate menuitem", "example"}, []string{"--nth", "1"}, 1},
+		{"type second", []string{"type", "Duplicate menuitem", "example"}, []string{"--nth", "1"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append(tc.input, "--by", "role", "--role", "menuitem", "--exact", "--trial", "--json")
