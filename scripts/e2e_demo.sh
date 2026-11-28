@@ -1055,8 +1055,17 @@ if "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_fram
   exit 1
 fi
 jq -e --arg frame "$nested_frame_id" '.code == "timeout" and .data.click.clicked and .data.click.verified == false and .data.popup_wait.criteria.opener_frame_id == $frame and .data.popup_wait.observed_count == 0' "$state_dir/frame-popup-timeout.json" >/dev/null
-wrong_frame_popup="$("$binary" protocol exec Target.getTargets --state-dir "$frame_state" --json \
-  | jq -er --arg url "$frame_popup_url" --arg frame "$frame_id" '.result.targetInfos[] | select(.url == $url and .openerFrameId == $frame) | .targetId')"
+wrong_frame_popup=""
+for ((attempt = 0; attempt < 20; attempt++)); do
+  wrong_frame_popup="$("$binary" protocol exec Target.getTargets --state-dir "$frame_state" --json \
+    | jq -r --arg url "$frame_popup_url" --arg frame "$frame_id" '.result.targetInfos[] | select(.url == $url and .openerFrameId == $frame) | .targetId')"
+  [[ -n "$wrong_frame_popup" ]] && break
+  sleep 0.1
+done
+if [[ -z "$wrong_frame_popup" ]]; then
+  echo "Fixture popup did not appear with the parent iframe as opener after the nested iframe click" >&2
+  exit 1
+fi
 frame_eval "document.querySelector('#owned-click').onclick = () => window.open($frame_popup_literal); true" \
   | jq -e '.result.result.value == true' >/dev/null
 owned_frame_popup="$("$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-popup-url 'frame-popup=exact' --state-dir "$frame_state" --json \
@@ -1360,7 +1369,8 @@ fi
   | jq -e '.ok == true and .cookie.name == "cdp_demo"' >/dev/null
 "$binary" storage cookies delete --state-dir "$state_dir/cdp-state" --url "$app_url" --name cdp_demo --json \
   | jq -e '.ok == true and .cookie.name == "cdp_demo"' >/dev/null
-"$binary" storage snapshot --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --include localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota --redact safe --out "$state_dir/storage.local.json" --json \
+"$binary" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --timeout 10s --json >/dev/null
+"$binary" storage snapshot --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota --redact safe --out "$state_dir/storage.local.json" --json \
   | jq -e --arg path "$state_dir/storage.local.json" --arg scope "$app_url/" '.ok == true and .artifact.path == $path and .storage.redact == "safe" and (.snapshot.local_storage.entries[] | select(.key == "feature" and .value == "<redacted>")) and (.snapshot.indexeddb[] | select(.name == "cdp-demo-db" and (.stores[] | select(.name == "settings")))) and (.snapshot.cache_storage[] | select(.name == "cdp-demo-cache")) and (.snapshot.service_workers[] | select(.scope_url == $scope))' >/dev/null
 require_artifact "$state_dir/storage.local.json"
 if "$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$state_dir/storage.local.json" --apply --json >"$state_dir/storage-restore-rejected.json"; then
