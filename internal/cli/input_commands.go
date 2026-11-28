@@ -321,11 +321,10 @@ func (a *app) newClickCommand() *cobra.Command {
 				return err
 			}
 
-			if snapshotRef && (targetID == "" || frameID != "" || strategy == "raw-input" ||
-				waitPopup || waitDownload || waitDialog || waitFileChooser || waitRequest || waitResponse ||
+			if snapshotRef && (targetID == "" || frameID != "" ||
 				selection.first || cmd.Flags().Changed("nth") || cmd.Flags().Changed("by") ||
 				cmd.Flags().Changed("role") || cmd.Flags().Changed("exact") || cmd.Flags().Changed("include-hidden") || cmd.Flags().Changed("test-id-attr")) {
-				return commandError("invalid_snapshot_reference_options", "usage", "--snapshot-ref requires --target and a main-document DOM click or trial. Omit locator flags and event waits.", ExitUsage, []string{"cdp click --help"})
+				return commandError("invalid_snapshot_reference_options", "usage", "--snapshot-ref requires --target and a main-document click or trial. Omit locator flags.", ExitUsage, []string{"cdp click --help"})
 			}
 
 			stateWaitCriteria := actionWaitCriteria{Text: waitText, Selector: waitSelector, URL: waitURL, URLContains: waitURLContains}
@@ -631,14 +630,7 @@ func (a *app) newClickCommand() *cobra.Command {
 					return err
 				}
 			}
-			var result clickResult
-			if snapshotRef {
-				err = callSnapshotObject(ctx, session, snapshotObject,
-					"function(){ if (!this.isConnected || document.querySelector("+jsStringLiteral(selector)+") !== this) return null; return "+clickExpression(selector)+"; }", &result)
-				result.Strategy = "dom"
-			} else {
-				result, err = performClickWithDispatch(ctx, session, selector, clickStrategy, formTokenName, runClick)
-			}
+			result, err := performClickWithDispatch(ctx, session, selector, clickStrategy, formTokenName, snapshotObject, runClick)
 			if err != nil {
 				return err
 			}
@@ -840,7 +832,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto uses a DOM click by default and browser mouse events for event waits. dom uses element.click(). raw-input sends browser mouse events")
 	cmd.Flags().StringVar(&formTokenName, "form-submit-token", "", "use browser mouse events after boolean-only same-origin POST preflight with the named hidden input")
 	addLocatorActionFlags(cmd, &locatorOpts)
-	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs for a main-document DOM click")
+	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs for a main-document click")
 	selection.bind(cmd)
 	cmd.Flags().BoolVar(&activate, "activate", false, "bring the target page to the foreground before clicking")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
@@ -888,17 +880,25 @@ func (a *app) newClickCommand() *cobra.Command {
 }
 
 func performClick(ctx context.Context, session *cdp.PageSession, selector, strategy, formTokenName string) (clickResult, error) {
-	return performClickWithDispatch(ctx, session, selector, strategy, formTokenName, nil)
+	return performClickWithDispatch(ctx, session, selector, strategy, formTokenName, "", nil)
 }
 
-func performClickWithDispatch(ctx context.Context, session *cdp.PageSession, selector, strategy, formTokenName string, run func(context.Context, func(context.Context) error) error) (clickResult, error) {
+func performClickWithDispatch(ctx context.Context, session *cdp.PageSession, selector, strategy, formTokenName, snapshotObject string, run func(context.Context, func(context.Context) error) error) (clickResult, error) {
 	if run == nil {
 		run = func(ctx context.Context, dispatch func(context.Context) error) error { return dispatch(ctx) }
 	}
+	evaluate := func(ctx context.Context, expression, label string, out *clickResult) error {
+		if snapshotObject == "" {
+			return evaluateJSONValue(ctx, session, expression, label, out)
+		}
+		return callSnapshotObject(ctx, session, snapshotObject,
+			"function(){ if (!this.isConnected || document.querySelector("+jsStringLiteral(selector)+") !== this) return null; return "+expression+"; }", out)
+	}
+
 	if strategy == "auto" || strategy == "dom" {
 		var result clickResult
 		if err := run(ctx, func(ctx context.Context) error {
-			return evaluateJSONValue(ctx, session, clickExpression(selector), "click", &result)
+			return evaluate(ctx, clickExpression(selector), "click", &result)
 		}); err != nil {
 			return clickResult{}, err
 		}
@@ -906,14 +906,20 @@ func performClickWithDispatch(ctx context.Context, session *cdp.PageSession, sel
 		return result, nil
 	}
 	var result clickResult
-	if err := evaluateJSONValue(ctx, session, rawClickPointExpression(selector, formTokenName), "click point", &result); err != nil {
+	if err := evaluate(ctx, rawClickPointExpression(selector, formTokenName), "click point", &result); err != nil {
 		return clickResult{}, err
 	}
 	if result.Error != nil || !result.Clicked {
 		return result, nil
 	}
 	if err := run(ctx, func(ctx context.Context) error {
-		return dispatchRawMouseClick(ctx, session, result.X, result.Y)
+		var beforePress func(context.Context) error
+		if snapshotObject != "" {
+			beforePress = func(ctx context.Context) error {
+				return checkSnapshotClickPoint(ctx, session, snapshotObject, result.X, result.Y)
+			}
+		}
+		return dispatchMouseClick(ctx, session, result.X, result.Y, true, beforePress)
 	}); err != nil {
 		return clickResult{}, err
 	}
@@ -977,10 +983,10 @@ func blockedClickActionabilityError(
 }
 
 func dispatchRawMouseClick(ctx context.Context, session *cdp.PageSession, x, y float64) error {
-	return dispatchMouseClick(ctx, session, x, y, true)
+	return dispatchMouseClick(ctx, session, x, y, true, nil)
 }
 
-func dispatchMouseClick(ctx context.Context, session *cdp.PageSession, x, y float64, move bool) error {
+func dispatchMouseClick(ctx context.Context, session *cdp.PageSession, x, y float64, move bool, beforePress func(context.Context) error) error {
 	events := []map[string]any{
 		{"type": "mouseMoved", "x": x, "y": y, "button": "none"},
 		{"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1},
@@ -990,6 +996,11 @@ func dispatchMouseClick(ctx context.Context, session *cdp.PageSession, x, y floa
 		events = events[1:]
 	}
 	for _, event := range events {
+		if beforePress != nil && event["type"] == "mousePressed" {
+			if err := beforePress(ctx); err != nil {
+				return err
+			}
+		}
 		params, _ := json.Marshal(event)
 		if _, err := session.Exec(ctx, "Input.dispatchMouseEvent", params); err != nil {
 			return commandError("connection_failed", "connection", fmt.Sprintf("dispatch raw mouse event target %s: %v", session.TargetID, err), ExitConnection, []string{"cdp protocol exec Input.dispatchMouseEvent --params '{\"type\":\"mousePressed\",\"x\":100,\"y\":100,\"button\":\"left\",\"buttons\":1,\"clickCount\":1}' --json"})

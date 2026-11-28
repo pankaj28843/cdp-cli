@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -63,4 +64,21 @@ func callSnapshotObject(ctx context.Context, session *cdp.PageSession, objectID,
 		return staleSnapshotReference()
 	}
 	return json.Unmarshal(reply.Result.Value, out)
+}
+
+func checkSnapshotClickPoint(ctx context.Context, session *cdp.PageSession, objectID string, x, y float64) error {
+	var hit bool
+	err := callSnapshotObject(ctx, session, objectID, fmt.Sprintf(`function(){
+		if (!this.isConnected) return null;
+		return this.contains(document.elementFromPoint(%g, %g));
+	}`, x, y), &hit)
+	if err != nil {
+		return err
+	}
+	if !hit {
+		return commandError("snapshot_click_point_blocked", "check_failed",
+			"The mouse point no longer hits the snapshot element. Inspect the current page.", ExitCheckFailed,
+			[]string{"cdp a11y snapshot --target <target-id> --refs --json"})
+	}
+	return nil
 }

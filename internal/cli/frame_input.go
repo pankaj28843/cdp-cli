@@ -166,7 +166,7 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		var dialogErr error
 		if !trial {
 			dispatch := func(ctx context.Context) error {
-				return dispatchMouseClick(ctx, root, x, y, false)
+				return dispatchMouseClick(ctx, root, x, y, false, nil)
 			}
 			var err error
 			if dialog != nil {
