@@ -1450,6 +1450,17 @@ done
 "$binary" "${combined_restore[@]}" --apply | jq -e '.ok and .applied == .entries and .removed == 2 and .indexeddb.applied > 0 and .backends == ["localStorage","sessionStorage","indexeddb"]' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
   | jq -e '.ok and all(.storage.records[]; .key != "restore-sentinel") and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
+cookie_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json)
+"$binary" storage cookies set "${cookie_scope[@]}" --name restore-feature --value captured --http-only --same-site Lax >/dev/null
+"$binary" storage export "${cookie_scope[@]}" --include cookies --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/cookie-snapshot.local.json" >/dev/null
+"$binary" storage cookies set "${cookie_scope[@]}" --name restore-feature --value modified >/dev/null
+"$binary" storage cookies set "${cookie_scope[@]}" --name restore-extra --value remove >/dev/null
+"$binary" storage cookies set "${cookie_scope[@]}" --name restore-other --value keep --path /other >/dev/null
+cookie_restore=(storage import --only cookies,indexeddb "${cookie_scope[@]}" --from "$state_dir/cookie-snapshot.local.json" --replace)
+"$binary" "${cookie_restore[@]}" | jq -e '.ok and .dry_run and .cookies.applied == 0 and .cookies.remove_candidates == 1' >/dev/null
+"$binary" "${cookie_restore[@]}" --apply | jq -e '.ok and .cookies.applied >= 1 and .cookies.removed == 1 and .indexeddb.applied > 0' >/dev/null
+"$binary" storage cookies list "${cookie_scope[@]}" | jq -e 'any(.cookies[]; .name == "restore-feature" and .value == "captured" and .httpOnly and .sameSite == "Lax") and all(.cookies[]; .name != "restore-extra")' >/dev/null
+"$binary" storage cookies list "${cookie_scope[@]}" --url "$app_url/other" | jq -e 'any(.cookies[]; .name == "restore-other" and .value == "keep")' >/dev/null
 "$binary" storage cache list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and (.storage.caches[] | select(.name == "cdp-demo-cache" and (.requests[] | select(.url | contains("/api/cached")))))' >/dev/null
 "$binary" storage cache get cdp-demo-cache "$app_url/api/cached" --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

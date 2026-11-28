@@ -789,11 +789,15 @@ done
 "$binary" storage export --help | grep -F -- '--indexeddb-limit' >/dev/null
 "$binary" storage import indexeddb --help | grep -F -- '--replace' >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
-"$binary" schema storage-restore --json | jq -e '.schema.fields | any(.name == "indexeddb")' >/dev/null
+"$binary" schema storage-restore --json | jq -e '.schema.fields | map(.name) | contains(["indexeddb", "cookies"])' >/dev/null
 if "$binary" storage import --only localStorage,indexeddb --target fixture --from "$state_dir/missing-snapshot.json" --json >"$state_dir/mixed-restore.json"; then
   exit 1
 fi
 jq -e '.code == "invalid_storage_snapshot" and (.remediation_commands | length > 0)' "$state_dir/mixed-restore.json" >/dev/null
+if "$binary" storage import --only cookies,indexeddb --target fixture --from "$state_dir/missing-snapshot.json" --json >"$state_dir/cookie-restore.json"; then
+  exit 1
+fi
+jq -e '.code == "invalid_storage_snapshot" and (.remediation_commands | length > 0)' "$state_dir/cookie-restore.json" >/dev/null
 "$binary" schema storage-diff --json \
   | jq -e '.ok == true and ([.schema.fields[] | select(.name == "target_index")] | length == 0)' >/dev/null
 jq -n '{snapshot:{origin:"https://example.test",indexeddb_dump:{origin:"https://example.test",operation:"dump",database:"app",store:"settings",json_lossless:true,count:2,records:[{key:"changed",value:null},{key:"removed",value:1}]}}}' >"$state_dir/idb-before.json"
