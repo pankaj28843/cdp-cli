@@ -80,6 +80,14 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "next_commands", Type: "array<string>", Required: true, Description: "Safe capability, schema, or continuation commands valid for this exact state."},
 			},
 		},
+		"chatgpt-reconcile-cleanup": {
+			Name:        "chatgpt-reconcile-cleanup",
+			Description: "Result of reconciling a completed ChatGPT ask after verified exact-tab closure.",
+			Fields: []schemaField{
+				{Name: "ok", Type: "boolean", Required: true, Description: "True when the reconciled receipt was published."},
+				{Name: "receipt_path", Type: "string", Required: true, Description: "Path to the new owner-only receipt usable by ask --clear-owned-restored-draft-from."},
+			},
+		},
 		"chatgpt-ask": {
 			Name:        "chatgpt-ask",
 			Description: "ChatGPT ask result data inside the webagent-operation envelope. Repeated --file flags assign all inputs in one batch before one Send. A preserved unrelated draft returns chatgpt_restored_draft_detected with error class human_required.",

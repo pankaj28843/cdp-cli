@@ -15,65 +15,63 @@ import (
 	"github.com/pankaj28843/cdp-cli/internal/webagent"
 )
 
-// A private ask receipt and its journal bind cleanup to a prompt this workflow
-// sent. The receipt never authorizes deletion of a different browser draft.
-func ownedDraftFingerprintFromReceipt(ctx context.Context, path string, journal browserflow.Journal) (string, error) {
+type ownedAskReceipt struct {
+	OK           bool                      `json:"ok"`
+	Provider     webagent.Provider         `json:"provider"`
+	Operation    webagent.Operation        `json:"operation"`
+	State        webagent.State            `json:"state"`
+	Stage        webagent.Stage            `json:"stage"`
+	Action       *webagent.ActionEvidence  `json:"action"`
+	Error        *webagent.OperationError  `json:"error"`
+	Conversation *webagent.ConversationRef `json:"conversation"`
+	Cleanup      webagent.CleanupEvidence  `json:"cleanup"`
+	Evidence     webagent.Evidence         `json:"evidence"`
+	Data         struct {
+		PromptFingerprint string `json:"prompt_fingerprint"`
+		Text              string `json:"text"`
+		OutputKind        string `json:"output_kind"`
+		Tool              string `json:"tool"`
+	} `json:"data"`
+}
+
+func readOwnedAskReceipt(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 1<<20 || journal == nil {
-		return "", errors.New("invalid owned draft receipt file")
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 1<<20 {
+		return nil, errors.New("invalid owned draft receipt file")
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer file.Close()
 	opened, err := file.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) || opened.Size() > 1<<20 {
-		return "", errors.New("owned draft receipt changed before read")
+	if err != nil || !opened.Mode().IsRegular() || opened.Mode().Perm()&0077 != 0 || !os.SameFile(info, opened) || opened.Size() > 1<<20 {
+		return nil, errors.New("owned draft receipt changed before read")
 	}
 	contents, err := io.ReadAll(io.LimitReader(file, 1<<20+1))
 	if err != nil || len(contents) > 1<<20 {
-		return "", errors.New("owned draft receipt read failed")
+		return nil, errors.New("owned draft receipt read failed")
 	}
-	var receipt struct {
-		OK           bool                      `json:"ok"`
-		Provider     webagent.Provider         `json:"provider"`
-		Operation    webagent.Operation        `json:"operation"`
-		State        webagent.State            `json:"state"`
-		Stage        webagent.Stage            `json:"stage"`
-		Action       *webagent.ActionEvidence  `json:"action"`
-		Error        *webagent.OperationError  `json:"error"`
-		Conversation *webagent.ConversationRef `json:"conversation"`
-		Cleanup      webagent.CleanupEvidence  `json:"cleanup"`
-		Evidence     webagent.Evidence         `json:"evidence"`
-		Data         struct {
-			PromptFingerprint string `json:"prompt_fingerprint"`
-		} `json:"data"`
+	return contents, nil
+}
+
+// A private ask receipt and its journal bind cleanup to a prompt this workflow
+// sent. The receipt never authorizes deletion of a different browser draft.
+func ownedDraftFingerprintFromReceipt(ctx context.Context, path string, journal browserflow.Journal) (string, error) {
+	if journal == nil {
+		return "", errors.New("invalid owned draft receipt file")
 	}
+	contents, err := readOwnedAskReceipt(path)
+	if err != nil {
+		return "", err
+	}
+	var receipt ownedAskReceipt
 	if err := json.Unmarshal(contents, &receipt); err != nil {
 		return "", err
 	}
-	fingerprint := receipt.Data.PromptFingerprint
-	decoded, err := hex.DecodeString(fingerprint)
-	if err != nil || len(decoded) != 32 ||
-		receipt.Provider != webagent.ProviderChatGPT ||
-		receipt.Operation != webagent.OperationAsk ||
-		receipt.Action == nil || receipt.Action.Dispatch != webagent.DispatchPerformed ||
-		receipt.Action.RawInputCount != 1 || receipt.Action.AttemptCount != 1 ||
-		!receipt.Action.PendingPersisted ||
-		receipt.Evidence.RunID == "" || receipt.Evidence.Target == nil ||
-		!receipt.Evidence.Target.Owned {
-		return "", errors.New("receipt does not prove one owned ChatGPT Send")
-	}
-	record, err := journal.Load(ctx, receipt.Evidence.RunID)
-	if err != nil || record.Provider != string(webagent.ProviderChatGPT) ||
-		record.Operation != string(webagent.OperationAsk) ||
-		record.Dispatch != browserflow.DispatchPerformed || record.RawInputCount != 1 ||
-		record.ActionAttemptCount != 1 || !record.PendingPersisted ||
-		record.InputFingerprint != fingerprint || record.TargetID == "" ||
-		record.TargetID != receipt.Evidence.Target.TargetID ||
-		record.TargetID != receipt.Cleanup.TargetID {
-		return "", errors.New("receipt does not match the private one-Send ask journal")
+	record, err := receipt.loadOneSendRecord(ctx, journal)
+	if err != nil {
+		return "", err
 	}
 	closed := receipt.OK && receipt.Error == nil && receipt.State == webagent.StateTerminal &&
 		receipt.Stage == webagent.StageClosed && receipt.Conversation != nil &&
@@ -90,7 +88,33 @@ func ownedDraftFingerprintFromReceipt(ctx context.Context, path string, journal 
 	if !closed && !identityUnproved {
 		return "", errors.New("receipt and journal do not prove an eligible owned ChatGPT Send")
 	}
-	return fingerprint, nil
+	return receipt.Data.PromptFingerprint, nil
+}
+
+func (receipt ownedAskReceipt) loadOneSendRecord(ctx context.Context, journal browserflow.Journal) (browserflow.Record, error) {
+	fingerprint := receipt.Data.PromptFingerprint
+	decoded, err := hex.DecodeString(fingerprint)
+	if err != nil || len(decoded) != 32 ||
+		receipt.Provider != webagent.ProviderChatGPT ||
+		receipt.Operation != webagent.OperationAsk ||
+		receipt.Action == nil || receipt.Action.Dispatch != webagent.DispatchPerformed ||
+		receipt.Action.RawInputCount != 1 || receipt.Action.AttemptCount != 1 ||
+		!receipt.Action.PendingPersisted ||
+		receipt.Evidence.RunID == "" || receipt.Evidence.Target == nil ||
+		!receipt.Evidence.Target.Owned {
+		return browserflow.Record{}, errors.New("receipt does not prove one owned ChatGPT Send")
+	}
+	record, err := journal.Load(ctx, receipt.Evidence.RunID)
+	if err != nil || record.Provider != string(webagent.ProviderChatGPT) ||
+		record.Operation != string(webagent.OperationAsk) ||
+		record.Dispatch != browserflow.DispatchPerformed || record.RawInputCount != 1 ||
+		record.ActionAttemptCount != 1 || !record.PendingPersisted ||
+		record.InputFingerprint != fingerprint || record.TargetID == "" ||
+		record.TargetID != receipt.Evidence.Target.TargetID ||
+		record.TargetID != receipt.Cleanup.TargetID {
+		return browserflow.Record{}, errors.New("receipt does not match the private one-Send ask journal")
+	}
+	return record, nil
 }
 
 func ownedDraftCleanupMayHaveMutated(phase string) bool {

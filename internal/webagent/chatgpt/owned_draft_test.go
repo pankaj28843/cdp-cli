@@ -250,3 +250,73 @@ func TestOwnedDraftPostClearObservationFailureIsNotReplaySafe(t *testing.T) {
 		t.Fatalf("new ask input or rehydration mismatch: %+v", counts)
 	}
 }
+
+type reconciliationJournal struct {
+	ownedDraftJournal
+	failClose bool
+}
+
+func (j *reconciliationJournal) Save(_ context.Context, record browserflow.Record) error {
+	if j.failClose && record.Phase == browserflow.PhaseClosed {
+		return os.ErrPermission
+	}
+	j.record = record
+	return nil
+}
+
+func TestReconcileCleanupRequiresExactAbsentTarget(t *testing.T) {
+	ctx := context.Background()
+	fingerprint := fingerprintPrompt("owned draft")
+	journal := &reconciliationJournal{ownedDraftJournal: ownedDraftJournal{record: browserflow.Record{
+		RunID: "owned-run", Provider: "chatgpt", Operation: "ask",
+		Phase: browserflow.PhaseTerminal, Dispatch: browserflow.DispatchPerformed,
+		RawInputCount: 1, ActionAttemptCount: 1, PendingPersisted: true,
+		Cleanup: browserflow.CleanupPending, TargetID: "owned-target",
+		ConversationID: "owned-conversation", InputFingerprint: fingerprint,
+	}}}
+	dir := t.TempDir()
+	write := func(name, contents string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	ask := write("ask.json", `{
+		"ok":true,"provider":"chatgpt","operation":"ask","state":"terminal","stage":"observe_terminal",
+		"action":{"dispatch":"performed","attempt_count":1,"raw_input_count":1,"pending_persisted":true},
+		"conversation":{"id":"owned-conversation"},
+		"cleanup":{"state":"pending","target_id":"owned-target"},
+		"evidence":{"run_id":"owned-run","target":{"target_id":"owned-target","owned":true}},
+		"data":{"text":"completed answer","prompt_fingerprint":"`+fingerprint+`"}
+	}`)
+	closeReceipt := `{"ok":true,"action":"closed","closed":true,"target_gone":true,"wait_gone":true,"target":{"id":"owned-target"}}`
+	proof := write("close.json", closeReceipt)
+	live := testsupport.NewBrowser("owned-target")
+	if _, err := ReconcileCleanup(ctx, live, journal, ask, proof); err == nil || journal.record.Phase != browserflow.PhaseTerminal {
+		t.Fatalf("live target was accepted: %v", err)
+	}
+
+	foreign := testsupport.NewBrowser("foreign-target")
+	wrong := write("wrong.json", strings.ReplaceAll(closeReceipt, "owned-target", "foreign-target"))
+	if _, err := ReconcileCleanup(ctx, foreign, journal, ask, wrong); err == nil || journal.record.Phase != browserflow.PhaseTerminal {
+		t.Fatalf("foreign close receipt was accepted: %v", err)
+	}
+	journal.failClose = true
+	if data, err := ReconcileCleanup(ctx, foreign, journal, ask, proof); err == nil || data != nil || journal.record.Phase != browserflow.PhaseCleanupPending {
+		t.Fatalf("closed receipt issued without durable cleanup: %v", err)
+	}
+	journal.failClose = false
+	data, err := ReconcileCleanup(ctx, foreign, journal, ask, proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ownedDraftFingerprintFromReceipt(ctx, write("reconciled.json", string(data)), journal); err != nil || got != fingerprint {
+		t.Fatalf("reconciled receipt rejected: %q %v", got, err)
+	}
+	counts, _, _, _, _, _, _ := foreign.Snapshot()
+	if len(counts) != 1 || counts["Target.getTargets"] != 2 {
+		t.Fatalf("unexpected browser activity: %v", counts)
+	}
+}

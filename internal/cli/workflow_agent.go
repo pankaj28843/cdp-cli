@@ -114,6 +114,7 @@ func (a *app) newWorkflowAgentProviderCommand(provider webagent.Provider) *cobra
 		cmd.AddCommand(a.newWorkflowAgentChatGPTAuthCommand())
 		cmd.AddCommand(a.newWorkflowAgentChatGPTTranscribeCommand())
 		cmd.AddCommand(a.newWorkflowAgentChatGPTAskCommand())
+		cmd.AddCommand(a.newWorkflowAgentChatGPTReconcileCleanupCommand())
 		cmd.AddCommand(a.newWorkflowAgentChatGPTResearchCommand())
 		cmd.AddCommand(a.newWorkflowAgentChatGPTConversationsCommand())
 	}
