@@ -603,8 +603,9 @@ if ! jq -e '.ok == true and .action == "trial" and .check.trial == true and .che
 fi
 "$binary" check "Subscribe to newsletter" --by label --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .action == "checked" and .check.checked == true and .check.desired_checked == true and .check.previous_checked == false and .check.changed == true and .check.type == "checkbox" and .check.role == "checkbox" and .locator.strict == true and .resolved_selector == "input#subscribe" and .actionability.actionable == true and .actionability.checks.receives_events.passed == true and .actionability.checks.enabled.passed == true' >/dev/null
-"$binary" assert checked "Subscribe to newsletter" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert checked "Subscribe to newsletter" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/checked-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.checked == true and .assertion.unchecked == false and .assertion.checked_count == 1 and .assertion.unchecked_count == 0 and .assertion.unsupported_count == 0 and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "input#subscribe" and .assertion.items[0].role == "checkbox"' >/dev/null
+jq -e '.assertion == "checked" and .matched and .checked_count == 1 and (has("selector") or has("items") | not)' "$state_dir/checked-evidence.json" >/dev/null
 "$binary" uncheck "Subscribe to newsletter" --by label --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .action == "unchecked" and .uncheck.checked == false and .uncheck.desired_checked == false and .uncheck.previous_checked == true and .uncheck.changed == true and .uncheck.type == "checkbox" and .uncheck.role == "checkbox" and .locator.strict == true and .resolved_selector == "input#subscribe" and .actionability.actionable == true and .actionability.checks.receives_events.passed == true and .actionability.checks.enabled.passed == true' >/dev/null
 "$binary" assert unchecked "Subscribe to newsletter" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
@@ -647,14 +648,16 @@ attached_status=0
 test "$attached_status" -eq 5
 jq -e '.code == "timeout" and .data.artifact.type == "assert-attached"' "$state_dir/attached-result.json" >/dev/null
 jq -e '.assertion == "attached" and (.matched | not) and .count == 0 and .attempts > 0 and (has("selector") or has("items") | not)' "$state_dir/attached-evidence.json" >/dev/null
-"$binary" assert enabled "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert enabled "Click target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/enabled-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#action" and .assertion.selector == "button#action" and .assertion.enabled == true and .assertion.enabled_count == 1 and .assertion.disabled_count == 0' >/dev/null
+jq -e '.assertion == "enabled" and .matched and .enabled_count == 1 and (has("selector") or has("items") | not)' "$state_dir/enabled-evidence.json" >/dev/null
 "$binary" assert disabled "Disabled target" --by role --role button --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "button#disabled-action" and .assertion.selector == "button#disabled-action" and .assertion.disabled == true and .assertion.enabled_count == 0 and .assertion.disabled_count == 1 and (.assertion.items[0].disabled_reason | index("native_disabled"))' >/dev/null
 "$binary" assert editable "Agent input" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "input#agent-input" and .assertion.selector == "input#agent-input" and .assertion.editable == true and .assertion.editable_count == 1 and .assertion.read_only_count == 0 and .assertion.disabled_count == 0' >/dev/null
-"$binary" assert readonly "Read-only notes" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
+"$binary" assert readonly "Read-only notes" --by label --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --out "$state_dir/readonly-evidence.json" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .locator.strict == true and .resolved_selector == "textarea#readonly-notes" and .assertion.selector == "textarea#readonly-notes" and .assertion.read_only == true and .assertion.editable_count == 0 and .assertion.read_only_count == 1 and (.assertion.items[0].read_only_reason | index("native_readonly"))' >/dev/null
+jq -e '.assertion == "readonly" and .matched and .read_only_count == 1 and (has("selector") or has("items") | not)' "$state_dir/readonly-evidence.json" >/dev/null
 "$binary" eval 'window.scrollTo(0, 0)' --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true' >/dev/null
 "$binary" click "Click target" --by role --role button --state-dir "$state_dir/cdp-state" --json \

@@ -873,13 +873,13 @@ func (a *app) newAssertCommand() *cobra.Command {
 	cmd.AddCommand(a.newAssertWithEvidenceCommand("visible", "Assert an element is visible by CSS selector or strict locator", a.runAssertVisibilityCommand))
 	cmd.AddCommand(a.newAssertWithEvidenceCommand("hidden", "Assert an element is hidden or absent by CSS selector or strict locator", a.runAssertVisibilityCommand))
 	cmd.AddCommand(a.newAssertInViewportCommand())
-	cmd.AddCommand(a.newAssertEnabledCommand())
-	cmd.AddCommand(a.newAssertDisabledCommand())
-	cmd.AddCommand(a.newAssertEditableCommand())
-	cmd.AddCommand(a.newAssertReadonlyCommand())
-	cmd.AddCommand(a.newAssertCheckedCommand())
-	cmd.AddCommand(a.newAssertUncheckedCommand())
-	cmd.AddCommand(a.newAssertIndeterminateCommand())
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("enabled", "Assert an element is enabled by CSS selector or strict locator", a.runAssertEnabledCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("disabled", "Assert an element is disabled by CSS selector or strict locator", a.runAssertEnabledCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("editable", "Assert an element is editable by CSS selector or strict locator", a.runAssertEditableCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("readonly", "Assert an element is read-only by CSS selector or strict locator", a.runAssertEditableCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("checked", "Assert a checkbox, radio, or switch is checked by CSS selector or strict locator", a.runAssertCheckedCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("unchecked", "Assert a checkbox, radio, or switch is unchecked by CSS selector or strict locator", a.runAssertCheckedCommand))
+	cmd.AddCommand(a.newAssertWithEvidenceCommand("indeterminate", "Assert a checkbox or aria-checked element is indeterminate by CSS selector or strict locator", a.runAssertCheckedCommand))
 	for _, child := range cmd.Commands() {
 		addAssertionTargetIndexFlag(child)
 	}
@@ -2605,112 +2605,7 @@ func (a *app) newAssertInViewportCommand() *cobra.Command {
 	return cmd
 }
 
-func (a *app) newAssertEnabledCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "enabled <selector-or-locator>", Short: "Assert an element is enabled by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertEnabledCommand(cmd, args[0], "enabled", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) newAssertDisabledCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "disabled <selector-or-locator>", Short: "Assert an element is disabled by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertEnabledCommand(cmd, args[0], "disabled", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) newAssertEditableCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "editable <selector-or-locator>", Short: "Assert an element is editable by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertEditableCommand(cmd, args[0], "editable", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) newAssertReadonlyCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "readonly <selector-or-locator>", Aliases: []string{"read-only"}, Short: "Assert an element is read-only by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertEditableCommand(cmd, args[0], "readonly", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) newAssertCheckedCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "checked <selector-or-locator>", Short: "Assert a checkbox, radio, or switch is checked by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertCheckedCommand(cmd, args[0], "checked", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) newAssertUncheckedCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "unchecked <selector-or-locator>", Short: "Assert a checkbox, radio, or switch is unchecked by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertCheckedCommand(cmd, args[0], "unchecked", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) newAssertIndeterminateCommand() *cobra.Command {
-	var targetID, urlContains, titleContains string
-	var poll time.Duration
-	var locatorOpts locatorActionOptions
-	cmd := &cobra.Command{Use: "indeterminate <selector-or-locator>", Short: "Assert a checkbox or aria-checked element is indeterminate by CSS selector or strict locator", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return a.runAssertCheckedCommand(cmd, args[0], "indeterminate", locatorOpts, targetID, urlContains, titleContains, poll)
-	}}
-	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
-	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
-	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
-	cmd.Flags().DurationVar(&poll, "poll", 250*time.Millisecond, "poll interval while retrying the assertion")
-	addLocatorActionFlags(cmd, &locatorOpts)
-	return cmd
-}
-
-func (a *app) runAssertCheckedCommand(cmd *cobra.Command, query, expected string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertCheckedCommand(cmd *cobra.Command, query, expected string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -2741,8 +2636,20 @@ func (a *app) runAssertCheckedCommand(cmd *cobra.Command, query, expected string
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := map[string]any{
+			"assertion": expected, "target_id": target.TargetID, "matched": got.Passed,
+			"count": got.Count, "checked_count": got.CheckedCount, "unchecked_count": got.UncheckedCount,
+			"indeterminate_count": got.IndeterminateCount, "unsupported_count": got.UnsupportedCount,
+			"attempts": got.Attempts, "elapsed_ms": got.ElapsedMS, "poll_interval": got.PollInterval,
+		}
+		if writeErr := writeAssertionEvidence(outPath, expected, evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("%s assertion for %q did not pass before timeout: %v", expected, query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, checkedAssertionRemediations(query, selector, locatorOpts), report)
 		}
 		return err
@@ -2847,7 +2754,7 @@ func waitForNextAssertionPoll(ctx context.Context, poll time.Duration) (bool, er
 	}
 }
 
-func (a *app) runAssertEditableCommand(cmd *cobra.Command, query, expected string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertEditableCommand(cmd *cobra.Command, query, expected string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -2878,8 +2785,20 @@ func (a *app) runAssertEditableCommand(cmd *cobra.Command, query, expected strin
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := map[string]any{
+			"assertion": expected, "target_id": target.TargetID, "matched": got.Passed,
+			"count": got.Count, "editable_count": got.EditableCount, "read_only_count": got.ReadOnlyCount,
+			"disabled_count": got.DisabledCount, "unsupported_count": got.UnsupportedCount,
+			"attempts": got.Attempts, "elapsed_ms": got.ElapsedMS, "poll_interval": got.PollInterval,
+		}
+		if writeErr := writeAssertionEvidence(outPath, expected, evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("%s assertion for %q did not pass before timeout: %v", expected, query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, editableAssertionRemediations(query, selector, locatorOpts), report)
 		}
 		return err
@@ -2971,7 +2890,7 @@ func editableAssertionPendingResult(query, expected string, count, attempts int,
 	}
 }
 
-func (a *app) runAssertEnabledCommand(cmd *cobra.Command, query, expected string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains string, poll time.Duration) error {
+func (a *app) runAssertEnabledCommand(cmd *cobra.Command, query, expected string, locatorOpts locatorActionOptions, targetID, urlContains, titleContains, outPath string, poll time.Duration) error {
 	targetIndex, err := assertionTargetIndex(cmd, targetID, urlContains, titleContains)
 	if err != nil {
 		return err
@@ -3002,8 +2921,19 @@ func (a *app) runAssertEnabledCommand(cmd *cobra.Command, query, expected string
 			report["resolved_selector"] = selector
 		}
 	}
+	timedOut := err != nil && (assertionCtx.Err() != nil || isTimeoutCommandError(err))
+	if outPath != "" && (err == nil || timedOut) {
+		evidence := map[string]any{
+			"assertion": expected, "target_id": target.TargetID, "matched": got.Passed,
+			"count": got.Count, "enabled_count": got.EnabledCount, "disabled_count": got.DisabledCount,
+			"attempts": got.Attempts, "elapsed_ms": got.ElapsedMS, "poll_interval": got.PollInterval,
+		}
+		if writeErr := writeAssertionEvidence(outPath, expected, evidence, report); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
-		if assertionCtx.Err() != nil || isTimeoutCommandError(err) {
+		if timedOut {
 			return commandErrorWithData("timeout", "timeout", fmt.Sprintf("%s assertion for %q did not pass before timeout: %v", expected, query, assertionTimeoutCause(assertionCtx, err)), ExitTimeout, enabledAssertionRemediations(query, selector, locatorOpts), report)
 		}
 		return err
