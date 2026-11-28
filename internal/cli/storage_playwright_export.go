@@ -41,39 +41,46 @@ func playwrightIndexedDBExpression(database string, limit int) string {
   %s
   %s
   %s
-  const db = await openDB(%s);
-  try {
-    const stores = [];
-    const names = Array.from(db.objectStoreNames);
-    if (names.length) {
-      const tx = db.transaction(names, "readonly");
-      const pending = names.map(async (name) => {
-        const store = tx.objectStore(name);
-        const keys = store.keyPath === null ? requestPromise(store.getAllKeys(undefined, %d + 1)) : null;
-        const [values, primaryKeys] = await Promise.all([requestPromise(store.getAll(undefined, %d + 1)), keys]);
-        if (values.length > %d) throw new Error("IndexedDB store exceeds the export limit");
-        const records = values.map((value, i) => {
-          const key = primaryKeys?.[i];
-          const record = isJSONLossless(value) && value !== null ? {value} : {valueEncoded: encode(value)};
-          if (primaryKeys) {
-            if (isJSONLossless(key)) record.key = key;
-            else record.keyEncoded = encode(key);
-          }
-          return record;
+  const capture = async (name) => {
+    const db = await openDB(name);
+    try {
+      const stores = [];
+      const names = Array.from(db.objectStoreNames);
+      if (names.length) {
+        const tx = db.transaction(names, "readonly");
+        const pending = names.map(async (name) => {
+          const store = tx.objectStore(name);
+          const keys = store.keyPath === null ? requestPromise(store.getAllKeys(undefined, %d + 1)) : null;
+          const [values, primaryKeys] = await Promise.all([requestPromise(store.getAll(undefined, %d + 1)), keys]);
+          if (values.length > %d) throw new Error("IndexedDB store exceeds the export limit");
+          const records = values.map((value, i) => {
+            const key = primaryKeys?.[i];
+            const record = isJSONLossless(value) && value !== null ? {value} : {valueEncoded: encode(value)};
+            if (primaryKeys) {
+              if (isJSONLossless(key)) record.key = key;
+              else record.keyEncoded = encode(key);
+            }
+            return record;
+          });
+          const keyPath = (path) => Array.isArray(path) ? {keyPathArray: path} : path === null ? {} : {keyPath: path};
+          const indexes = Array.from(store.indexNames, (indexName) => {
+            const index = store.index(indexName);
+            return {name: index.name, unique: index.unique, multiEntry: index.multiEntry, ...keyPath(index.keyPath)};
+          });
+          return {name, autoIncrement: store.autoIncrement, ...keyPath(store.keyPath), indexes, records};
         });
-        const keyPath = (path) => Array.isArray(path) ? {keyPathArray: path} : path === null ? {} : {keyPath: path};
-        const indexes = Array.from(store.indexNames, (indexName) => {
-          const index = store.index(indexName);
-          return {name: index.name, unique: index.unique, multiEntry: index.multiEntry, ...keyPath(index.keyPath)};
-        });
-        return {name, autoIncrement: store.autoIncrement, ...keyPath(store.keyPath), indexes, records};
-      });
-      const [captured] = await Promise.all([Promise.all(pending), transactionDone(tx)]);
-      stores.push(...captured);
+        const [captured] = await Promise.all([Promise.all(pending), transactionDone(tx)]);
+        stores.push(...captured);
+      }
+      return {name: db.name, version: db.version, stores};
+    } finally {
+      db.close();
     }
-    return {origin: location.origin, database: {name: db.name, version: db.version, stores}};
-  } finally {
-    db.close();
-  }
-})()`, indexedDBOperationHelpers(), indexedDBJSONLossless, playwrightIndexedDBTypes+playwrightIndexedDBEncode, jsStringLiteral(database), limit, limit, limit)
+  };
+  const selected = %s;
+  const names = selected ? [selected] : (await indexedDB.databases()).map(db => db.name).sort();
+  const databases = [];
+  for (const name of names) databases.push(await capture(name));
+  return {origin: location.origin, databases};
+})()`, indexedDBOperationHelpers(), indexedDBJSONLossless, playwrightIndexedDBTypes+playwrightIndexedDBEncode, limit, limit, limit, jsStringLiteral(database))
 }

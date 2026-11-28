@@ -985,10 +985,13 @@ jq -e '.code == "stale_snapshot_reference"' "$state_dir/stale-frame-snapshot.jso
 frame_eval 'document.querySelector("#snapshot-frame-probe").remove(); true' | jq -e '.result.result.value' >/dev/null
 frame_field='(() => { const field = document.createElement("input"); field.id = "owned-fill"; field.setAttribute("aria-label", "Owned field"); field.value = "untouched"; field.oninput = () => field.dataset.filled = "yes"; document.body.prepend(field); return true; })()'
 "$binary" eval "$frame_field" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
-if "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --timeout 1s --state-dir "$frame_state" --json >"$state_dir/frame-locator-timeout.json"; then
+if "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --timeout 3s --state-dir "$frame_state" --json >"$state_dir/frame-locator-timeout.json"; then
   exit 1
 fi
-jq -e --arg frame "$nested_frame_id" '.code == "timeout" and .data.frame_id == $frame and .data.locator.count == 0' "$state_dir/frame-locator-timeout.json" >/dev/null
+if ! jq -e --arg frame "$nested_frame_id" '.code == "timeout" and .data.frame_id == $frame and .data.locator.count == 0' "$state_dir/frame-locator-timeout.json" >/dev/null; then
+  jq -c '{code, frame_id: .data.frame_id, locator_count: .data.locator.count}' "$state_dir/frame-locator-timeout.json" >&2
+  exit 1
+fi
 frame_eval "setTimeout(() => { $frame_field }, 500); true" | jq -e '.result.result.value' >/dev/null
 "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .wait.matched and .locator.count == 1' >/dev/null
@@ -1470,6 +1473,14 @@ test ! -e "$state_dir/truncated-idb.json"
 "$binary" "${playwright_idb[@]}" --out "$state_dir/playwright-idb.json" \
   | jq -e '.ok and (has("snapshot") | not)' >/dev/null
 jq -e '.origins[0].indexedDB[0] | .name == "cdp-demo-db" and .version == 1 and any(.stores[]; .name == "settings" and any(.records[]; .key == "agent" and .valueEncoded.v == "null"))' "$state_dir/playwright-idb.json" >/dev/null
+"$binary" eval 'new Promise((resolve, reject) => {
+  const request = indexedDB.open("cdp-second-db", 2);
+  request.onupgradeneeded = () => request.result.createObjectStore("empty");
+  request.onsuccess = () => { request.result.close(); resolve(true); };
+  request.onerror = () => reject(request.error);
+})' --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json | jq -e '.result.value == true' >/dev/null
+"$binary" storage export --format playwright --indexeddb --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --out "$state_dir/playwright-all-idb.json" --json >/dev/null
+jq -e '.origins[0].indexedDB | any(.[]; .name == "cdp-demo-db" and any(.stores[]; .name == "settings" and (.records | length > 0))) and any(.[]; .name == "cdp-second-db" and .version == 2 and any(.stores[]; .name == "empty" and .records == []))' "$state_dir/playwright-all-idb.json" >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --out "$state_dir/indexeddb-dump.local.json" --json >/dev/null
 jq -e '.ok and .storage.json_lossless == true and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' "$state_dir/indexeddb-dump.local.json" >/dev/null
 "$binary" storage export --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/indexeddb-snapshot.local.json" --json >/dev/null

@@ -221,7 +221,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var redact, format string
 	var database, store, cacheName string
 	var indexedDBLimit, cacheBytes int
-	var opfs bool
+	var opfs, allDatabases bool
 	cmd := &cobra.Command{
 		Use:     "snapshot",
 		Aliases: []string{"export"},
@@ -245,10 +245,13 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			switch format {
 			case "cdp":
-				if opfs {
-					return commandError("usage", "usage", "--opfs requires --format playwright.", ExitUsage, []string{"cdp storage export --help"})
+				if opfs || allDatabases {
+					return commandError("usage", "usage", "--opfs and --indexeddb require --format playwright.", ExitUsage, []string{"cdp storage export --help"})
 				}
 			case "playwright":
+				if allDatabases && cmd.Flags().Changed("indexeddb-database") {
+					return commandError("usage", "usage", "Choose --indexeddb or --indexeddb-database.", ExitUsage, []string{"cdp storage export --help"})
+				}
 				if !cmd.Flags().Changed("redact") || redact != "none" || strings.TrimSpace(outPath) == "" || strings.TrimSpace(targetID) == "" {
 					return commandError("usage", "usage", "Playwright export requires an exact --target ID, --redact none, and --out for the private state file.", ExitUsage, []string{"cdp storage export --help"})
 				}
@@ -262,7 +265,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			if format == "cdp" && ((database == "") != (store == "") || (database != "" && redact != "none")) {
 				return commandError("usage", "usage", "Pass both --indexeddb-database and --indexeddb-store with --redact none to capture IndexedDB records.", ExitUsage, []string{"cdp storage snapshot --help"})
 			}
-			if indexedDBLimit < 1 || (cmd.Flags().Changed("indexeddb-limit") && database == "") {
+			if indexedDBLimit < 1 || (cmd.Flags().Changed("indexeddb-limit") && database == "" && !allDatabases) {
 				return commandError("usage", "usage", "--indexeddb-limit must be positive and requires an IndexedDB capture.", ExitUsage, []string{"cdp storage snapshot --help"})
 			}
 			if (cacheName != "" && redact != "none") || cacheBytes < 1 || cacheBytes > 8*1024*1024 || (cmd.Flags().Changed("cache-max-bytes") && cacheName == "") {
@@ -328,10 +331,10 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if database != "" {
+				if database != "" || allDatabases {
 					var captured struct {
-						Origin   string
-						Database json.RawMessage
+						Origin    string
+						Databases json.RawMessage
 					}
 					if err := evaluateJSONValueInContext(ctx, session, 0, playwrightIndexedDBExpression(database, indexedDBLimit), "Playwright IndexedDB export", &captured); err != nil {
 						return err
@@ -339,7 +342,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 					if captured.Origin != snapshot.Origin {
 						return commandError("storage_origin_mismatch", "check_failed", "Page origin changed during storage capture. Select the intended page and retry.", ExitCheckFailed, []string{"cdp pages --json"})
 					}
-					state["origins"].([]map[string]any)[0]["indexedDB"] = []json.RawMessage{captured.Database}
+					state["origins"].([]map[string]any)[0]["indexedDB"] = captured.Databases
 				}
 				if opfs {
 					var captured struct {
@@ -388,6 +391,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&include, "include", "localStorage,sessionStorage,cookies,quota", "comma-separated storage areas: localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota,buckets,all")
 	cmd.Flags().StringVar(&outPath, "out", "", "path for the JSON storage artifact (required for Playwright)")
 	cmd.Flags().StringVar(&format, "format", "cdp", "storage artifact format: cdp or playwright")
+	cmd.Flags().BoolVar(&allDatabases, "indexeddb", false, "include all databases for the selected origin in Playwright export")
 	cmd.Flags().BoolVar(&opfs, "opfs", false, "include the origin private filesystem in Playwright export (up to 500 entries and 8 MiB of file bytes)")
 	cmd.Flags().StringVar(&redact, "redact", "", "redaction preset for output and artifacts: none or safe (snapshot defaults to none, export defaults to safe)")
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
