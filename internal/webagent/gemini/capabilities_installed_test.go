@@ -30,4 +30,15 @@ func TestGeminiModePickerInstalled(t *testing.T) {
 	if !observation.MenuOpen || !reflect.DeepEqual(observation.ModeOptions, want) {
 		t.Fatalf("mode options = %q, want %q", observation.ModeOptions, want)
 	}
+
+	for _, requested := range []string{"Everyday help", "Hydrogen"} {
+		var option struct {
+			MatchCount int    `json:"match_count"`
+			Readback   string `json:"readback"`
+		}
+		browser.Eval(t, modeSelectionExpression(requested), &option)
+		if option.MatchCount != 1 || option.Readback != "Hydrogen" {
+			t.Fatalf("requested %q: got %+v, want one Hydrogen option", requested, option)
+		}
+	}
 }

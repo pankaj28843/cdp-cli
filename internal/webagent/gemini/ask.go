@@ -191,11 +191,11 @@ func Ask(ctx context.Context, config AskConfig, prompt string) webagent.Result {
 			}
 			if mode := strings.TrimSpace(config.Mode); mode != "" {
 				data.Metadata["requested_mode"] = mode
-				modeErr := prepareMode(ctx, session, mode, min(config.ComposerTimeout, 30*time.Second), config.PollInterval)
+				selectedMode, modeErr := prepareMode(ctx, session, mode, min(config.ComposerTimeout, 30*time.Second), config.PollInterval)
 				if modeErr == nil {
 					modeErr = observeComposer(ctx, session, "", &composer)
 				}
-				if modeErr != nil || !strings.EqualFold(strings.TrimSpace(composer.CurrentMode), mode) {
+				if modeErr != nil || !strings.EqualFold(strings.TrimSpace(composer.CurrentMode), selectedMode) {
 					_ = lease.MarkIncomplete(context.Background())
 					return askFailure(
 						runID, config, webagent.StageAttached, target, pending,

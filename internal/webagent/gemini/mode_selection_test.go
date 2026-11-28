@@ -44,7 +44,7 @@ func TestAskRequestedModeBeforeSend(t *testing.T) {
 				case strings.Contains(expression, "geminiSendControl"):
 					return map[string]any{"ready": true, "x": 20, "y": 20}, nil
 				case strings.Contains(expression, "geminiModeSelection"):
-					return map[string]any{"match_count": tc.matches, "ready": tc.matches == 1 && !tc.disabled, "x": 20, "y": 20}, nil
+					return map[string]any{"match_count": tc.matches, "readback": "Flash", "ready": tc.matches == 1 && !tc.disabled, "x": 20, "y": 20}, nil
 				case strings.Contains(expression, "mode_options:"):
 					return map[string]any{"picker_count": 1, "picker_ready": true, "current_mode": mode, "menu_open": b.Counts["Input.dispatchMouseEvent"] >= 3, "mode_options": []string{"3.6 Flash\nAll-around help"}, "x": 10, "y": 10}, nil
 				case strings.Contains(expression, "Open mode picker, currently "):
@@ -80,7 +80,7 @@ func TestAskRequestedModeBeforeSend(t *testing.T) {
 			}
 			result := Ask(context.Background(), AskConfig{
 				BrowserConfig: BrowserConfig{Client: boundary, Engine: engine, Journal: journal, BuildCommit: "test"},
-				Store:         store, Mode: "Flash", Timeout: time.Second, ComposerTimeout: 30 * time.Millisecond, PollInterval: time.Millisecond, Now: testsupport.FixedNow,
+				Store:         store, Mode: "Everyday help", Timeout: time.Second, ComposerTimeout: 30 * time.Millisecond, PollInterval: time.Millisecond, Now: testsupport.FixedNow,
 			}, prompt)
 			counts, _, reloads, _, insertCount, _, targets := client.Snapshot()
 			if tc.hydrate && len(reloads) != 0 {
