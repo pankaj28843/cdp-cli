@@ -1501,6 +1501,13 @@ playwright_cookies=(storage import --only localStorage,cookies "${cookie_scope[@
 "$binary" storage cookies list "${cookie_scope[@]}" | jq -e 'all(.cookies[]; .name != "playwright-cookie")' >/dev/null
 "$binary" "${playwright_cookies[@]}" --apply | jq -e '.ok and .applied == 1 and .cookies.applied == 1 and (tostring | contains("playwright-cookie-fixture") | not)' >/dev/null
 "$binary" storage cookies list "${cookie_scope[@]}" | jq -e 'any(.cookies[]; .name == "playwright-cookie" and .value == "playwright-cookie-fixture" and .httpOnly)' >/dev/null
+playwright_export="$state_dir/playwright-export.json"
+"$binary" storage export --format playwright --redact none "${cookie_scope[@]}" --out "$playwright_export" \
+  | jq -e '.ok and .artifact.type == "playwright-storage-state" and (has("snapshot") | not) and (tostring | contains("fixture-private") | not)' >/dev/null
+jq -e --arg origin "$app_url" '.origins | length == 1 and first.origin == $origin and any(first.localStorage[]; .name == "feature" and .value == "fixture-private")' "$playwright_export" >/dev/null
+"$binary" storage cookies set "${cookie_scope[@]}" --name playwright-cookie --value modified >/dev/null
+"$binary" storage import --only cookies "${cookie_scope[@]}" --playwright-url "$app_url" --from "$playwright_export" --apply | jq -e '.ok and .cookies.applied > 0' >/dev/null
+"$binary" storage cookies list "${cookie_scope[@]}" | jq -e 'any(.cookies[]; .name == "playwright-cookie" and .value == "playwright-cookie-fixture" and .httpOnly)' >/dev/null
 "$binary" storage cookies set "${cookie_scope[@]}" --name restore-feature --value captured --http-only --same-site Lax >/dev/null
 "$binary" storage export --redact none "${cookie_scope[@]}" --include cookies --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/cookie-snapshot.local.json" >/dev/null
 "$binary" storage cookies set "${cookie_scope[@]}" --name restore-feature --value modified >/dev/null

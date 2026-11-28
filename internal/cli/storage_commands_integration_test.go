@@ -321,3 +321,53 @@ func TestHeadedCollectorsReportResolvedTargetAfterAttachFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaywrightStorageExportWritesPrivateState(t *testing.T) {
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "page-1", "type": "page", "url": "https://example.test/app"},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+	path := filepath.Join(t.TempDir(), "private", "state.json")
+	args := []string{"storage", "export", "--format", "playwright", "--target", "page-1", "--out", path, "--json"}
+	var out, errOut bytes.Buffer
+	if code := cli.Execute(context.Background(), args, &out, &errOut, cli.BuildInfo{}); code != cli.ExitUsage {
+		t.Fatalf("export without explicit redaction opt-in: %d", code)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := cli.Execute(context.Background(), append(args, "--redact", "none"), &out, &errOut, cli.BuildInfo{}); code != cli.ExitOK {
+		t.Fatalf("Playwright export exit=%d: %s %s", code, out.String(), errOut.String())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Cookies []struct {
+			Value string `json:"value"`
+		} `json:"cookies"`
+		Origins []struct {
+			Origin       string              `json:"origin"`
+			LocalStorage []map[string]string `json:"localStorage"`
+		} `json:"origins"`
+	}
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Origins) != 1 || state.Origins[0].Origin != "https://example.test" ||
+		len(state.Origins[0].LocalStorage) != 2 || state.Origins[0].LocalStorage[0]["name"] != "authToken" ||
+		state.Origins[0].LocalStorage[0]["value"] != "secret" || len(state.Cookies) != 1 || state.Cookies[0].Value != "secret" {
+		t.Fatalf("unexpected synthetic Playwright state: %s", data)
+	}
+	if bytes.Contains(out.Bytes(), []byte("secret")) {
+		t.Fatal("export printed private state")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("state file mode = %o", info.Mode().Perm())
+	}
+}

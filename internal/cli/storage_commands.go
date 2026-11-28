@@ -218,14 +218,14 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var titleContains string
 	var include string
 	var outPath string
-	var redact string
+	var redact, format string
 	var database, store, cacheName string
 	var indexedDBLimit, cacheBytes int
 	cmd := &cobra.Command{
 		Use:     "snapshot",
 		Aliases: []string{"export"},
 		Short:   "Write a local forensic storage snapshot",
-		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json",
+		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json\n  cdp storage export --format playwright --target PAGE_ID --redact none --out private/state.json --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			includeSet, err := parseStorageInclude(include)
@@ -235,12 +235,25 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			redact = strings.ToLower(strings.TrimSpace(redact))
 			if redact == "" {
 				redact = "none"
-				if cmd.CalledAs() == "export" {
+				if cmd.CalledAs() == "export" || format == "playwright" {
 					redact = "safe"
 				}
 			}
 			if redact != "none" && redact != "safe" {
 				return commandError("usage", "usage", "--redact must be none or safe", ExitUsage, []string{"cdp storage snapshot --redact safe --json"})
+			}
+			switch format {
+			case "cdp":
+			case "playwright":
+				if !cmd.Flags().Changed("redact") || redact != "none" || strings.TrimSpace(outPath) == "" || strings.TrimSpace(targetID) == "" {
+					return commandError("usage", "usage", "Playwright export requires an exact --target ID, --redact none, and --out for the private state file.", ExitUsage, []string{"cdp storage export --help"})
+				}
+				if cmd.Flags().Changed("include") || database != "" || store != "" || cacheName != "" || cmd.Flags().Changed("indexeddb-limit") || cmd.Flags().Changed("cache-max-bytes") {
+					return commandError("usage", "usage", "Playwright export captures localStorage and URL-scoped cookies. Omit --include and IndexedDB or cache capture options.", ExitUsage, []string{"cdp storage export --help"})
+				}
+				includeSet = map[string]bool{"localStorage": true, "cookies": true}
+			default:
+				return commandError("usage", "usage", "Select --format cdp or --format playwright.", ExitUsage, []string{"cdp storage export --help"})
 			}
 			if (database == "") != (store == "") || (database != "" && redact != "none") {
 				return commandError("usage", "usage", "Pass both --indexeddb-database and --indexeddb-store with --redact none to capture IndexedDB records.", ExitUsage, []string{"cdp storage snapshot --help"})
@@ -304,25 +317,47 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				"storage":  meta,
 			}
 			addInputTargetIndexEvidence(report, targetIndex)
-			if strings.TrimSpace(outPath) != "" {
-				b, err := json.MarshalIndent(report, "", "  ")
-				if err != nil {
-					return commandError("internal", "internal", fmt.Sprintf("marshal storage snapshot: %v", err), ExitInternal, []string{"cdp storage snapshot --json"})
-				}
-				writtenPath, err := writeArtifactFile(outPath, append(b, '\n'))
+			var payload any = report
+			artifactType := "storage-snapshot"
+			if format == "playwright" {
+				state, err := playwrightStorageState(snapshot, collectorErrors)
 				if err != nil {
 					return err
 				}
-				report["artifact"] = map[string]any{"type": "storage-snapshot", "path": writtenPath, "bytes": len(b) + 1, "safety": artifactSafety}
-				report["artifacts"] = []map[string]any{{"type": "storage-snapshot", "path": writtenPath}}
+				payload = state
+				artifactType = "playwright-storage-state"
+				delete(report, "snapshot")
+				report["target"] = map[string]any{"id": target.TargetID}
+				meta["format"] = format
 			}
-			human := fmt.Sprintf("storage-snapshot\tlocal:%d\tsession:%d\tcookies:%d", snapshot.LocalStorage.Count, snapshot.SessionStorage.Count, len(snapshot.Cookies))
+			if strings.TrimSpace(outPath) != "" {
+				b, err := json.MarshalIndent(payload, "", "  ")
+				if err != nil {
+					return commandError("internal", "internal", fmt.Sprintf("marshal storage snapshot: %v", err), ExitInternal, []string{"cdp storage snapshot --json"})
+				}
+				data := append(b, '\n')
+				writtenPath := outPath
+				if format == "playwright" {
+					if err := writeLocalFileAtomic(outPath, data, 0o600); err != nil {
+						return commandError("artifact_write_failed", "io", err.Error(), ExitInternal, []string{"cdp storage export --help"})
+					}
+				} else {
+					writtenPath, err = writeArtifactFile(outPath, data)
+					if err != nil {
+						return err
+					}
+				}
+				report["artifact"] = map[string]any{"type": artifactType, "path": writtenPath, "bytes": len(data), "safety": artifactSafety}
+				report["artifacts"] = []map[string]any{{"type": artifactType, "path": writtenPath}}
+			}
+			human := fmt.Sprintf("%s\tlocal:%d\tsession:%d\tcookies:%d", artifactType, snapshot.LocalStorage.Count, snapshot.SessionStorage.Count, len(snapshot.Cookies))
 			return a.render(ctx, human, report)
 		},
 	}
 	addStorageTargetFlags(cmd, &targetID, &urlContains, &titleContains)
 	cmd.Flags().StringVar(&include, "include", "localStorage,sessionStorage,cookies,quota", "comma-separated storage areas: localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota,buckets,all")
-	cmd.Flags().StringVar(&outPath, "out", "", "optional path for the JSON storage snapshot artifact")
+	cmd.Flags().StringVar(&outPath, "out", "", "path for the JSON storage artifact (required for Playwright)")
+	cmd.Flags().StringVar(&format, "format", "cdp", "storage artifact format: cdp or playwright")
 	cmd.Flags().StringVar(&redact, "redact", "", "redaction preset for output and artifacts: none or safe (snapshot defaults to none, export defaults to safe)")
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
 	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture records from this IndexedDB store")

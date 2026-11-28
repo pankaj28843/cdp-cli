@@ -791,6 +791,11 @@ done
 "$binary" storage import --help | grep -F -- "--playwright-origin" >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
 "$binary" schema storage-restore --json | jq -e '.schema.fields | map(.name) | contains(["indexeddb", "cookies", "cache"])' >/dev/null
+if "$binary" storage export --format playwright --target fixture --out "$state_dir/playwright.json" --json >"$state_dir/playwright-export-error.json"; then
+  exit 1
+fi
+jq -e '.code == "usage" and (.message | contains("--redact none"))' "$state_dir/playwright-export-error.json" >/dev/null
+test ! -e "$state_dir/playwright.json"
 if "$binary" storage import --only localStorage,indexeddb --target fixture --from "$state_dir/missing-snapshot.json" --json >"$state_dir/mixed-restore.json"; then
   exit 1
 fi

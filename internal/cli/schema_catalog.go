@@ -2367,12 +2367,12 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"storage-snapshot": {
 			Name:        "storage-snapshot",
-			Description: "Local forensic storage snapshot with optional artifact output and page-only 1-based --target-index selection. The export alias redacts stored values by default.",
+			Description: "Local forensic storage snapshot with optional artifact output and page-only 1-based --target-index selection. The export alias redacts stored values by default. --format playwright writes one page’s portable state to a private file and returns metadata.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the storage snapshot completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "Explicit 1-based page index; workers do not consume indexes and storage values are not part of this evidence."},
-				{Name: "snapshot", Type: "storage_snapshot", Required: true, Description: "Origin, localStorage, sessionStorage, cookies, IndexedDB metadata, optional indexeddb_dump records with fidelity and pagination markers, Cache Storage request metadata and optional cache_dump response bytes and headers, service worker registrations, quota data, and optional named buckets; --redact safe replaces storage and cookie values with <redacted>."},
+				{Name: "snapshot", Type: "storage_snapshot", Required: false, Description: "Origin, localStorage, sessionStorage, cookies, IndexedDB metadata, optional indexeddb_dump records with fidelity and pagination markers, Cache Storage request metadata and optional cache_dump response bytes and headers, service worker registrations, quota data, and optional named buckets; --redact safe replaces storage and cookie values with <redacted>."},
 				{Name: "storage", Type: "storage_snapshot_summary", Required: true, Description: "Snapshot options, redaction mode, warning, and collector errors."},
 				{Name: "storage.artifact_safety", Type: "artifact_safety", Required: true, Description: "Shared artifact safety metadata: redaction mode, shareability classification, unsafe opt-in warning, and changed sensitive fields."},
 				{Name: "artifact", Type: "artifact", Required: false, Description: "JSON artifact metadata when --out is used."},
