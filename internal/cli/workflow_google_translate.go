@@ -519,7 +519,7 @@ func (a *app) runGoogleTranslate(ctx context.Context, request googleTranslateReq
 	}
 	defer closeClient(context.Background())
 	initialURL := googleTranslateRoute(request.Source, request.Target, "translate")
-	targetID, createErr := a.createPageTargetWithOwnership(ctx, client, initialURL, ownership)
+	targetID, createErr := a.createPageTargetWithOwnership(ctx, client, initialURL, "", ownership)
 	if targetID != "" {
 		result.TargetID = targetID
 		result.CreatedTargetIDs = append(result.CreatedTargetIDs, targetID)

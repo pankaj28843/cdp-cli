@@ -2004,6 +2004,17 @@ test "$workflow_cleanup_keep_open_pages" -eq $((workflow_cleanup_baseline + 1))
 workflow_cleanup_after_keep_open="$("$binary" pages --state-dir "$state_dir/cdp-state" --json | jq -er '.pages | length')"
 test "$workflow_cleanup_after_keep_open" -eq "$workflow_cleanup_baseline"
 
+context_cdp=("$binary" --state-dir "$state_dir/cdp-state" --json)
+isolated_context=$("${context_cdp[@]}" protocol exec Target.createBrowserContext | jq -er '.result.browserContextId')
+isolated_page=$("${context_cdp[@]}" open "$app_url" --browser-context "$isolated_context" | jq -er --arg context "$isolated_context" 'select(.ok and .page.browser_context_id == $context) | .page.id')
+"${context_cdp[@]}" protocol exec Target.getTargetInfo --params "$(jq -nc --arg target "$isolated_page" '{targetId:$target}')" \
+  | jq -e --arg context "$isolated_context" '.result.targetInfo.browserContextId == $context' >/dev/null
+"${context_cdp[@]}" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$isolated_page" --timeout 10s >/dev/null
+"${context_cdp[@]}" storage set localStorage isolatedContextProbe owned --target "$isolated_page" | jq -e '.ok' >/dev/null
+"${context_cdp[@]}" eval 'localStorage.getItem("isolatedContextProbe") === null' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
+"${context_cdp[@]}" protocol exec Target.disposeBrowserContext --params "$(jq -nc --arg context "$isolated_context" '{browserContextId:$context}')" | jq -e '.ok' >/dev/null
+"${context_cdp[@]}" pages | jq -e --arg target "$isolated_page" --arg default "$collector_target_id" 'all(.pages[]; .id != $target) and any(.pages[]; .id == $default)' >/dev/null
+
 if [[ -n "${CDP_E2E_REAL_BUNDLE_URL:-}" ]]; then
   real_bundle_dir="$state_dir/real-bundle"
   real_bundle_path="$real_bundle_dir/debug-bundle.bundle.json"

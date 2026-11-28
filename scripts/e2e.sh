@@ -1068,6 +1068,7 @@ done
 "$binary" click --help | grep -- '--frame' >/dev/null
 "$binary" click --help | grep -- '--first' >/dev/null
 "$binary" click --help | grep -- '--nth' >/dev/null
+"$binary" open --help | grep -- '--browser-context' >/dev/null
 "$binary" schema click --json | jq -e '[.schema.fields[].name] | index("frame_id") and index("parent_target_id")' >/dev/null
 "$binary" describe --command click --json | jq -e 'any(.commands.examples[]; contains("--frame") and contains("--wait-popup")) and any(.commands.examples[]; contains("--frame") and contains("--wait-download")) and any(.commands.examples[]; contains("--frame") and contains("--wait-file-chooser")) and any(.commands.examples[]; contains("--frame") and contains("--wait-dialog-action"))' >/dev/null
 "$binary" schema fill --json | jq -e '.ok == true and .schema.name == "fill" and (.schema.fields | map(.name) | index("frame_id")) and (.schema.fields | map(.name) | index("parent_target_id")) and (.schema.fields | map(.name) | index("fill")) and (.schema.fields | map(.name) | index("actionability")) and (.schema.fields | map(.name) | index("locator")) and (.schema.fields | map(.name) | index("resolved_selector")) and (.schema.fields | map(.name) | index("verification")) and (.schema.fields[] | select(.name == "verification").description | contains("--wait-url-contains"))' >/dev/null

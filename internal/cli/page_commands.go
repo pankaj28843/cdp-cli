@@ -2020,11 +2020,11 @@ func (a *app) selectedPageTarget(ctx context.Context, client cdp.CommandClient) 
 }
 
 func (a *app) createPageTarget(ctx context.Context, client cdp.CommandClient, rawURL string) (string, error) {
-	return a.createPageTargetWithOwnership(ctx, client, rawURL, targetOwnershipMetadata{CreatedBy: "cdp"})
+	return a.createPageTargetWithOwnership(ctx, client, rawURL, "", targetOwnershipMetadata{CreatedBy: "cdp"})
 }
 
 func (a *app) createWorkflowPageTarget(ctx context.Context, client cdp.CommandClient, rawURL, workflow string) (string, error) {
-	return a.createPageTargetWithOwnership(ctx, client, rawURL, targetOwnershipMetadata{CreatedBy: "cdp", Workflow: workflow})
+	return a.createPageTargetWithOwnership(ctx, client, rawURL, "", targetOwnershipMetadata{CreatedBy: "cdp", Workflow: workflow})
 }
 
 func (a *app) createWorkflowPageTargetWithKeepOpen(ctx context.Context, client cdp.CommandClient, rawURL, workflow string, keepOpen bool, recordWarnings ...*[]string) (string, error) {
@@ -2032,7 +2032,7 @@ func (a *app) createWorkflowPageTargetWithKeepOpen(ctx context.Context, client c
 	if len(recordWarnings) > 0 {
 		ownership.recordWarnings = recordWarnings[0]
 	}
-	targetID, err := a.createPageTargetWithOwnership(ctx, client, rawURL, ownership)
+	targetID, err := a.createPageTargetWithOwnership(ctx, client, rawURL, "", ownership)
 	if err != nil || !keepOpen {
 		return targetID, err
 	}
@@ -2086,11 +2086,11 @@ func (a *app) keepOpenPromotionFailure(client cdp.CommandClient, targetID, rawUR
 	)
 }
 
-func (a *app) createPageTargetWithOwnership(ctx context.Context, client cdp.CommandClient, rawURL string, ownership targetOwnershipMetadata) (string, error) {
+func (a *app) createPageTargetWithOwnership(ctx context.Context, client cdp.CommandClient, rawURL, browserContextID string, ownership targetOwnershipMetadata) (string, error) {
 	if _, err := a.enforceBrowserBudgetForNewPage(ctx, client); err != nil {
 		return "", err
 	}
-	targetID, err := cdp.CreateTargetWithClient(ctx, client, rawURL)
+	targetID, err := cdp.CreateTargetInContext(ctx, client, rawURL, browserContextID)
 	if err != nil {
 		return "", commandError(
 			"connection_failed",

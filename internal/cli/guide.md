@@ -522,8 +522,7 @@ sessionStorage operations.
 
 | Capability | cdp support | Scope |
 | --- | --- | --- |
-| Isolated contexts | Raw CDP `Target.createBrowserContext` and `Target.disposeBrowserContext` on supported browsers | Dispose only contexts you created. The daemon can reclaim raw `Target.createTarget` pages at invocation end. |
-| Playwright-style context and page lifecycle | `not_implemented` | cdp commands select pages through the daemon. Browser mode selects a browser and profile for the whole command. |
+| Isolated contexts | Raw CDP create/list/dispose and `open --browser-context CONTEXT_ID` | Use the same daemon for the whole context lifecycle. Opened pages persist across CLI invocations. Dispose only contexts you created. |
 | Reuse signed-in state | Approved headed profile or explicit headless `browser profile seed --strategy copy-default` | Seeding replaces the managed profile and restarts its browser if running. Copied credentials can depend on platform encryption. Profile status reports metadata. |
 | Capture and compare storage | `storage snapshot` and `storage diff` | Unredacted snapshots can include credentials in files and command output. `storage snapshot` includes raw values by default. `storage export` redacts stored values by default. Both accept `--redact safe` or `--redact none`. |
 | Restore Web Storage | `storage restore localStorage` or `storage restore sessionStorage` | Exact target and matching origin. Preview by default, merge with `--apply`, or remove uncaptured keys with `--replace --apply`. Use `--replace` alone to preview removals. |
@@ -532,6 +531,17 @@ sessionStorage operations.
 | Viewport and viewport presets | `emulate viewport`, including `--preset` | Target device metrics. Set user agent separately for device testing. |
 | Locale, timezone, color scheme, user agent, geolocation | Matching `emulate` subcommands | Target emulation. See the cleanup command in the result. |
 | Offline, network and CPU throttling | `emulate network` and `emulate cpu` | Target emulation. See the cleanup command in the result. |
+
+Create a context on a browser that supports `Target.createBrowserContext`:
+
+```sh
+context_id=$(cdp protocol exec Target.createBrowserContext --json | jq -er '.result.browserContextId')
+cdp open https://example.com --browser-context "$context_id" --json
+cdp protocol exec Target.disposeBrowserContext --params "$(jq -nc --arg id "$context_id" '{browserContextId:$id}')" --json
+```
+
+Use the page ID from `open` in subsequent commands. Disposing the context
+closes its pages and clears its isolated state.
 
 ## Target-scoped emulation
 

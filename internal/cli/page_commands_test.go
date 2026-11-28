@@ -3756,3 +3756,11 @@ func TestEvalTitleContainsSelectsPage(t *testing.T) {
 		t.Fatalf("eval target = %+v, want Docs Portal page", got.Target)
 	}
 }
+
+func TestOpenRejectsBrowserContextWithReuse(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"open", "about:blank", "--browser-context", "owned-context", "--reuse", "--target", "existing", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitUsage || !strings.Contains(out.String(), "invalid_browser_context") {
+		t.Fatalf("open exit = %d, stdout = %s, stderr = %s", code, &out, &errOut)
+	}
+}

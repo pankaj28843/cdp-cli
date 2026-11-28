@@ -1313,7 +1313,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "action", Type: "string", Required: true, Description: "Created, navigated, or reused."},
 				{Name: "created", Type: "boolean", Required: true, Description: "True when the command created a new page target."},
 				{Name: "reused", Type: "boolean", Required: true, Description: "True when the command navigated an existing page target."},
-				{Name: "page", Type: "page", Required: true, Description: "Page target metadata with id, url, and action fields."},
+				{Name: "page", Type: "page", Required: true, Description: "Page target metadata with id, url, action, and browser_context_id when an isolated context is selected."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "The explicit 1-based page target index used for existing-page navigation; workers do not consume indexes."},
 				{Name: "reuse", Type: "object", Required: false, Description: "Reuse policy, target selector including target_index when supplied, filters, match state, fallback-created flag, and reused target id when --reuse is enabled."},
 				{Name: "tab_budget", Type: "tab_budget_summary", Required: false, Description: "Before/after browser budget snapshots, policy, optional target_index, max tabs, managed tab id, created/reused flags, cleanup status, and suggested cleanup commands when --budget-summary is enabled."},

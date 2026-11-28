@@ -10,7 +10,7 @@ import (
 )
 
 func (a *app) newOpenCommand() *cobra.Command {
-	var targetID string
+	var targetID, browserContextID string
 	var urlContains string
 	var titleContains string
 	var targetIndex int
@@ -24,11 +24,16 @@ func (a *app) newOpenCommand() *cobra.Command {
 		Short: "Open a URL in a new tab or navigate a selected page",
 		Long:  "Open a URL in a new tab by default, or navigate one existing page with mutually exclusive target, URL, title, or page-index selection. Use --new-tab=false for strict existing-target navigation; --reuse may create a new tab only when its non-index filter finds no match.",
 		Example: "  cdp open https://example.com --new-tab=false --target-index 2 --json\n" +
-			"  cdp open https://example.com --reuse --target-index 2 --budget-summary --json",
+			"  cdp open https://example.com --reuse --target-index 2 --budget-summary --json\n" +
+			"  cdp open https://example.com --browser-context <context-id> --json",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
 				return err
+			}
+			contextID := strings.TrimSpace(browserContextID)
+			if cmd.Flags().Changed("browser-context") && (contextID == "" || !newTab || reuse || targetID != "" || urlContains != "" || titleContains != "" || targetIndex != 0) {
+				return commandError("invalid_browser_context", "usage", "--browser-context requires an exact context ID and new-tab creation without existing-page selectors", ExitUsage, []string{"cdp open --help", "cdp help Target.getBrowserContexts"})
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
 			defer cancel()
@@ -111,7 +116,7 @@ func (a *app) newOpenCommand() *cobra.Command {
 				}
 				if !reused {
 					if reuse || newTab || (targetID == "" && urlContains == "" && titleContains == "" && targetIndex == 0) {
-						createdID, err := a.createPageTargetWithOwnership(attemptCtx, client, rawURL, ownership)
+						createdID, err := a.createPageTargetWithOwnership(attemptCtx, client, rawURL, contextID, ownership)
 						if err != nil {
 							if createdID != "" {
 								target.TargetID = createdID
@@ -120,6 +125,7 @@ func (a *app) newOpenCommand() *cobra.Command {
 							return commandRetryResult{}, err
 						}
 						target.TargetID = createdID
+						target.BrowserContextID = contextID
 					} else {
 						selected, err := resolveOpenTarget(attemptCtx, a, client, targetID, urlContains, titleContains, targetIndex)
 						if err != nil {
@@ -160,6 +166,9 @@ func (a *app) newOpenCommand() *cobra.Command {
 				page := pageRow(target)
 				page["action"] = pageAction
 				page["frame_id"] = frameID
+				if target.BrowserContextID != "" {
+					page["browser_context_id"] = target.BrowserContextID
+				}
 				data := map[string]any{
 					"ok":      true,
 					"action":  pageAction,
@@ -201,6 +210,7 @@ func (a *app) newOpenCommand() *cobra.Command {
 			return a.render(ctx, result.Human, result.Data)
 		},
 	}
+	cmd.Flags().StringVar(&browserContextID, "browser-context", "", "create the page in an existing isolated browser context by exact ID")
 	cmd.Flags().BoolVar(&newTab, "new-tab", true, "open a new tab instead of navigating an existing page")
 	cmd.Flags().BoolVar(&reuse, "reuse", false, "reuse a matching page target and navigate it; with URL/title filters, create a new tab when no match exists")
 	cmd.Flags().BoolVar(&budgetSummary, "budget-summary", false, "include before/after tab budget and managed-tab cleanup status")
