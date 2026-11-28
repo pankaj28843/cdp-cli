@@ -20,7 +20,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 		Use:     "restore [localStorage|sessionStorage]",
 		Aliases: []string{"import"},
 		Short:   "Preview or restore application storage into an exact page target",
-		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope.",
+		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --redact none --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope.",
 		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -276,7 +276,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 					case "origin":
 						message = "The target navigated to a different origin. Select a page on the snapshot origin and preview again without --apply."
 					case "invalid_entry":
-						message = "An entry cannot be restored. Export a fresh snapshot with cdp storage export --cache-name NAME and preview again without --apply."
+						message = "An entry cannot be restored. Export a fresh snapshot with cdp storage export --redact none --cache-name NAME and preview again without --apply."
 					}
 					return commandErrorWithData("cache_restore_failed", "check_failed", message, ExitCheckFailed, []string{"cdp storage cache list --help", "cdp storage export --help"}, report)
 				}

@@ -1322,7 +1322,7 @@ fi
 "$binary" storage get localStorage feature --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.found == true and .storage.value == "disabled"' >/dev/null
 storage_restore_source="$state_dir/storage-restore.local.json"
-"$binary" storage snapshot --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage --out "$storage_restore_source" --json >/dev/null
+"$binary" storage snapshot --redact none --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage --out "$storage_restore_source" --json >/dev/null
 "$binary" storage set localStorage restore-extra extra --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
 "$binary" storage set localStorage feature changed --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json >/dev/null
 "$binary" storage restore localStorage --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --from "$storage_restore_source" --json \
@@ -1373,7 +1373,7 @@ fi
 "$binary" storage snapshot --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --include localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota --redact safe --out "$state_dir/storage.local.json" --json \
   | jq -e --arg path "$state_dir/storage.local.json" --arg scope "$app_url/" '.ok == true and .artifact.path == $path and .storage.redact == "safe" and (.snapshot.local_storage.entries[] | select(.key == "feature" and .value == "<redacted>")) and (.snapshot.indexeddb[] | select(.name == "cdp-demo-db" and (.stores[] | select(.name == "settings")))) and (.snapshot.cache_storage[] | select(.name == "cdp-demo-cache")) and (.snapshot.service_workers[] | select(.scope_url == $scope))' >/dev/null
 web_snapshot="$state_dir/storage-combined.local.json"
-"$binary" storage export --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --out "$web_snapshot" --json >/dev/null
+"$binary" storage export --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --out "$web_snapshot" --json >/dev/null
 for backend in localStorage sessionStorage; do
   "$binary" storage set "$backend" restore-extra temporary --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json >/dev/null
 done
@@ -1400,9 +1400,9 @@ fi
   | jq -e '.ok == true and .storage.created == true and .storage.value_source == "inline"' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --out "$state_dir/indexeddb-dump.local.json" --json >/dev/null
 jq -e '.ok and .storage.json_lossless == true and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' "$state_dir/indexeddb-dump.local.json" >/dev/null
-"$binary" storage export --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/indexeddb-snapshot.local.json" --json >/dev/null
+"$binary" storage export --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage,sessionStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/indexeddb-snapshot.local.json" --json >/dev/null
 jq -e '.ok and .snapshot.indexeddb_dump.json_lossless and any(.snapshot.indexeddb_dump.records[]; .key == "agent" and .value == null)' "$state_dir/indexeddb-snapshot.local.json" >/dev/null
-"$binary" storage snapshot --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --indexeddb-limit 1 --json \
+"$binary" storage snapshot --redact none --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --include localStorage --indexeddb-database cdp-demo-db --indexeddb-store settings --indexeddb-limit 1 --json \
   | jq -e '.snapshot.indexeddb_dump | .count == 1 and .has_more' >/dev/null
 typed_cursor_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json)
 "$binary" eval 'new Promise((resolve, reject) => {
@@ -1474,7 +1474,7 @@ done
   | jq -e '.ok and all(.storage.records[]; .key != "restore-sentinel") and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
 cookie_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json)
 "$binary" storage cookies set "${cookie_scope[@]}" --name restore-feature --value captured --http-only --same-site Lax >/dev/null
-"$binary" storage export "${cookie_scope[@]}" --include cookies --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/cookie-snapshot.local.json" >/dev/null
+"$binary" storage export --redact none "${cookie_scope[@]}" --include cookies --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/cookie-snapshot.local.json" >/dev/null
 "$binary" storage cookies set "${cookie_scope[@]}" --name restore-feature --value modified >/dev/null
 "$binary" storage cookies set "${cookie_scope[@]}" --name restore-extra --value remove >/dev/null
 "$binary" storage cookies set "${cookie_scope[@]}" --name restore-other --value keep --path /other >/dev/null
@@ -1494,8 +1494,8 @@ cache_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" 
 "$binary" storage list --include buckets "${cache_scope[@]}" | jq -e '.storage.buckets == ["fixture-bucket"]' >/dev/null
 "$binary" storage export --include buckets "${cache_scope[@]}" | jq -e '.snapshot.buckets == ["fixture-bucket"]' >/dev/null
 cache_snapshot="$state_dir/cache-snapshot.local.json"
-"$binary" storage export "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --out "$cache_snapshot" | jq -e '.snapshot.cache_dump.complete and any(.snapshot.cache_dump.entries[]; .body == "AP8q")' >/dev/null
-"$binary" storage export "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --cache-max-bytes 1 --out "$state_dir/cache-partial.local.json" | jq -e '.snapshot.cache_dump | .complete == false and .reason == "byte_limit"' >/dev/null
+"$binary" storage export --redact none "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --out "$cache_snapshot" | jq -e '.snapshot.cache_dump.complete and any(.snapshot.cache_dump.entries[]; .body == "AP8q")' >/dev/null
+"$binary" storage export --redact none "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --cache-max-bytes 1 --out "$state_dir/cache-partial.local.json" | jq -e '.snapshot.cache_dump | .complete == false and .reason == "byte_limit"' >/dev/null
 "$binary" storage cache put keep-cache "$app_url/untouched" keep "${cache_scope[@]}" >/dev/null
 "$binary" storage cache put cdp-demo-cache "$app_url/extra-cache-entry" delete "${cache_scope[@]}" >/dev/null
 if "$binary" storage import --only cache "${cache_scope[@]}" --from "$state_dir/cache-partial.local.json" --replace --apply >"$state_dir/cache-rejected.json"; then
@@ -1522,7 +1522,7 @@ cache_restore=(storage import --only cache "${cache_scope[@]}" --from "$cache_sn
   | jq -e '.ok == true and (.storage.cleared | index("cdp-demo-cache"))' >/dev/null
 "$binary" storage service-workers list --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e --arg scope "$app_url/" '.ok == true and (.storage.registrations[] | select(.scope_url == $scope))' >/dev/null
-"$binary" storage export --include service-workers --out "$state_dir/workers.local.json" "${cache_scope[@]}" \
+"$binary" storage export --redact none --include service-workers --out "$state_dir/workers.local.json" "${cache_scope[@]}" \
   | jq -e --arg script "$app_url/sw.js" 'any(.snapshot.service_workers[]; .active.script_url == $script)' >/dev/null
 "$binary" storage service-workers unregister --scope "$app_url/" --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e --arg scope "$app_url/" '.ok == true and .storage.found == true and (.storage.unregistered[] | select(.scope_url == $scope and .result == true))' >/dev/null

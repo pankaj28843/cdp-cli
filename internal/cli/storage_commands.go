@@ -225,7 +225,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 		Use:     "snapshot",
 		Aliases: []string{"export"},
 		Short:   "Write a local forensic storage snapshot",
-		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json",
+		Example: "  cdp storage snapshot --target PAGE_ID --redact none --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			includeSet, err := parseStorageInclude(include)
@@ -234,7 +234,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			redact = strings.ToLower(strings.TrimSpace(redact))
 			if redact == "" {
-				redact = "none"
+				redact = "safe"
 			}
 			if redact != "none" && redact != "safe" {
 				return commandError("usage", "usage", "--redact must be none or safe", ExitUsage, []string{"cdp storage snapshot --redact safe --json"})
@@ -281,6 +281,8 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			redactor := artifacts.NewRedactor(redact)
 			applyStorageRedaction(&snapshot, redactor)
+			snapshot.URL = redactor.URL(snapshot.URL, "snapshot.url")
+			target.URL = redactor.URL(target.URL, "target.url")
 			artifactWarning := "storage snapshot may include cookies, tokens, Web Storage values, IndexedDB records, and cached responses. Keep this artifact local"
 			artifactSafety := redactor.Metadata(strings.TrimSpace(outPath) != "", artifactWarning)
 			meta := map[string]any{
@@ -318,7 +320,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	addStorageTargetFlags(cmd, &targetID, &urlContains, &titleContains)
 	cmd.Flags().StringVar(&include, "include", "localStorage,sessionStorage,cookies,quota", "comma-separated storage areas: localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota,buckets,all")
 	cmd.Flags().StringVar(&outPath, "out", "", "optional path for the JSON storage snapshot artifact")
-	cmd.Flags().StringVar(&redact, "redact", "none", "redaction preset for output and artifacts: none or safe")
+	cmd.Flags().StringVar(&redact, "redact", "safe", "redaction preset for output and artifacts: none or safe")
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
 	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture records from this IndexedDB store")
 	cmd.Flags().IntVar(&indexedDBLimit, "indexeddb-limit", 500, "maximum IndexedDB records to capture")
@@ -333,7 +335,7 @@ func (a *app) newStorageDiffCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "diff --left before.json --right after.json",
 		Short:   "Diff two storage snapshot artifacts",
-		Long:    "Compare storage snapshots. IndexedDB record changes require complete, JSON-lossless captures of the same store and origin. Cache entry changes require complete captures from storage export --cache-name NAME on the same origin and are reported as hashes by URL.",
+		Long:    "Compare storage snapshots. IndexedDB record changes require complete, JSON-lossless captures of the same store and origin. Cache entry changes require complete captures from storage export --redact none --cache-name NAME on the same origin and are reported as hashes by URL.",
 		Example: "  cdp storage diff --left before.local.json --right after.local.json --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

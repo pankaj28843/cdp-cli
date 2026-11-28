@@ -55,7 +55,7 @@ func TestStorageListAndSnapshotJSON(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	outPath := filepath.Join(t.TempDir(), "storage.local.json")
-	code = cli.Execute(context.Background(), []string{"storage", "snapshot", "--redact", "safe", "--out", outPath, "--json"}, &out, &errOut, cli.BuildInfo{})
+	code = cli.Execute(context.Background(), []string{"storage", "snapshot", "--out", outPath, "--json"}, &out, &errOut, cli.BuildInfo{})
 	if code != cli.ExitOK {
 		t.Fatalf("storage snapshot exit code = %d, want %d; stdout=%s stderr=%s", code, cli.ExitOK, out.String(), errOut.String())
 	}

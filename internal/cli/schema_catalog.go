@@ -2367,7 +2367,7 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"storage-snapshot": {
 			Name:        "storage-snapshot",
-			Description: "Local forensic storage snapshot with optional redaction, artifact output, and page-only 1-based --target-index selection.",
+			Description: "Local forensic storage snapshot with redaction by default, optional artifact output, and page-only 1-based --target-index selection.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the storage snapshot completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},

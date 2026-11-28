@@ -80,7 +80,7 @@ func decodeCacheRestore(data []byte) (cacheRestoreDump, error) {
 	if !file.OK || file.Storage.Redact != "none" || !dump.Complete || dump.Origin != file.Snapshot.Origin ||
 		(!strings.HasPrefix(dump.Origin, "http://") && !strings.HasPrefix(dump.Origin, "https://")) ||
 		dump.Name == "" || json.Unmarshal(dump.Entries, &rows) != nil || rows == nil || len(rows) != dump.Count {
-		return dump, fmt.Errorf("Capture a complete unredacted cache with cdp storage export --cache-name NAME. Check snapshot.cache_dump.reason for omitted entries")
+		return dump, fmt.Errorf("Capture a complete unredacted cache with cdp storage export --redact none --cache-name NAME. Check snapshot.cache_dump.reason for omitted entries")
 	}
 	for _, row := range rows {
 		for _, field := range []string{"url", "request_headers", "status", "status_text", "response_headers", "body"} {
@@ -156,7 +156,7 @@ func diffCacheDumps(left, right storageSnapshot) (*storageAreaDiff, string) {
 	}
 	leftValues, rightValues := cacheEntryHashes(before), cacheEntryHashes(after)
 	if leftValues == nil || rightValues == nil {
-		return nil, "Cache entries are malformed. Export both snapshots again with cdp storage export --cache-name NAME."
+		return nil, "Cache entries are malformed. Export both snapshots again with cdp storage export --redact none --cache-name NAME."
 	}
 	diff := diffStringMaps(leftValues, rightValues)
 	return &diff, ""
