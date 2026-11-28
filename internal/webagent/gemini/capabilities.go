@@ -239,7 +239,10 @@ func observeCapabilities(
 	session *cdp.PageSession,
 	observation *capabilityObservation,
 ) error {
-	return evaluateInto(ctx, session, `(() => {
+	return evaluateInto(ctx, session, capabilityExpression, observation)
+}
+
+const modePickerDOM = `
 	  const visible = element => {
 	    if (!(element instanceof HTMLElement)) return false;
 	    const style = getComputedStyle(element);
@@ -247,11 +250,20 @@ func observeCapabilities(
 	    return style.display !== 'none' && style.visibility !== 'hidden' &&
 	      Number(style.opacity || '1') !== 0 && rect.width > 0 && rect.height > 0;
 	  };
-	  const buttons = Array.from(document.querySelectorAll('button')).filter(visible);
-	  const pickers = buttons.filter(button =>
-	    (button.getAttribute('aria-label') || '').startsWith('Open mode picker, currently ')
-	  );
-	  const picker = pickers.length === 1 ? pickers[0] : null;
+	  const pickerSelector = 'button[aria-label^="Open mode picker, currently "]';
+  const pickers = Array.from(document.querySelectorAll(pickerSelector)).filter(visible);
+  const picker = pickers.length === 1 ? pickers[0] : null;
+  const menu = picker?.getAttribute('aria-expanded') === 'true'
+    ? document.getElementById(picker.getAttribute('aria-controls'))
+    : null;
+  const modeOptions = Array.from(menu?.querySelectorAll('[role=option],[role=menuitemradio],[role=menuitem]') || [])
+    .filter(element => element.closest('[role=menu],[role=listbox]') === menu &&
+      (!element.hasAttribute('aria-haspopup') || element.getAttribute('aria-haspopup') === 'false') &&
+      visible(element));
+`
+
+const capabilityExpression = `(() => {` + modePickerDOM + `
+  const buttons = Array.from(document.querySelectorAll('button')).filter(visible);
 	  const pickerName = picker?.getAttribute('aria-label') || '';
 	  const rect = picker?.getBoundingClientRect();
 	  const x = rect ? rect.left + rect.width / 2 : 0;
@@ -261,12 +273,10 @@ func observeCapabilities(
 	    picker && top && (top === picker || picker.contains(top)) &&
 	    !picker.hasAttribute('disabled') && picker.getAttribute('aria-disabled') !== 'true'
 	  );
-	  const options = Array.from(
-	    document.querySelectorAll('[role=option],[role=menuitem]')
-	  ).filter(visible).map(element =>
-	    (element.innerText || element.textContent || '').trim()
-	  ).filter(Boolean);
-	  return {
+	  const options = modeOptions.map(element =>
+    (element.innerText || element.textContent || '').trim()
+  ).filter(Boolean);
+  return {
 	    picker_count: pickers.length,
 	    picker_name: pickerName,
 	    current_mode: pickerName.split('currently ')[1] || '',
@@ -284,8 +294,7 @@ func observeCapabilities(
 	    x,
 	    y
 	  };
-	})()`, observation)
-}
+	})()`
 
 func capabilityFailure(
 	runID string,

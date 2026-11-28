@@ -43,14 +43,9 @@ func prepareMode(ctx context.Context, session *cdp.PageSession, mode string, tim
 	}
 	_, err := pollUntil(ctx, timeout, interval, func() (bool, error) {
 		err := evaluateInto(ctx, session, `(() => {
+`+modePickerDOM+`
    const geminiModeSelection = `+string(encoded)+`;
-   const visible = e => {
-    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
-    return r.width > 0 && r.height > 0 && s.display !== 'none' &&
-      s.visibility !== 'hidden' && Number(s.opacity || '1') !== 0;
-   };
-   const matches = Array.from(document.querySelectorAll('[role=option],[role=menuitem]'))
-    .filter(visible).filter(e => {
+   const matches = modeOptions.filter(e => {
      const title = (e.innerText || e.textContent || '').trim().split('\n')[0]
       .replace(/^\d+(?:\.\d+)*\s+/, '').trim();
      return title.toLowerCase() === geminiModeSelection.toLowerCase();
