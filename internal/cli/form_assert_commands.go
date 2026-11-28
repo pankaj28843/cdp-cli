@@ -977,6 +977,14 @@ func (a *app) runAssertValueCommand(cmd *cobra.Command, query, expected, mode st
 	defer assertionCancel()
 	start := time.Now()
 	got, locator, selector, err := waitForValueAssertion(assertionCtx, session, query, expected, mode, locatorOpts, poll, start)
+	if got.Control != nil && (got.Control.Type == "password" || got.Control.Type == "hidden") {
+		const redacted = "[redacted]"
+		got.Expected, got.Actual = redacted, redacted
+		got.Control.Value, got.Control.Values = redacted, nil
+		if got.Diff != nil {
+			got.Diff.ExpectedSnippet, got.Diff.ActualSnippet = "", ""
+		}
+	}
 	report := assertionReport(target, targetIndex, got.Passed, start, got, got.Expected, got.Actual, got.Diff)
 	if locator != nil {
 		report["locator"] = locator

@@ -600,6 +600,20 @@ jq -e '.assertion == "name" and .matched and .count > 0 and .attempts > 0 and (h
   | jq -e '.ok == true and .action == "filled" and .fill.force == true and .fill.filled == true and .actionability.force == true and .actionability.actionable == true and (.actionability.skipped_checks | index("visible")) and .actionability.checks.visible.required == false and .actionability.checks.visible.skipped == true and .actionability.checks.visible.passed == false and .actionability.checks.editable.passed == true' >/dev/null
 "$binary" assert value "#hidden-agent-input" "forced hidden value" --timeout 2s --poll 100ms --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .assertion.passed == true and .assertion.attempts >= 1 and .assertion.poll_interval == "100ms" and .assertion.actual == "forced hidden value"' >/dev/null
+for expected in synthetic-password synthetic-mismatch; do
+  value_status=0
+  "$binary" assert value '#unnamed-password' "$expected" --timeout 500ms --poll 100ms --state-dir "$state_dir/cdp-state" --json >"$state_dir/password-assertion.json" || value_status=$?
+  if [[ "$expected" == synthetic-password ]]; then
+    test "$value_status" -eq 0
+    jq -e '.matched and .expected == "[redacted]" and .actual == "[redacted]" and .assertion.control.value == "[redacted]"' "$state_dir/password-assertion.json" >/dev/null
+  else
+    test "$value_status" -eq 5
+    jq -e '.code == "timeout" and .data.diff.reason == "different" and .data.actual == "[redacted]" and (.data.diff | has("expected_snippet") or has("actual_snippet") | not)' "$state_dir/password-assertion.json" >/dev/null
+  fi
+  if rg -q 'synthetic-(password|mismatch)' "$state_dir/password-assertion.json"; then
+    exit 1
+  fi
+done
 "$binary" select "Plan" pro --by label --trial --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .action == "trial" and .select.trial == true and .select.selected == false and .select.value == "pro" and .locator.strict == true and .resolved_selector == "select#plan" and .actionability.trial == true and .actionability.actionable == true and .actionability.checks.visible.passed == true and .actionability.checks.enabled.passed == true and ((.actionability.required_checks | index("stable")) == null) and ((.actionability.required_checks | index("receives_events")) == null)' >/dev/null
 "$binary" select "Plan" pro --by label --wait-text "Plan selected: pro" --state-dir "$state_dir/cdp-state" --json \

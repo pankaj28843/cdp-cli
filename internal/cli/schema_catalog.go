@@ -1908,7 +1908,7 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"assert-value": {
 			Name:        "assert-value",
-			Description: "Auto-retrying form-control value assertion result.",
+			Description: "Auto-retrying form-control value assertion result. Password and hidden input values are redacted in the report.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the assertion passed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
