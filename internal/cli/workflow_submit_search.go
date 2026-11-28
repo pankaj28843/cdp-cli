@@ -388,6 +388,19 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 				}
 			}
 
+			urlChanged := beforeTarget.URL != finalTarget.URL
+			if verification != nil && verification.Kind == "url" {
+				if verification.originalURL != "" {
+					urlChanged = beforeTarget.URL != verification.originalURL
+				}
+				redactActionURLs(&beforeTarget.URL, &finalTarget.URL, &actionability.URL)
+				if suggestionActionability != nil {
+					redactActionURLs(&suggestionActionability.URL)
+				}
+			}
+			pageState := clickPageState(beforeTarget, finalTarget)
+			pageState["url_changed"] = urlChanged
+
 			report := map[string]any{
 				"ok":            verified,
 				"action":        "submit_search",
@@ -395,7 +408,7 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 				"before_target": pageRow(beforeTarget),
 				"after_target":  pageRow(finalTarget),
 				"final_target":  pageRow(finalTarget),
-				"page_state":    clickPageState(beforeTarget, finalTarget),
+				"page_state":    pageState,
 				"input": map[string]any{
 					"mode":     inputMode,
 					"selector": selector,

@@ -120,6 +120,7 @@ type layoutOverflowItem struct {
 }
 
 type waitResult struct {
+	originalURL  string
 	Kind         string             `json:"kind"`
 	Needle       string             `json:"needle,omitempty"`
 	Selector     string             `json:"selector,omitempty"`

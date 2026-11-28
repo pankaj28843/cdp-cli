@@ -198,7 +198,7 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			}
 			verified = wait.Matched
 			click.Verified = &verified
-			report["verification"] = wait
+			report["verification"] = &wait
 		}
 		var networkErr error
 		if network.kind != "" {
@@ -240,10 +240,17 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		if !trial {
 			after, _ = refreshedClickTarget(ctx, client, target)
 		}
+		urlChanged := target.URL != after.URL
+		if wait, ok := report["verification"].(*waitResult); ok && wait.Kind == "url" {
+			redactActionURLs(&target.URL, &after.URL, &click.URL, &actionability.URL)
+			report["actionability"] = actionability
+		}
+		pageState := clickPageState(target, after)
+		pageState["url_changed"] = urlChanged
 		report["ok"], report["action"] = verified, action
 		report["target"], report["before_target"] = pageRow(after), pageRow(target)
 		report["after_target"], report["final_target"] = pageRow(after), pageRow(after)
-		report["page_state"] = clickPageState(target, after)
+		report["page_state"] = pageState
 		report["click"] = click
 		if writeDiagnostics != nil {
 			if err := writeDiagnostics(report, evidenceSelector, click); err != nil {

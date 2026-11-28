@@ -699,11 +699,7 @@ func (a *app) newClickCommand() *cobra.Command {
 			finalTarget, refreshErr := refreshedClickTarget(ctx, client, target)
 			urlChanged := target.URL != finalTarget.URL
 			if verification != nil && verification.Kind == "url" {
-				redactor := artifacts.NewRedactor(artifacts.ModeSafe)
-				target.URL = redactor.URL(target.URL, "before_target.url")
-				finalTarget.URL = redactor.URL(finalTarget.URL, "final_target.url")
-				result.URL = redactor.URL(result.URL, "click.url")
-				actionability.URL = redactor.URL(actionability.URL, "actionability.url")
+				redactActionURLs(&target.URL, &finalTarget.URL, &result.URL, &actionability.URL)
 			}
 			pageState := clickPageState(target, finalTarget)
 			pageState["url_changed"] = urlChanged
@@ -1174,6 +1170,7 @@ func waitForActionVerification(ctx context.Context, session *cdp.PageSession, po
 func pollActionVerification(ctx context.Context, poll time.Duration, criteria actionWaitCriteria, evaluate func(context.Context, string, string, *waitResult) error) (reported waitResult, err error) {
 	defer func() {
 		if reported.Kind == "url" {
+			reported.originalURL = reported.URL
 			reported.redactURL()
 		}
 	}()
@@ -1269,6 +1266,13 @@ func refreshedClickTarget(ctx context.Context, client cdp.CommandClient, before 
 		return before, nil
 	}
 	return after, nil
+}
+
+func redactActionURLs(urls ...*string) {
+	redactor := artifacts.NewRedactor(artifacts.ModeSafe)
+	for _, url := range urls {
+		*url = redactor.URL(*url, "url")
+	}
 }
 
 func clickPageState(before, after cdp.TargetInfo) map[string]any {

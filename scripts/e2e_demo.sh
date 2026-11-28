@@ -1115,12 +1115,13 @@ frame_eval 'document.querySelector("#owned-click").onclick = () => { document.bo
 "$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-dialog-type prompt --wait-dialog-action accept --wait-dialog-prompt-text fixture --timeout 5s --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .click.verified and .dialog_wait.criteria.frame_id == $frame and .dialog.frame_id == $frame and .dialog.handled and .dialog.accepted and .dialog.prompt_text_supplied' >/dev/null
 frame_eval 'document.body.dataset.dialogResult' | jq -e '.result.result.value == "fixture"' >/dev/null
-navigated_frame_url="$app_url/popup?frame-click=verified"
+navigated_frame_url="$app_url/popup?api_key=synthetic-frame-secret&frame-click=verified"
 navigated_frame_literal="$(jq -nc --arg url "$navigated_frame_url" '$url')"
 frame_eval "document.querySelector('#owned-click').onclick = () => { location.href = $navigated_frame_literal; }; true" \
   | jq -e '.result.result.value == true' >/dev/null
-"$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-url "$navigated_frame_url" --state-dir "$frame_state" --json \
-  | jq -e --arg url "$navigated_frame_url" '.ok and .click.verified and .verification.matched and .verification.url == $url and .target.url != $url' >/dev/null
+"$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-url-contains synthetic-frame-secret --diagnostics-out "$state_dir/frame-url.json" --state-dir "$frame_state" --json \
+  | jq -e '.ok and .click.verified and .verification.matched and .verification.needle == "<redacted>" and (.verification.url | contains("frame-click=verified")) and .target.url != .verification.url and (tostring | contains("synthetic-frame-secret") | not)' >/dev/null
+jq -e '.wait.needle == "<redacted>" and (tostring | contains("synthetic-frame-secret") | not)' "$state_dir/frame-url.json" >/dev/null
 "$binary" page close --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.target_gone' >/dev/null
 "$binary" dom query button --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and (.nodes | length >= 1)' >/dev/null

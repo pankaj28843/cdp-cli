@@ -180,7 +180,7 @@ func TestWorkflowWebResearchSERPRejectsMalformedQueryBeforeBrowser(t *testing.T)
 
 func TestWorkflowSubmitSearchFillEnterWaitURLJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
-		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app", "attached": false},
+		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app?api_key=synthetic-workflow-secret", "attached": false},
 	})
 	defer server.Close()
 	startFakeDaemon(t, server, "browser_url")
@@ -189,6 +189,10 @@ func TestWorkflowSubmitSearchFillEnterWaitURLJSON(t *testing.T) {
 	code := cli.Execute(context.Background(), []string{"workflow", "submit-search", "Search", "typed value", "--by", "label", "--wait-url-contains", "results", "--poll", "100ms", "--json"}, &out, &errOut, cli.BuildInfo{})
 	if code != cli.ExitOK {
 		t.Fatalf("workflow submit-search exit code = %d, want %d; stdout=%s stderr=%s", code, cli.ExitOK, out.String(), errOut.String())
+	}
+
+	if strings.Contains(out.String()+errOut.String(), "synthetic-workflow-secret") {
+		t.Fatal("submit-search exposed the credential in its original target URL")
 	}
 
 	var keyEvents []string
