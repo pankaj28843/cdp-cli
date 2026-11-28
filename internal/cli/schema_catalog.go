@@ -2381,7 +2381,7 @@ func schemaCatalog() map[string]schemaInfo {
 		},
 		"storage-restore": {
 			Name:        "storage-restore",
-			Description: "Preview, merge, or replace selected Web Storage, IndexedDB, cookies, and Cache Storage from an unredacted snapshot into an exact same-origin page. IndexedDB runs first in its own transaction. --playwright-origin accepts localStorage from one origin in a Playwright state file.",
+			Description: "Preview, merge, or replace selected Web Storage, IndexedDB, cookies, and Cache Storage from an unredacted snapshot into an exact same-origin page. IndexedDB runs first in its own transaction. --playwright-origin accepts localStorage from one origin in a Playwright state file. --playwright-url scopes cookie import to a URL and optional localStorage to its origin.",
 			Fields: []schemaField{
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the preview or application completed."},
 				{Name: "target_id", Type: "string", Required: true, Description: "Exact destination page target ID."},

@@ -1491,6 +1491,16 @@ done
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json \
   | jq -e '.ok and all(.storage.records[]; .key != "restore-sentinel") and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
 cookie_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json)
+jq --arg host 127.0.0.1 '.cookies = [
+  {name:"playwright-cookie", value:"playwright-cookie-fixture", domain:$host, path:"/", expires:-1, httpOnly:true, secure:false, sameSite:"Lax"},
+  {name:"wrong-path", value:"ignored", domain:$host, path:"/other"},
+  {name:"wrong-domain", value:"ignored", domain:"other.example", path:"/"}
+]' "$playwright_state" >"$state_dir/playwright-cookies.json"
+playwright_cookies=(storage import --only localStorage,cookies "${cookie_scope[@]}" --playwright-url "$app_url" --from "$state_dir/playwright-cookies.json")
+"$binary" "${playwright_cookies[@]}" | jq -e '.ok and .dry_run and .cookies.count == 1 and .cookies.applied == 0 and (tostring | contains("playwright-cookie-fixture") | not)' >/dev/null
+"$binary" storage cookies list "${cookie_scope[@]}" | jq -e 'all(.cookies[]; .name != "playwright-cookie")' >/dev/null
+"$binary" "${playwright_cookies[@]}" --apply | jq -e '.ok and .applied == 1 and .cookies.applied == 1 and (tostring | contains("playwright-cookie-fixture") | not)' >/dev/null
+"$binary" storage cookies list "${cookie_scope[@]}" | jq -e 'any(.cookies[]; .name == "playwright-cookie" and .value == "playwright-cookie-fixture" and .httpOnly)' >/dev/null
 "$binary" storage cookies set "${cookie_scope[@]}" --name restore-feature --value captured --http-only --same-site Lax >/dev/null
 "$binary" storage export --redact none "${cookie_scope[@]}" --include cookies --indexeddb-database cdp-demo-db --indexeddb-store settings --out "$state_dir/cookie-snapshot.local.json" >/dev/null
 "$binary" storage cookies set "${cookie_scope[@]}" --name restore-feature --value modified >/dev/null

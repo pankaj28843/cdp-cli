@@ -14,15 +14,15 @@ import (
 )
 
 func (a *app) newStorageRestoreCommand() *cobra.Command {
-	var targetID, path, playwrightOrigin string
+	var targetID, path, playwrightOrigin, playwrightURL string
 	var only []string
 	var apply, replace bool
 	cmd := &cobra.Command{
 		Use:     "restore [localStorage|sessionStorage]",
 		Aliases: []string{"import"},
 		Short:   "Preview or restore application storage into an exact page target",
-		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --redact none --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope.",
-		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json\n  cdp storage import --only localStorage --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json",
+		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --redact none --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope or the explicit --playwright-url scope.",
+		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json\n  cdp storage import --only localStorage --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json\n  cdp storage import --only localStorage,cookies --playwright-url https://example.test/app --target PAGE_ID --from state.local.json --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names := args
@@ -57,6 +57,17 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 					backends = append(backends, backend)
 				}
 			}
+			var playwrightScope *url.URL
+			if cmd.Flags().Changed("playwright-url") {
+				if cmd.Flags().Changed("playwright-origin") || !includeCookies || includeIndexedDB || includeCache || len(backends) > 1 || (len(backends) == 1 && backends[0].JSName != "localStorage") {
+					return commandError("usage", "usage", "Use --playwright-url with --only cookies or --only localStorage,cookies. Omit --playwright-origin.", ExitUsage, []string{"cdp storage import --help"})
+				}
+				u, err := url.Parse(playwrightURL)
+				if err != nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.ForceQuery || strings.Contains(playwrightURL, "#") {
+					return commandError("usage", "usage", "Pass an HTTP or HTTPS cookie scope URL with no query or fragment to --playwright-url.", ExitUsage, []string{"cdp storage import --help"})
+				}
+				playwrightScope = u
+			}
 			if cmd.Flags().Changed("playwright-origin") {
 				if len(names) != 1 || len(backends) != 1 || backends[0].JSName != "localStorage" {
 					return commandError("usage", "usage", "Select only localStorage with --playwright-origin.", ExitUsage, []string{"cdp storage import --help"})
@@ -74,11 +85,13 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			if err != nil {
 				return commandError("invalid_storage_snapshot", "usage", err.Error(), ExitUsage, []string{"cdp storage snapshot --help"})
 			}
-			var origin string
+			origin := playwrightOrigin
+			if playwrightScope != nil {
+				origin = originForURL(playwrightScope.String())
+			}
 			var areas map[string][]storageRestoreEntry
 			if len(backends) > 0 {
-				if playwrightOrigin != "" {
-					origin = playwrightOrigin
+				if origin != "" {
 					areas, err = decodePlaywrightLocalStorage(data, origin)
 				} else {
 					origin, areas, err = decodeWebStorageRestore(data, backends)
@@ -105,7 +118,11 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			}
 			var cookies cookieRestore
 			if includeCookies {
-				cookies, err = decodeCookieRestore(data)
+				if playwrightScope != nil {
+					cookies, err = decodePlaywrightCookies(data, playwrightScope)
+				} else {
+					cookies, err = decodeCookieRestore(data)
+				}
 				if err != nil {
 					return commandError("invalid_storage_snapshot", "usage", err.Error(), ExitUsage, []string{"cdp storage export --help"})
 				}
@@ -139,7 +156,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 					return err
 				}
 				if sameOrigin {
-					cookieRemovals, err = cookies.removals(ctx, session)
+					cookieRemovals, err = cookies.removals(ctx, session, playwrightScope != nil)
 					if err != nil {
 						return commandError("cookie_restore_inventory_failed", "check_failed", "Could not prepare cookie replacement. Check the destination cookies before retrying in preview mode.", ExitCheckFailed, []string{"cdp storage cookies list --help"})
 					}
@@ -301,10 +318,11 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "exact destination page target ID")
-	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp storage snapshot file")
+	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp snapshot or Playwright storage state file")
 	cmd.Flags().StringVar(&playwrightOrigin, "playwright-origin", "", "import localStorage for this HTTP(S) origin from a Playwright storage-state file")
+	cmd.Flags().StringVar(&playwrightURL, "playwright-url", "", "import cookies for this HTTP(S) URL from a Playwright state file")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
-	cmd.Flags().BoolVar(&replace, "replace", false, "replace selected storage, requiring a complete IndexedDB dump and using the snapshot URL for cookie scope")
+	cmd.Flags().BoolVar(&replace, "replace", false, "replace selected storage, requiring a complete IndexedDB dump and using the selected URL for cookie scope")
 	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated backends to restore: localStorage, sessionStorage, indexeddb, cookies, cache")
 	indexedDB := a.newStorageIndexedDBRestoreCommand()
 	indexedDB.Use = "indexeddb"

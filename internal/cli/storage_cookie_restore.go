@@ -45,8 +45,40 @@ func decodeCookieRestore(data []byte) (cookieRestore, error) {
 		return cookieRestore{}, fmt.Errorf("Export cookies again from an HTTP or HTTPS page with a snapshot URL on the captured origin")
 	}
 	scope.RawQuery, scope.Fragment, scope.RawFragment, scope.ForceQuery = "", "", "", false
-	restore := cookieRestore{origin: file.Snapshot.Origin, url: scope, writes: make(map[string]map[string]any, len(file.Snapshot.Cookies))}
-	for _, cookie := range file.Snapshot.Cookies {
+	return prepareCookieRestore(scope, file.Snapshot.Cookies)
+}
+
+func decodePlaywrightCookies(data []byte, scope *url.URL) (cookieRestore, error) {
+	var file struct {
+		Cookies []map[string]any `json:"cookies"`
+	}
+	if json.Unmarshal(data, &file) != nil || file.Cookies == nil {
+		return cookieRestore{}, fmt.Errorf("Playwright state needs a cookies array. Export a fresh file with browserContext.storageState()")
+	}
+	var scoped []map[string]any
+	for _, cookie := range file.Cookies {
+		domain, _ := cookie["domain"].(string)
+		path, _ := cookie["path"].(string)
+		if domain == "" || !strings.HasPrefix(path, "/") {
+			return cookieRestore{}, fmt.Errorf("Playwright cookies need a domain and absolute path. Export a fresh storage state file")
+		}
+		if !cookieMatchesURL(domain, path, scope) || (cookie["secure"] == true && scope.Scheme != "https") {
+			continue
+		}
+		if cookie["partitionKey"] != nil || cookie["partitionKeyOpaque"] == true {
+			return cookieRestore{}, fmt.Errorf("Playwright partitioned cookies require a native cdp snapshot. Use storage export --include cookies --redact none on the source page")
+		}
+		for _, field := range []string{"priority", "sourceScheme", "sourcePort", "session"} {
+			delete(cookie, field)
+		}
+		scoped = append(scoped, cookie)
+	}
+	return prepareCookieRestore(scope, scoped)
+}
+
+func prepareCookieRestore(scope *url.URL, cookies []map[string]any) (cookieRestore, error) {
+	restore := cookieRestore{origin: originForURL(scope.String()), url: scope, writes: make(map[string]map[string]any, len(cookies))}
+	for _, cookie := range cookies {
 		key, params, err := restore.cookieParams(cookie)
 		if err != nil {
 			return cookieRestore{}, err
@@ -68,14 +100,7 @@ func (r cookieRestore) cookieParams(cookie map[string]any) (string, map[string]a
 	domain, _ := cookie["domain"].(string)
 	path, _ := cookie["path"].(string)
 	host := r.url.Hostname()
-	domainCookie := strings.HasPrefix(domain, ".")
-	domainMatches := domain == host || (domainCookie && strings.HasSuffix("."+host, domain))
-	scopePath := r.url.EscapedPath()
-	if scopePath == "" {
-		scopePath = "/"
-	}
-	pathMatches := path == scopePath || strings.HasPrefix(scopePath, strings.TrimSuffix(path, "/")+"/")
-	if !nameOK || !valueOK || domain == "" || !domainMatches || !strings.HasPrefix(path, "/") || !pathMatches {
+	if !nameOK || !valueOK || !cookieMatchesURL(domain, path, r.url) {
 		return "", nil, fmt.Errorf("Cookie fields do not match the snapshot URL. Capture a fresh snapshot on the intended page")
 	}
 	if cookie["partitionKeyOpaque"] == true {
@@ -96,7 +121,7 @@ func (r cookieRestore) cookieParams(cookie map[string]any) (string, map[string]a
 		source.Host = net.JoinHostPort(host, strconv.Itoa(int(port)))
 	}
 	params := map[string]any{"name": name, "value": value, "url": source.String(), "path": path}
-	if domainCookie {
+	if strings.HasPrefix(domain, ".") {
 		params["domain"] = domain
 	}
 	for _, field := range []string{"secure", "httpOnly", "sameSite", "priority", "sourceScheme", "sourcePort", "partitionKey"} {
@@ -110,13 +135,30 @@ func (r cookieRestore) cookieParams(cookie map[string]any) (string, map[string]a
 	return string(identity), params, nil
 }
 
-func (r cookieRestore) removals(ctx context.Context, session *cdp.PageSession) ([]map[string]any, error) {
+func cookieMatchesURL(domain, path string, scope *url.URL) bool {
+	host := scope.Hostname()
+	if domain != host && !(strings.HasPrefix(domain, ".") && strings.HasSuffix("."+host, domain)) {
+		return false
+	}
+	scopePath := scope.EscapedPath()
+	if scopePath == "" {
+		scopePath = "/"
+	}
+	return strings.HasPrefix(path, "/") && (scopePath == path ||
+		(strings.HasSuffix(path, "/") && strings.HasPrefix(scopePath, path)) ||
+		strings.HasPrefix(scopePath, path+"/"))
+}
+
+func (r cookieRestore) removals(ctx context.Context, session *cdp.PageSession, playwright bool) ([]map[string]any, error) {
 	cookies, err := getStorageCookies(ctx, session, r.url.String())
 	if err != nil {
 		return nil, err
 	}
 	var removals []map[string]any
 	for _, cookie := range cookies {
+		if playwright && (cookie["partitionKey"] != nil || cookie["partitionKeyOpaque"] == true || (cookie["secure"] == true && r.url.Scheme != "https")) {
+			continue
+		}
 		key, params, err := r.cookieParams(cookie)
 		if err != nil {
 			return nil, err
