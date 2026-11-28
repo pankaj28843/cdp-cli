@@ -580,6 +580,11 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
   | jq -e '.ok == true and .locator.strict == true and .locator.matches[0].role == "button" and .locator.matches[0].name == "Click target" and .locator.matches[0].selector_hint == "button#action"' >/dev/null
 "$binary" locator find "#unnamed-password" --by css --include-hidden --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .locator.strict == true and (.locator.matches[0] | has("name") | not)' >/dev/null
+# Native button text supplies the name when a tooltip is also present.
+"$binary" eval 'document.body.insertAdjacentHTML("beforeend", "<button id=locator-tooltip-demo title=Tooltip>Visible button name</button>")' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" locator find "Visible button name" --by role --role button --exact --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .locator.strict and .locator.matches[0].selector_hint == "button#locator-tooltip-demo"' >/dev/null
+"$binary" eval 'document.querySelector("#locator-tooltip-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 # Explicit ARIA names take precedence over the native label.
 "$binary" eval 'document.body.insertAdjacentHTML("beforeend", String.raw`<div id="locator-label-demo"><label for="locator-named-input">Native demo</label><span id="locator-referenced-label">Referenced demo</span><input id="locator-named-input" aria-label="ARIA demo" aria-labelledby="locator-referenced-label"></div>`)' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" locator find "Referenced demo" --by label --exact --state-dir "$state_dir/cdp-state" --json \
