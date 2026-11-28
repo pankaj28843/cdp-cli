@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -797,6 +798,27 @@ func (a *app) renderWebAgentResult(ctx context.Context, human string, result web
 		)
 	}
 	captureConversationRead(ctx, human, result)
+	if result.Error != nil && (result.Error.ErrClass == "provider" || result.Error.ErrClass == "capability") {
+		const guidance = "If the workflow no longer matches the web app, start with cdp --help. " +
+			"Use $dev-browser to inspect the current form and controls on the exact tab in the same browser mode and connection. " +
+			"If the workflow tab closed, use a fresh owned tab for inspection. " +
+			"Preserve pending work and never resend an acknowledged or unknown submission. " +
+			"Use $manage-feature-request to record recurring gaps with the command, error code, and sanitized observations. " +
+			"For unsupported operations, use cdp protocol --help to discover and run native Chrome DevTools Protocol methods through cdp."
+		failure := *result.Error
+		failure.Message += " " + guidance
+		result.Error = &failure
+		human += "\n" + guidance
+		result.NextCommands = slices.Clone(result.NextCommands)
+		for _, command := range []string{
+			"cdp --help", "cdp pages --help", "cdp eval --help",
+			"cdp protocol --help", "cdp protocol search --help", "cdp protocol describe --help", "cdp protocol exec --help",
+		} {
+			if !slices.Contains(result.NextCommands, command) {
+				result.NextCommands = append(result.NextCommands, command)
+			}
+		}
+	}
 	if err := a.render(ctx, human, result); err != nil {
 		return err
 	}

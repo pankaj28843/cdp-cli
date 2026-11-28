@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -134,6 +135,32 @@ func TestRenderWebAgentFailurePreservesEnvelopeAndNonzeroExit(t *testing.T) {
 	}
 	if got.OK || got.Error == nil || got.Error.Code != "claude_auth_missing" {
 		t.Fatalf("rendered result = %+v", got)
+	}
+	if got.Error.Message != result.Error.Message || len(got.NextCommands) != 1 {
+		t.Fatalf("auth guidance changed: %+v", got)
+	}
+
+	out.Reset()
+	result.Operation = webagent.OperationAsk
+	result.Error = &webagent.OperationError{
+		Code: "claude_composer_changed", ErrClass: "provider", Message: "Claude composer changed",
+	}
+	if err := a.renderWebAgentResult(context.Background(), "Claude composer changed", result); !errors.As(err, &rendered) {
+		t.Fatalf("render error = %v, want renderedResultExit", err)
+	}
+	got = webagent.Result{}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Error == nil || got.Error.Code != result.Error.Code || got.Error.RetrySafe ||
+		!strings.Contains(got.Error.Message, "$manage-feature-request") ||
+		!strings.Contains(got.Error.Message, "unknown submission") {
+		t.Fatalf("workflow error = %+v", got.Error)
+	}
+	for _, command := range []string{"cdp --help", "cdp eval --help", "cdp protocol exec --help"} {
+		if !slices.Contains(got.NextCommands, command) {
+			t.Errorf("missing %q from %v", command, got.NextCommands)
+		}
 	}
 }
 
