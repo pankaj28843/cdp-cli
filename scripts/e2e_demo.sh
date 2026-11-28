@@ -1467,6 +1467,10 @@ cookie_restore=(storage import --only cookies,indexeddb "${cookie_scope[@]}" --f
   | jq -e '.ok == true and .storage.found == true and .storage.response.content_type == "application/json" and (.storage.body.text | contains("\"cached\":true"))' >/dev/null
 cache_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" --json)
 "$binary" eval 'caches.open("cdp-demo-cache").then(c => c.put(new Request(location.origin + "/binary", {headers: {"x-fixture": "v1"}}), new Response(new Uint8Array([0, 255, 42]), {status: 201, headers: {"x-fixture": "saved", "Vary": "x-fixture"}})))' "${cache_scope[@]}" >/dev/null
+"$binary" storage list --include buckets "${cache_scope[@]}" | jq -e '.storage.buckets == []' >/dev/null
+"$binary" eval 'navigator.storageBuckets.open("fixture-bucket").then(bucket => bucket.name)' "${cache_scope[@]}" >/dev/null
+"$binary" storage list --include buckets "${cache_scope[@]}" | jq -e '.storage.buckets == ["fixture-bucket"]' >/dev/null
+"$binary" storage export --include buckets "${cache_scope[@]}" | jq -e '.snapshot.buckets == ["fixture-bucket"]' >/dev/null
 cache_snapshot="$state_dir/cache-snapshot.local.json"
 "$binary" storage export "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --out "$cache_snapshot" | jq -e '.snapshot.cache_dump.complete and any(.snapshot.cache_dump.entries[]; .body == "AP8q")' >/dev/null
 "$binary" storage export "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --cache-max-bytes 1 --out "$state_dir/cache-partial.local.json" | jq -e '.snapshot.cache_dump | .complete == false and .reason == "byte_limit"' >/dev/null

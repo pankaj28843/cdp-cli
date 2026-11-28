@@ -819,6 +819,9 @@ if "$binary" storage restore service-workers --target fixture --scope https://ex
   exit 1
 fi
 jq -e '.code == "invalid_service_worker_snapshot"' "$state_dir/sw-restore.json" >/dev/null
+for storage_cmd in list export; do
+  "$binary" storage "$storage_cmd" --help | grep -F 'quota,buckets,all' >/dev/null
+done
 storage_guard_commands=(
   "storage list --include localStorage"
   "storage get localStorage feature"

@@ -23,6 +23,7 @@ type storageSnapshot struct {
 	IndexedDB      []indexedDBDatabase         `json:"indexeddb,omitempty"`
 	CacheStorage   []cacheStorageCache         `json:"cache_storage,omitempty"`
 	ServiceWorkers []serviceWorkerRegistration `json:"service_workers,omitempty"`
+	Buckets        *[]string                   `json:"buckets,omitempty"`
 	Quota          map[string]any              `json:"quota,omitempty"`
 	Dump           *indexedDBOperationResult   `json:"indexeddb_dump,omitempty"`
 	CacheDump      *cacheRestoreDump           `json:"cache_dump,omitempty"`
@@ -260,10 +261,12 @@ func parseStorageInclude(value string) (map[string]bool, error) {
 			out["cacheStorage"] = true
 		case "serviceworkers", "serviceworker", "service_workers", "service-worker", "service-workers", "sw":
 			out["serviceWorkers"] = true
+		case "buckets", "storagebuckets", "storage_buckets":
+			out["buckets"] = true
 		case "quota", "usage":
 			out["quota"] = true
 		default:
-			return nil, commandError("usage", "usage", fmt.Sprintf("unknown storage include %q", key), ExitUsage, []string{"cdp storage list --include localStorage,sessionStorage,cookies,cache,serviceWorkers --json"})
+			return nil, commandError("usage", "usage", fmt.Sprintf("unknown storage include %q", key), ExitUsage, []string{"cdp storage list --include localStorage,sessionStorage,cookies,cache,serviceWorkers,buckets --json"})
 		}
 	}
 	return out, nil
@@ -274,7 +277,7 @@ func defaultStorageIncludeSet() map[string]bool {
 }
 
 func allStorageIncludeSet() map[string]bool {
-	return map[string]bool{"localStorage": true, "sessionStorage": true, "cookies": true, "indexedDB": true, "cacheStorage": true, "serviceWorkers": true, "quota": true}
+	return map[string]bool{"localStorage": true, "sessionStorage": true, "cookies": true, "indexedDB": true, "cacheStorage": true, "serviceWorkers": true, "quota": true, "buckets": true}
 }
 
 func normalizeWebStorageBackend(value string) (webStorageBackend, error) {
@@ -336,6 +339,20 @@ func collectStorageSnapshot(ctx context.Context, session *cdp.PageSession, targe
 			collectorErrors = append(collectorErrors, collectorError("service_workers", err))
 		} else {
 			snapshot.ServiceWorkers = serviceWorkerResult.Registrations
+		}
+	}
+	if includeSet["buckets"] {
+		var names []string
+		err := evaluateJSONValueInContext(ctx, session, 0,
+			`(async () => navigator.storageBuckets ? (await navigator.storageBuckets.keys()).sort() : null)()`,
+			"storage buckets", &names)
+		if err == nil && names == nil {
+			err = fmt.Errorf("Storage Buckets API is unavailable. Select a secure page in a Chromium browser with Storage Buckets support")
+		}
+		if err != nil {
+			collectorErrors = append(collectorErrors, collectorError("buckets", err))
+		} else {
+			snapshot.Buckets = &names
 		}
 	}
 	if includeSet["quota"] && snapshot.Origin != "" {
