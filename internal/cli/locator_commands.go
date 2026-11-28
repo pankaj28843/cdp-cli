@@ -118,12 +118,11 @@ func (a *app) newLocatorFindCommand() *cobra.Command {
 				"target":        pageRow(target),
 				"locator":       result,
 				"matches":       result.Matches,
-				"next_commands": locatorNextCommands(result),
+				"next_commands": locatorNextCommands(result, target.TargetID, frameID),
 			}
 			if frameID != "" {
 				report["frame_id"] = frameID
 				report["parent_target_id"] = target.TargetID
-				report["next_commands"] = []string{"cdp frames --target " + shellQuote(target.TargetID) + " --json"}
 			}
 			if targetIndex > 0 {
 				report["target_index"] = targetIndex
@@ -200,12 +199,15 @@ func validLocatorAttributeName(value string) bool {
 	return true
 }
 
-func locatorNextCommands(result locatorFindResult) []string {
+func locatorNextCommands(result locatorFindResult, targetID, frameID string) []string {
 	if result.Count != 1 || len(result.Matches) != 1 {
+		if frameID != "" {
+			return []string{"cdp frames --target " + shellQuote(targetID) + " --json"}
+		}
 		return []string{"cdp locator find <query> --by " + result.By + " --json"}
 	}
 	match := result.Matches[0]
-	if strings.TrimSpace(match.SelectorHint) == "" || match.SelectorAmbiguous {
+	if frameID != "" || strings.TrimSpace(match.SelectorHint) == "" || match.SelectorAmbiguous {
 		options := locatorActionOptions{
 			By:            result.By,
 			Role:          result.Role,
@@ -216,6 +218,11 @@ func locatorNextCommands(result locatorFindResult) []string {
 		commands := []string{semanticLocatorActionCommand("click", result.Query, options)}
 		if locatorMatchIsEditable(match) {
 			commands = append([]string{semanticLocatorActionCommand("fill", result.Query, options)}, commands...)
+		}
+		if frameID != "" {
+			for i := range commands {
+				commands[i] += " --target " + shellQuote(targetID) + " --frame " + shellQuote(frameID)
+			}
 		}
 		return commands
 	}

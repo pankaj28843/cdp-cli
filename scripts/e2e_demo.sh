@@ -982,7 +982,7 @@ fi
 jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/frame-error.json" >/dev/null
 test ! -e "$state_dir/foreign-frame.txt"
 "$binary" locator find 'Popup target ready' --by role --role heading --exact --target "$frame_parent" --frame "$frame_id" --state-dir "$frame_state" --json \
-  | jq -e --arg parent "$frame_parent" --arg id "$frame_id" '.ok and .parent_target_id == $parent and .frame_id == $id and .locator.count == 1 and .matches[0].name == "Popup target ready" and all(.next_commands[]; startswith("cdp frames "))' >/dev/null
+  | jq -e --arg parent "$frame_parent" --arg id "$frame_id" '.ok and .parent_target_id == $parent and .frame_id == $id and .locator.count == 1 and .matches[0].name == "Popup target ready" and any(.next_commands[]; startswith("cdp click ") and contains("--by role") and contains($parent) and contains($id))' >/dev/null
 nested_url="$frame_url-nested"
 nested_source="$(jq -nc --arg url "$nested_url" '{expression:("new Promise(resolve => { const frame = document.createElement(\"iframe\"); frame.style = \"position:fixed;top:4px;left:4px;z-index:10000\"; frame.onload = () => resolve(true); frame.src = "+($url | tojson)+"; document.body.append(frame); })"),awaitPromise:true,returnByValue:true}')"
 "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$nested_source" --state-dir "$frame_state" --json \
@@ -1014,6 +1014,8 @@ frame_eval 'document.querySelector("#snapshot-frame-probe").remove(); true' | jq
 frame_field='(() => { const field = document.createElement("input"); field.id = "owned-fill"; field.setAttribute("aria-label", "Owned field"); field.value = "untouched"; field.oninput = () => field.dataset.filled = "yes"; document.body.prepend(field); return true; })()'
 "$binary" eval "$frame_field" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
 frame_eval "${frame_field/untouched/nested-only}" | jq -e '.result.result.value' >/dev/null
+"$binary" locator find 'Owned field' --by label --exact --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
+  | jq -e --arg scope " --target $frame_parent --frame $nested_frame_id" '.next_commands | length == 2 and (.[0] | startswith("cdp fill ")) and (.[1] | startswith("cdp click ")) and all(.[]; contains("--by label --exact") and endswith($scope))' >/dev/null
 "$binary" form values --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and any(.controls[]; .value == "nested-only") and all(.controls[]; .value != "untouched")' >/dev/null
 "$binary" form get '#owned-fill' --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json \
