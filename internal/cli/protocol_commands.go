@@ -409,7 +409,7 @@ func sampleProtocolValue(paramType, ref string, enum []string) any {
 
 func (a *app) newProtocolCompatCommand() *cobra.Command {
 	var requires, workflow string
-	cmd := &cobra.Command{Use: "compat", Short: "Report live CDP compatibility for methods and workflows", RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "compat", Short: "Check methods and workflows against the selected CDP schema", RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := a.browserCommandContext(cmd)
 		defer cancel()
 		protocol, err := a.fetchProtocol(ctx)
@@ -434,11 +434,8 @@ func (a *app) newProtocolCompatCommand() *cobra.Command {
 			}
 			checks = append(checks, check)
 		}
-		warning := "Live browser protocol can differ from static tip-of-tree documentation"
-		if a.opts.protocolOfficial {
-			warning = "Official tip-of-tree protocol can differ from the selected live Chrome version"
-		}
-		return a.render(ctx, fmt.Sprintf("compat\t%d checks", len(checks)), map[string]any{"ok": true, "protocol_version": protocol.Version, "schema_source": protocol.Source, "required": checks, "warnings": []string{warning}})
+		const warning = "Schema availability does not verify runtime support"
+		return a.render(ctx, fmt.Sprintf("compat\t%d schema checks (runtime unverified)", len(checks)), map[string]any{"ok": true, "protocol_version": protocol.Version, "schema_source": protocol.Source, "runtime_verified": false, "required": checks, "warnings": []string{warning}})
 	}}
 	cmd.Flags().StringVar(&requires, "requires", "", "comma-separated Domain.method or Domain.event paths to check")
 	cmd.Flags().StringVar(&workflow, "workflow", "", "known workflow requirement set: debug-bundle, responsive-audit, network, console, storage")

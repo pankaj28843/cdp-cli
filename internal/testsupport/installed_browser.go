@@ -44,6 +44,7 @@ func NewInstalledBrowser(t testing.TB, binary string) *InstalledBrowser {
 	}
 	b.target = opened.Page.ID
 	t.Cleanup(func() { b.Call(t, "page", "close", "--target", b.target) })
+	b.Call(t, "wait", "eval", `location.protocol === "data:" && document.body !== null`, "--target", b.target)
 	return b
 }
 

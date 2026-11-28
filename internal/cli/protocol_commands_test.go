@@ -646,3 +646,29 @@ func TestProtocolExamplesSchemaJSON(t *testing.T) {
 		t.Fatalf("schema protocol-examples = %+v, want examples field", got)
 	}
 }
+
+func TestProtocolCompatReportsSchemaOnly(t *testing.T) {
+	server := newFakeCDPServer(t, nil)
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"protocol", "compat", "--requires", "Page.navigate,Page.missing", "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitOK {
+		t.Fatalf("protocol compat exit code = %d; stderr=%s", code, errOut.String())
+	}
+
+	var got struct {
+		RuntimeVerified *bool `json:"runtime_verified"`
+		Required        []struct {
+			Available bool `json:"available"`
+		} `json:"required"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeVerified == nil || *got.RuntimeVerified || len(got.Required) != 2 ||
+		!got.Required[0].Available || got.Required[1].Available {
+		t.Fatalf("expected schema presence and explicit runtime_verified=false, got %s", out.String())
+	}
+}

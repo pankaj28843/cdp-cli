@@ -238,7 +238,8 @@ official browser+JavaScript tip-of-tree schema. `protocol exec --validate
 daemon. Plain `protocol describe` includes an actionable typed parameter and
 return signature. Omit `--validate` for intentionally permissive raw CDP.
 
-`protocol describe` reports `runtime_verified: false` for every schema source.
+`protocol describe` and `protocol compat` report `runtime_verified: false`.
+In compatibility output, `available` means the path exists in the selected schema.
 To check the running Chrome PWA handler, execute the read-only
 `PWA.getOsAppState` with the exact manifest ID in browser scope.
 
