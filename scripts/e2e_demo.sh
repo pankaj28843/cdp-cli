@@ -575,6 +575,13 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
   | jq -e '.ok == true and .locator.strict == true and .locator.matches[0].role == "button" and .locator.matches[0].name == "Click target" and .locator.matches[0].selector_hint == "button#action"' >/dev/null
 "$binary" locator find "#unnamed-password" --by css --include-hidden --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .locator.strict == true and (.locator.matches[0] | has("name") | not)' >/dev/null
+# Explicit ARIA names take precedence over the native label.
+"$binary" eval 'document.body.insertAdjacentHTML("beforeend", String.raw`<div id="locator-label-demo"><label for="locator-named-input">Native demo</label><span id="locator-referenced-label">Referenced demo</span><input id="locator-named-input" aria-label="ARIA demo" aria-labelledby="locator-referenced-label"></div>`)' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" locator find "Referenced demo" --by label --exact --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .locator.strict and .locator.matches[0].selector_hint == "input#locator-named-input"' >/dev/null
+"$binary" locator find "Native demo" --by label --exact --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .locator.count == 0' >/dev/null
+"$binary" eval 'document.querySelector("#locator-label-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 # Semantic and CSS positions select the requested DOM node.
 "$binary" eval 'const group = document.createElement("div"); group.id = "locator-position-demo"; for (let i = 0; i < 2; i++) { const button = document.createElement("button"); button.textContent = "Position demo"; button.onclick = () => group.dataset.selected = String(i); group.append(button); } document.body.prepend(group); true' --state-dir "$state_dir/cdp-state" --json >/dev/null
 "$binary" click "Position demo" --by role --role button --exact --nth 2 --state-dir "$state_dir/cdp-state" --json >"$state_dir/locator-position-error.json" || test "$?" -eq 2

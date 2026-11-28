@@ -389,7 +389,7 @@ func locatorFindExpression(by, query, role string, exact, includeHidden bool, te
     } else if (by === "role") {
       nodes = all().filter((el) => implicitRole(el) === roleQuery && matchesText(accessibleName(el)));
     } else if (by === "label") {
-      nodes = controls().filter((el) => matchesText(labelText(el) || accessibleName(el)));
+      nodes = controls().filter((el) => matchesText(accessibleName(el)));
     } else if (by === "placeholder") {
       nodes = Array.from(document.querySelectorAll("[placeholder]")).filter((el) => matchesText(el.getAttribute("placeholder")));
     } else if (by === "alt") {
