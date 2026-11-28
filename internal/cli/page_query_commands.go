@@ -1561,6 +1561,15 @@ func locatorWaitRemediations(query string, opts locatorWaitOptions) []string {
 	return []string{waitCommand + " --timeout 15s --json", findCommand + " --json"}
 }
 
+func (r *waitResult) redactURL() {
+	redactor := artifacts.NewRedactor(artifacts.ModeSafe)
+	if safe := redactor.URL(r.URL, "url"); safe != r.URL {
+		r.URL, r.Needle = safe, artifacts.Redacted
+	} else {
+		r.Needle = redactor.URL(r.Needle, "needle")
+	}
+}
+
 func (r *waitResult) addEvidence() {
 	if !r.Matched {
 		return
@@ -1573,12 +1582,7 @@ func (r *waitResult) addEvidence() {
 		r.Condition = fmt.Sprintf("selector %q matched at least one element", r.Selector)
 		r.Evidence = map[string]any{"selector": r.Selector, "matched": true, "count": r.Count}
 	case "url":
-		redactor := artifacts.NewRedactor(artifacts.ModeSafe)
-		if safe := redactor.URL(r.URL, "url"); safe != r.URL {
-			r.URL, r.Needle = safe, artifacts.Redacted
-		} else {
-			r.Needle = redactor.URL(r.Needle, "needle")
-		}
+		r.redactURL()
 		r.Evidence = map[string]any{"needle": r.Needle, "condition": r.Condition, "url": r.URL, "title": r.Title, "matched": true, "count": r.Count}
 	case "eval":
 		r.Condition = fmt.Sprintf("expression %q evaluated truthy", r.Expression)

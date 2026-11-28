@@ -104,6 +104,26 @@ func TestClickRejectsInvalidTargetIndexSelection(t *testing.T) {
 	}
 }
 
+func TestClickWaitURLRedactsCredentials(t *testing.T) {
+	const landing = "https://example.test/results?api_key=synthetic-click-secret"
+	server := newFakeCDPServer(t, []map[string]any{
+		{"targetId": "page-1", "type": "page", "url": "https://example.test/app", "afterURL": landing},
+	})
+	defer server.Close()
+	startFakeDaemon(t, server, "browser_url")
+
+	diagnostics := filepath.Join(t.TempDir(), "click.json")
+	var out, errOut bytes.Buffer
+	code := cli.Execute(context.Background(), []string{"click", "button#search", "--target", "page-1", "--wait-url", landing, "--diagnostics-out", diagnostics, "--json"}, &out, &errOut, cli.BuildInfo{})
+	if code != cli.ExitOK || strings.Contains(out.String()+errOut.String(), "synthetic-click-secret") {
+		t.Fatalf("click wait exit=%d, stdout=%s, stderr=%s", code, &out, &errOut)
+	}
+	data, err := os.ReadFile(diagnostics)
+	if err != nil || bytes.Contains(data, []byte("synthetic-click-secret")) {
+		t.Fatalf("click diagnostics: %v, %s", err, data)
+	}
+}
+
 func TestClickWaitURLJSON(t *testing.T) {
 	server := newFakeCDPServer(t, []map[string]any{
 		{"targetId": "page-1", "type": "page", "title": "Example App", "url": "https://example.test/app", "attached": false, "afterURL": "https://example.test/results?q=agent", "afterTitle": "Results"},

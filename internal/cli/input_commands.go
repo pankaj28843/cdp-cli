@@ -697,6 +697,16 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 
 			finalTarget, refreshErr := refreshedClickTarget(ctx, client, target)
+			urlChanged := target.URL != finalTarget.URL
+			if verification != nil && verification.Kind == "url" {
+				redactor := artifacts.NewRedactor(artifacts.ModeSafe)
+				target.URL = redactor.URL(target.URL, "before_target.url")
+				finalTarget.URL = redactor.URL(finalTarget.URL, "final_target.url")
+				result.URL = redactor.URL(result.URL, "click.url")
+				actionability.URL = redactor.URL(actionability.URL, "actionability.url")
+			}
+			pageState := clickPageState(target, finalTarget)
+			pageState["url_changed"] = urlChanged
 			result.TargetID = finalTarget.TargetID
 			result.FinalURL = finalTarget.URL
 			result.FinalTitle = finalTarget.Title
@@ -708,7 +718,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				"before_target": pageRow(target),
 				"after_target":  pageRow(finalTarget),
 				"final_target":  pageRow(finalTarget),
-				"page_state":    clickPageState(target, finalTarget),
+				"page_state":    pageState,
 				"click":         result,
 				"actionability": actionability,
 			}
@@ -1161,7 +1171,13 @@ func waitForActionVerification(ctx context.Context, session *cdp.PageSession, po
 	})
 }
 
-func pollActionVerification(ctx context.Context, poll time.Duration, criteria actionWaitCriteria, evaluate func(context.Context, string, string, *waitResult) error) (waitResult, error) {
+func pollActionVerification(ctx context.Context, poll time.Duration, criteria actionWaitCriteria, evaluate func(context.Context, string, string, *waitResult) error) (reported waitResult, err error) {
+	defer func() {
+		if reported.Kind == "url" {
+			reported.redactURL()
+		}
+	}()
+
 	start := time.Now()
 	kind := "text"
 	value := strings.TrimSpace(criteria.Text)
@@ -1398,10 +1414,17 @@ func writeClickDiagnostics(path, selector, requestedStrategy string, activate, f
 		diagnostics["wait"] = map[string]any{"kind": "text", "needle": criteria.Text}
 	} else if strings.TrimSpace(criteria.Selector) != "" {
 		diagnostics["wait"] = map[string]any{"kind": "selector", "selector": criteria.Selector}
-	} else if strings.TrimSpace(criteria.URL) != "" {
-		diagnostics["wait"] = map[string]any{"kind": "url", "condition": "exact", "needle": criteria.URL}
-	} else if strings.TrimSpace(criteria.URLContains) != "" {
-		diagnostics["wait"] = map[string]any{"kind": "url", "condition": "contains", "needle": criteria.URLContains}
+	} else if strings.TrimSpace(criteria.URL) != "" || strings.TrimSpace(criteria.URLContains) != "" {
+		condition, needle := "exact", criteria.URL
+		if strings.TrimSpace(needle) == "" {
+			condition, needle = "contains", criteria.URLContains
+		}
+		if verification, ok := report["verification"].(*waitResult); ok {
+			needle = verification.Needle
+		} else {
+			needle = artifacts.NewRedactor(artifacts.ModeSafe).URL(needle, "needle")
+		}
+		diagnostics["wait"] = map[string]any{"kind": "url", "condition": condition, "needle": needle}
 	}
 	for _, key := range []string{
 		"target", "before_target", "after_target", "page_state",
