@@ -40,6 +40,7 @@ func playwrightIndexedDBExpression(database string, limit int) string {
 	return fmt.Sprintf(`(async () => {
   %s
   %s
+  %s
   const db = await openDB(%s);
   try {
     const stores = [];
@@ -53,11 +54,11 @@ func playwrightIndexedDBExpression(database string, limit int) string {
         if (values.length > %d) throw new Error("IndexedDB store exceeds the export limit");
         const records = values.map((value, i) => {
           const key = primaryKeys?.[i];
-          if (!isJSONLossless(value) || (primaryKeys && !isJSONLossless(key))) {
-            throw new Error("IndexedDB records contain values or keys unsupported by this exporter");
+          const record = isJSONLossless(value) && value !== null ? {value} : {valueEncoded: encode(value)};
+          if (primaryKeys) {
+            if (isJSONLossless(key)) record.key = key;
+            else record.keyEncoded = encode(key);
           }
-          const record = value === null ? {valueEncoded: {v: "null"}} : {value};
-          if (primaryKeys) record.key = key;
           return record;
         });
         const keyPath = (path) => Array.isArray(path) ? {keyPathArray: path} : path === null ? {} : {keyPath: path};
@@ -74,5 +75,5 @@ func playwrightIndexedDBExpression(database string, limit int) string {
   } finally {
     db.close();
   }
-})()`, indexedDBOperationHelpers(), indexedDBJSONLossless, jsStringLiteral(database), limit, limit, limit)
+})()`, indexedDBOperationHelpers(), indexedDBJSONLossless, playwrightIndexedDBTypes+playwrightIndexedDBEncode, jsStringLiteral(database), limit, limit, limit)
 }

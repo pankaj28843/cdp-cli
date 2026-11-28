@@ -1667,13 +1667,16 @@ func (a *app) newA11yNodeCommand() *cobra.Command {
 }
 
 func (a *app) newA11ySnapshotCommand() *cobra.Command {
-	var targetID, urlContains, titleContains, selector string
+	var targetID, urlContains, titleContains, selector, frameID string
 	var targetIndex int
 	var depth, limit int
 	var includeIgnored, refs bool
-	cmd := &cobra.Command{Use: "snapshot", Short: "Generate a bounded ARIA snapshot from the accessibility tree", Example: "  cdp a11y snapshot --target <target-id> --refs --json", RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "snapshot", Short: "Generate a bounded ARIA snapshot from the accessibility tree", Example: "  cdp a11y snapshot --target <target-id> --refs --json\n  cdp a11y snapshot --target <target-id> --frame <frame-id> --refs --json", RunE: func(cmd *cobra.Command, args []string) error {
 		if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
 			return err
+		}
+		if frameID != "" && (targetID == "" || targetIndex > 0 || urlContains != "" || titleContains != "") {
+			return commandError("usage", "usage", "--frame requires an exact parent --target ID", ExitUsage, []string{"cdp frames --target <target-id> --json"})
 		}
 		if depth < 0 {
 			return commandError("usage", "usage", "--depth must be non-negative", ExitUsage, []string{"cdp a11y snapshot --depth 4 --json"})
@@ -1683,58 +1686,72 @@ func (a *app) newA11ySnapshotCommand() *cobra.Command {
 		}
 		ctx, cancel := a.browserCommandContext(cmd)
 		defer cancel()
-		session, target, err := a.attachPageSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
+		client, session, target, err := a.attachPageEventSessionWithIndex(ctx, targetID, urlContains, titleContains, targetIndex)
 		if err != nil {
 			return err
 		}
 		defer session.Close(ctx)
-		var references map[int]int
-		var loaderID string
-		if refs {
-			references = make(map[int]int)
-			loaderID, err = snapshotLoaderID(ctx, session)
+		collect := func(session *cdp.PageSession, contextID int, _ []frameBoundary) error {
+			var references map[int]int
+			var loaderID string
+			if refs {
+				references = make(map[int]int)
+				loaderID, err = snapshotLoaderID(ctx, session, frameID)
+				if err != nil {
+					return err
+				}
+			}
+			snapshot, err := collectA11ySnapshot(ctx, session, selector, frameID, contextID, depth, limit, includeIgnored, references)
 			if err != nil {
 				return err
 			}
-		}
-		snapshot, err := collectA11ySnapshot(ctx, session, selector, depth, limit, includeIgnored, references)
-		if err != nil {
-			return err
-		}
-		snapshot.URL = target.URL
-		snapshot.Title = target.Title
-		report := map[string]any{
-			"ok":        true,
-			"target":    pageRow(target),
-			"snapshot":  snapshot,
-			"lines":     snapshot.Lines,
-			"text":      snapshot.Text,
-			"truncated": snapshot.Truncated,
-		}
-		if refs {
-			currentLoaderID, err := snapshotLoaderID(ctx, session)
-			if err != nil {
-				return err
+			snapshot.URL = target.URL
+			snapshot.Title = target.Title
+			report := map[string]any{
+				"ok":        true,
+				"target":    pageRow(target),
+				"snapshot":  snapshot,
+				"lines":     snapshot.Lines,
+				"text":      snapshot.Text,
+				"truncated": snapshot.Truncated,
 			}
-			if loaderID != currentLoaderID {
-				return commandError("snapshot_document_changed", "page", "Page navigated during snapshot collection. Take a fresh snapshot.", ExitConnection, []string{"cdp a11y snapshot --refs --json"})
+			if refs {
+				currentLoaderID, err := snapshotLoaderID(ctx, session, frameID)
+				if err != nil {
+					return err
+				}
+				if loaderID != currentLoaderID {
+					return commandError("snapshot_document_changed", "page", "Page navigated during snapshot collection. Take a fresh snapshot.", ExitConnection, []string{"cdp a11y snapshot --refs --json"})
+				}
+				scope := target.TargetID
+				if frameID != "" {
+					scope += ":" + frameID
+				}
+				tokens := make(map[int]string, len(references))
+				for line, nodeID := range references {
+					tokens[line] = fmt.Sprintf("%s:%s:%d", scope, loaderID, nodeID)
+				}
+				report["references"] = tokens
+				report["loader_id"] = loaderID
 			}
-			tokens := make(map[int]string, len(references))
-			for line, nodeID := range references {
-				tokens[line] = fmt.Sprintf("%s:%s:%d", target.TargetID, loaderID, nodeID)
+			if frameID != "" {
+				report["frame_id"] = frameID
 			}
-			report["references"] = tokens
-			report["loader_id"] = loaderID
+			if targetIndex > 0 {
+				report["target_index"] = targetIndex
+			}
+			return a.render(ctx, fmt.Sprintf("a11y-snapshot\t%d lines", snapshot.LineCount), report)
 		}
-		if targetIndex > 0 {
-			report["target_index"] = targetIndex
+		if frameID != "" {
+			return withExactFrame(ctx, client, session, targetID, frameID, collect)
 		}
-		return a.render(ctx, fmt.Sprintf("a11y-snapshot\t%d lines", snapshot.LineCount), report)
+		return collect(session, 0, nil)
 	}}
 	cmd.Flags().StringVar(&targetID, "target", "", "page target id or unique prefix")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "use the unique page whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
+	cmd.Flags().StringVar(&frameID, "frame", "", "exact child frame ID within the selected page target")
 	cmd.Flags().StringVar(&selector, "selector", "body", "CSS selector that names the intended snapshot scope")
 	cmd.Flags().IntVar(&depth, "depth", 4, "maximum accessibility tree depth to include")
 	cmd.Flags().IntVar(&limit, "limit", 100, "maximum snapshot lines to return")
@@ -1743,13 +1760,28 @@ func (a *app) newA11ySnapshotCommand() *cobra.Command {
 	return cmd
 }
 
-func snapshotLoaderID(ctx context.Context, session *cdp.PageSession) (string, error) {
+func snapshotLoaderID(ctx context.Context, session *cdp.PageSession, frameID string) (string, error) {
 	var tree frameTreeResponse
 	if err := execSessionJSON(ctx, session, "Page.getFrameTree", nil, &tree); err != nil {
 		return "", fmt.Errorf("read snapshot document identity: %w", err)
 	}
-	if tree.FrameTree == nil || tree.FrameTree.Frame == nil || tree.FrameTree.Frame.LoaderID == "" {
-		return "", commandError("snapshot_document_unavailable", "page", "Chrome did not report the main frame loader ID. Take a fresh snapshot.", ExitConnection, []string{"cdp a11y snapshot --refs --json"})
+	if loader := frameLoaderID(tree.FrameTree, frameID); loader != "" {
+		return loader, nil
 	}
-	return tree.FrameTree.Frame.LoaderID, nil
+	return "", commandError("snapshot_document_unavailable", "page", "Chrome did not report the snapshot frame loader ID. Take a fresh snapshot.", ExitConnection, []string{"cdp a11y snapshot --refs --json"})
+}
+
+func frameLoaderID(tree *frameTreeNode, frameID string) string {
+	if tree == nil || tree.Frame == nil {
+		return ""
+	}
+	if frameID == "" || tree.Frame.ID == frameID {
+		return tree.Frame.LoaderID
+	}
+	for i := range tree.ChildFrames {
+		if loader := frameLoaderID(&tree.ChildFrames[i], frameID); loader != "" {
+			return loader
+		}
+	}
+	return ""
 }

@@ -22,7 +22,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 		Aliases: []string{"import"},
 		Short:   "Preview or restore application storage into an exact page target",
 		Long:    "Restore selected backends from an unredacted snapshot into an exact same-origin page. Export IndexedDB records with storage export --redact none --indexeddb-database and --indexeddb-store. IndexedDB commits first in its own transaction, followed by Web Storage, cookies, and Cache Storage. Cache replacement clears the selected named cache before repopulating it. If a later operation fails, check the reported counts before retrying. Cookie replacement uses the snapshot URL scope or the explicit --playwright-url scope.",
-		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json\n  cdp storage import --only localStorage --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json\n  cdp storage import --only localStorage,cookies --playwright-url https://example.test/app --target PAGE_ID --from state.local.json --json",
+		Example: "  cdp storage restore localStorage --target PAGE_ID --from snapshot.local.json --json\n  cdp storage restore --only cache --target PAGE_ID --from snapshot.local.json --json\n  cdp storage import --only localStorage --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json\n  cdp storage import --only localStorage,cookies --playwright-url https://example.test/app --target PAGE_ID --from state.local.json --json\n  cdp storage import --only opfs --playwright-origin https://example.test --target PAGE_ID --from state.local.json --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names := args
@@ -36,9 +36,12 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				return commandError("usage", "usage", "Select a backend such as localStorage, or pass --only localStorage,sessionStorage,indexeddb.", ExitUsage, []string{"cdp storage restore --help"})
 			}
 			var backends []webStorageBackend
-			var includeIndexedDB, includeCookies, includeCache bool
+			var includeIndexedDB, includeCookies, includeCache, includeOPFS bool
 			for _, name := range names {
 				switch strings.ToLower(strings.TrimSpace(name)) {
+				case "opfs":
+					includeOPFS = true
+					continue
 				case "cache", "cachestorage", "cache_storage":
 					includeCache = true
 					continue
@@ -51,11 +54,14 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				}
 				backend, err := normalizeWebStorageBackend(name)
 				if err != nil {
-					return commandError("usage", "usage", "Select localStorage, sessionStorage, indexeddb, cookies, or cache.", ExitUsage, []string{"cdp storage restore --help"})
+					return commandError("usage", "usage", "Select localStorage, sessionStorage, indexeddb, cookies, cache, or opfs.", ExitUsage, []string{"cdp storage restore --help"})
 				}
 				if !slices.Contains(backends, backend) {
 					backends = append(backends, backend)
 				}
+			}
+			if includeOPFS && (len(names) != 1 || playwrightOrigin == "" || cmd.Flags().Changed("playwright-url") || replace) {
+				return commandError("usage", "usage", "Use --only opfs with --playwright-origin and an empty destination. Omit --replace.", ExitUsage, []string{"cdp storage import --help"})
 			}
 			var playwrightScope *url.URL
 			if cmd.Flags().Changed("playwright-url") {
@@ -69,8 +75,8 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				playwrightScope = u
 			}
 			if cmd.Flags().Changed("playwright-origin") {
-				if len(names) != 1 || len(backends) != 1 || backends[0].JSName != "localStorage" {
-					return commandError("usage", "usage", "Select only localStorage with --playwright-origin.", ExitUsage, []string{"cdp storage import --help"})
+				if !includeOPFS && (len(names) != 1 || len(backends) != 1 || backends[0].JSName != "localStorage") {
+					return commandError("usage", "usage", "Select only localStorage or opfs with --playwright-origin.", ExitUsage, []string{"cdp storage import --help"})
 				}
 				u, err := url.Parse(playwrightOrigin)
 				if err != nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Scheme+"://"+u.Host != playwrightOrigin {
@@ -84,6 +90,9 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return commandError("invalid_storage_snapshot", "usage", err.Error(), ExitUsage, []string{"cdp storage snapshot --help"})
+			}
+			if includeOPFS {
+				return a.restorePlaywrightOPFS(cmd, data, playwrightOrigin, targetID, apply)
 			}
 			origin := playwrightOrigin
 			if playwrightScope != nil {
@@ -319,11 +328,11 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&targetID, "target", "", "exact destination page target ID")
 	cmd.Flags().StringVar(&path, "from", "", "unredacted cdp snapshot or Playwright storage state file")
-	cmd.Flags().StringVar(&playwrightOrigin, "playwright-origin", "", "import localStorage for this HTTP(S) origin from a Playwright storage-state file")
+	cmd.Flags().StringVar(&playwrightOrigin, "playwright-origin", "", "import localStorage or OPFS for this HTTP(S) origin from a Playwright storage-state file")
 	cmd.Flags().StringVar(&playwrightURL, "playwright-url", "", "import cookies for this HTTP(S) URL from a Playwright state file")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the restore (default is preview)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "replace selected storage, requiring a complete IndexedDB dump and using the selected URL for cookie scope")
-	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated backends to restore: localStorage, sessionStorage, indexeddb, cookies, cache")
+	cmd.Flags().StringSliceVar(&only, "only", nil, "comma-separated backends to restore: localStorage, sessionStorage, indexeddb, cookies, cache, opfs")
 	indexedDB := a.newStorageIndexedDBRestoreCommand()
 	indexedDB.Use = "indexeddb"
 	indexedDB.Example = "  cdp storage restore indexeddb --target PAGE_ID --from snapshot.local.json --apply --json"

@@ -48,7 +48,7 @@ func (a *app) restorePlaywrightDatabase(cmd *cobra.Command, targetID string, dat
 		Failure string
 		Count   int
 	}
-	expression := fmt.Sprintf(playwrightIndexedDBRestoreScript, jsStringLiteral(origin), jsStringLiteral(string(database)), apply)
+	expression := fmt.Sprintf(playwrightIndexedDBRestoreScript, jsStringLiteral(origin), jsStringLiteral(string(database)), apply, playwrightIndexedDBTypes+playwrightIndexedDBDecode)
 	if err := evaluateJSONValueInContext(ctx, session, contextID, expression, "Playwright IndexedDB restore", &result); err != nil {
 		return err
 	}
@@ -65,7 +65,7 @@ func (a *app) restorePlaywrightDatabase(cmd *cobra.Command, targetID string, dat
 		messages := map[string]string{
 			"origin":  "Choose a destination page on the recorded HTTP or HTTPS origin and check the database name.",
 			"exists":  "The database already exists. Select a fresh destination browser context and preview again.",
-			"invalid": "The selected database has an invalid schema or encoded records beyond JSON values.",
+			"invalid": "The selected database has an invalid schema or unsupported record encoding.",
 			"aborted": "Database creation did not commit. Check the schema, primary keys, and unique indexes before retrying.",
 		}
 		return commandErrorWithData("playwright_indexeddb_"+result.Failure, "check_failed", messages[result.Failure], ExitCheckFailed,
@@ -78,6 +78,7 @@ const playwrightIndexedDBRestoreScript = `(async () => {
   if (location.origin !== %s || !/^https?:\/\//.test(location.origin)) return {failure: "origin"};
   const db = JSON.parse(%s);
   const apply = %t;
+  %s
   const own = Object.hasOwn;
   const keyPath = (item) => item.keyPathArray ?? item.keyPath;
   const decode = (record, field) => {
@@ -86,13 +87,7 @@ const playwrightIndexedDBRestoreScript = `(async () => {
       if (own(record, encodedField)) throw 0;
       return record[field];
     }
-    const encoded = record[encodedField];
-    if (!encoded || Object.keys(encoded).length !== 1) throw 0;
-    if (encoded.v === "null") return null;
-    if (typeof encoded.b === "boolean") return encoded.b;
-    if (typeof encoded.n === "number") return encoded.n;
-    if (typeof encoded.s === "string") return encoded.s;
-    throw 0;
+    return decodePlaywrightValue(record[encodedField]);
   };
   let count = 0;
   try {

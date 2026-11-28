@@ -792,6 +792,8 @@ done
 "$binary" describe --command "storage indexeddb restore" --json | jq -e '.ok and (.commands.flags | map(.name) | index("from")) and (.commands.flags | map(.name) | index("replace"))' >/dev/null
 "$binary" storage indexeddb restore --help | grep -F -- "restore --target PAGE_ID --from records.local.json --apply" >/dev/null
 "$binary" storage export --help | grep -F -- '--indexeddb-limit' >/dev/null
+"$binary" storage export --help | grep -F -- '--opfs' >/dev/null
+"$binary" schema storage-restore --json | jq -e '.schema.fields | any(.name == "opfs")' >/dev/null
 "$binary" storage import indexeddb --help | grep -F -- '--replace' >/dev/null
 "$binary" storage import --help | grep -F -- "--playwright-origin" >/dev/null
 "$binary" schema storage-restore --json | jq -e '.ok and (.schema.fields | map(.name) | index("applied"))' >/dev/null
@@ -1070,6 +1072,8 @@ done
 "$binary" click --help | grep -- '--nth' >/dev/null
 "$binary" click --help | grep -- '--snapshot-ref' >/dev/null
 "$binary" a11y snapshot --help | grep -- '--refs' >/dev/null
+"$binary" a11y snapshot --help | grep -- '--frame <frame-id> --refs' >/dev/null
+"$binary" schema a11y-snapshot --json | jq -e '.schema.fields | any(.name == "frame_id" and .type == "string")' >/dev/null
 "$binary" open --help | grep -- '--browser-context' >/dev/null
 "$binary" schema click --json | jq -e '[.schema.fields[].name] | index("frame_id") and index("parent_target_id")' >/dev/null
 "$binary" describe --command click --json | jq -e 'any(.commands.examples[]; contains("--frame") and contains("--wait-popup")) and any(.commands.examples[]; contains("--frame") and contains("--wait-download")) and any(.commands.examples[]; contains("--frame") and contains("--wait-file-chooser")) and any(.commands.examples[]; contains("--frame") and contains("--wait-dialog-action"))' >/dev/null

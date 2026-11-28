@@ -223,7 +223,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:     "click <selector-or-locator>",
-		Example: "  cdp click <reference> --snapshot-ref --target <target-id> --json",
+		Example: "  cdp click <reference> --snapshot-ref --target <target-id> --json\n  cdp click <reference> --snapshot-ref --target <target-id> --frame <frame-id> --json",
 		Short:   "Click the first matching element by CSS selector or strict locator",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -321,10 +321,10 @@ func (a *app) newClickCommand() *cobra.Command {
 				return err
 			}
 
-			if snapshotRef && (targetID == "" || frameID != "" ||
+			if snapshotRef && (targetID == "" ||
 				selection.first || cmd.Flags().Changed("nth") || cmd.Flags().Changed("by") ||
 				cmd.Flags().Changed("role") || cmd.Flags().Changed("exact") || cmd.Flags().Changed("include-hidden") || cmd.Flags().Changed("test-id-attr")) {
-				return commandError("invalid_snapshot_reference_options", "usage", "--snapshot-ref requires --target and a main-document click or trial. Omit locator flags.", ExitUsage, []string{"cdp click --help"})
+				return commandError("invalid_snapshot_reference_options", "usage", "--snapshot-ref requires --target. For a frame reference, also pass its --frame. Omit locator flags.", ExitUsage, []string{"cdp click --help"})
 			}
 
 			stateWaitCriteria := actionWaitCriteria{Text: waitText, Selector: waitSelector, URL: waitURL, URLContains: waitURLContains}
@@ -459,14 +459,14 @@ func (a *app) newClickCommand() *cobra.Command {
 			}
 
 			if frameID != "" {
-				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, fileChooser, dialog, formTokenName, writeDiagnostics)
+				return a.runFrameClick(ctx, client, session, target, targetID, frameID, args[0], locatorOpts, snapshotRef, trial, force, poll, stateWaitCriteria, network, popupCriteria, download, fileChooser, dialog, formTokenName, writeDiagnostics)
 			}
 
 			selector := args[0]
 			var locator *locatorFindResult
 			var snapshotObject string
 			if snapshotRef {
-				snapshotObject, err = resolveSnapshotClick(ctx, session, args[0])
+				snapshotObject, _, err = resolveSnapshotClick(ctx, session, session.TargetID, "", 0, args[0])
 				if snapshotObject != "" {
 					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "cdp-snapshot-click"}, nil)
 				}
@@ -482,7 +482,7 @@ func (a *app) newClickCommand() *cobra.Command {
 					return evaluateActionabilityWithStrategy(ctx, session, selector, "click", strategy)
 				}
 				var result actionabilityResult
-				err := evaluateSnapshotElement(ctx, session, snapshotObject, actionabilityExpressionForElement(selector, "click", strategy, true), &result)
+				err := evaluateSnapshotElement(ctx, session, snapshotObject, actionabilityExpressionForElement(selector, "click", strategy, true), false, &result)
 				return result, err
 			}
 			actionability, err := probe()
@@ -500,7 +500,7 @@ func (a *app) newClickCommand() *cobra.Command {
 				if snapshotObject == "" {
 					scrolled, err = autoScrollPointerTarget(ctx, session, selector)
 				} else {
-					err = evaluateSnapshotElement(ctx, session, snapshotObject, scrollExpressionForElement(selector, "center", "nearest", true, true), &scrolled)
+					err = evaluateSnapshotElement(ctx, session, snapshotObject, scrollExpressionForElement(selector, "center", "nearest", true, true), false, &scrolled)
 				}
 				if err != nil {
 					return err
@@ -845,7 +845,7 @@ func (a *app) newClickCommand() *cobra.Command {
 	cmd.Flags().StringVar(&strategy, "strategy", "auto", "auto uses a DOM click by default and browser mouse events for event waits. dom uses element.click(). raw-input sends browser mouse events")
 	cmd.Flags().StringVar(&formTokenName, "form-submit-token", "", "use browser mouse events after boolean-only same-origin POST preflight with the named hidden input")
 	addLocatorActionFlags(cmd, &locatorOpts)
-	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs for a main-document click")
+	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs for a click")
 	selection.bind(cmd)
 	cmd.Flags().BoolVar(&activate, "activate", false, "bring the target page to the foreground before clicking")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
@@ -904,7 +904,7 @@ func performClickWithDispatch(ctx context.Context, session *cdp.PageSession, sel
 		if snapshotObject == "" {
 			return evaluateJSONValue(ctx, session, expression, label, out)
 		}
-		return evaluateSnapshotElement(ctx, session, snapshotObject, expression, out)
+		return evaluateSnapshotElement(ctx, session, snapshotObject, expression, false, out)
 	}
 
 	if strategy == "auto" || strategy == "dom" {

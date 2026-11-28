@@ -221,6 +221,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var redact, format string
 	var database, store, cacheName string
 	var indexedDBLimit, cacheBytes int
+	var opfs bool
 	cmd := &cobra.Command{
 		Use:     "snapshot",
 		Aliases: []string{"export"},
@@ -244,6 +245,9 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			switch format {
 			case "cdp":
+				if opfs {
+					return commandError("usage", "usage", "--opfs requires --format playwright.", ExitUsage, []string{"cdp storage export --help"})
+				}
 			case "playwright":
 				if !cmd.Flags().Changed("redact") || redact != "none" || strings.TrimSpace(outPath) == "" || strings.TrimSpace(targetID) == "" {
 					return commandError("usage", "usage", "Playwright export requires an exact --target ID, --redact none, and --out for the private state file.", ExitUsage, []string{"cdp storage export --help"})
@@ -299,7 +303,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			applyStorageRedaction(&snapshot, redactor)
 			snapshot.URL = redactor.URL(snapshot.URL, "snapshot.url")
 			target.URL = redactor.URL(target.URL, "target.url")
-			artifactWarning := "storage snapshot may include cookies, tokens, Web Storage values, IndexedDB records, and cached responses. Keep this artifact local"
+			artifactWarning := "storage snapshot may include cookies, tokens, Web Storage values, IndexedDB records, private filesystem files, and cached responses. Keep this artifact local"
 			artifactSafety := redactor.Metadata(strings.TrimSpace(outPath) != "", artifactWarning)
 			meta := map[string]any{
 				"include":          setKeys(includeSet),
@@ -337,6 +341,19 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 					}
 					state["origins"].([]map[string]any)[0]["indexedDB"] = []json.RawMessage{captured.Database}
 				}
+				if opfs {
+					var captured struct {
+						Origin  string
+						Entries json.RawMessage
+					}
+					if err := evaluateJSONValueInContext(ctx, session, 0, playwrightOPFSExpression, "Playwright OPFS export", &captured); err != nil {
+						return err
+					}
+					if captured.Origin != snapshot.Origin {
+						return commandError("storage_origin_mismatch", "check_failed", "Page origin changed during storage capture. Select the intended page and retry.", ExitCheckFailed, []string{"cdp pages --json"})
+					}
+					state["origins"].([]map[string]any)[0]["opfs"] = captured.Entries
+				}
 				payload = state
 				artifactType = "playwright-storage-state"
 				delete(report, "snapshot")
@@ -371,6 +388,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&include, "include", "localStorage,sessionStorage,cookies,quota", "comma-separated storage areas: localStorage,sessionStorage,cookies,indexeddb,cache,serviceWorkers,quota,buckets,all")
 	cmd.Flags().StringVar(&outPath, "out", "", "path for the JSON storage artifact (required for Playwright)")
 	cmd.Flags().StringVar(&format, "format", "cdp", "storage artifact format: cdp or playwright")
+	cmd.Flags().BoolVar(&opfs, "opfs", false, "include the origin private filesystem in Playwright export (up to 500 entries and 8 MiB of file bytes)")
 	cmd.Flags().StringVar(&redact, "redact", "", "redaction preset for output and artifacts: none or safe (snapshot defaults to none, export defaults to safe)")
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
 	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture records from this IndexedDB store")

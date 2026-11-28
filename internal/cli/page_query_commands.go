@@ -2004,12 +2004,12 @@ func a11yNodesTruncated(rawNodes []map[string]any, depth, limit int, includeIgno
 	return len(nodes) > limit
 }
 
-func collectA11ySnapshot(ctx context.Context, session *cdp.PageSession, selector string, depth, limit int, includeIgnored bool, references map[int]int) (a11ySnapshotResult, error) {
+func collectA11ySnapshot(ctx context.Context, session *cdp.PageSession, selector, frameID string, contextID, depth, limit int, includeIgnored bool, references map[int]int) (a11ySnapshotResult, error) {
 	selector = strings.TrimSpace(selector)
 	if selector == "" {
 		selector = "body"
 	}
-	rawNodes, source, err := collectA11yRawNodesForSnapshot(ctx, session, selector)
+	rawNodes, source, err := collectA11yRawNodesForSnapshot(ctx, session, selector, frameID, contextID)
 	if err != nil {
 		return a11ySnapshotResult{}, err
 	}
@@ -2033,24 +2033,38 @@ func collectA11ySnapshot(ctx context.Context, session *cdp.PageSession, selector
 	}, nil
 }
 
-func collectA11yRawNodesForSnapshot(ctx context.Context, session *cdp.PageSession, selector string) ([]map[string]any, string, error) {
+func collectA11yRawNodesForSnapshot(ctx context.Context, session *cdp.PageSession, selector, frameID string, contextID int) ([]map[string]any, string, error) {
 	if selector == "" || selector == "body" || selector == "html" {
 		var raw struct {
 			Nodes []map[string]any `json:"nodes"`
 		}
-		if err := execSessionJSON(ctx, session, "Accessibility.getFullAXTree", map[string]any{}, &raw); err != nil {
+		params := map[string]any{}
+		if frameID != "" {
+			params["frameId"] = frameID
+		}
+		if err := execSessionJSON(ctx, session, "Accessibility.getFullAXTree", params, &raw); err != nil {
 			return nil, "", commandError("connection_failed", "connection", fmt.Sprintf("collect accessibility snapshot: %v", err), ExitConnection, []string{"cdp protocol describe Accessibility.getFullAXTree --json"})
 		}
 		return raw.Nodes, "cdp-accessibility-tree", nil
 	}
-	nodeID, err := queryDOMNodeID(ctx, session, selector, "cdp a11y snapshot --selector "+shellQuote(selector)+" --json")
-	if err != nil {
-		return nil, "", err
+	params := map[string]any{"fetchRelatives": true}
+	if contextID != 0 {
+		nodeID, err := actionBackendNodeID(ctx, session, contextID, selector)
+		if err != nil {
+			return nil, "", commandError("invalid_selector", "usage", fmt.Sprintf("query selector %q in frame: %v", selector, err), ExitUsage, []string{"cdp a11y snapshot --help"})
+		}
+		params["backendNodeId"] = nodeID
+	} else {
+		nodeID, err := queryDOMNodeID(ctx, session, selector, "cdp a11y snapshot --selector "+shellQuote(selector)+" --json")
+		if err != nil {
+			return nil, "", err
+		}
+		params["nodeId"] = nodeID
 	}
 	var raw struct {
 		Nodes []map[string]any `json:"nodes"`
 	}
-	if err := execSessionJSON(ctx, session, "Accessibility.getPartialAXTree", map[string]any{"nodeId": nodeID, "fetchRelatives": true}, &raw); err != nil {
+	if err := execSessionJSON(ctx, session, "Accessibility.getPartialAXTree", params, &raw); err != nil {
 		return nil, "", commandError("connection_failed", "connection", fmt.Sprintf("collect accessibility snapshot for %q: %v", selector, err), ExitConnection, []string{"cdp protocol describe Accessibility.getPartialAXTree --json"})
 	}
 	return raw.Nodes, "cdp-accessibility-partial-tree", nil
@@ -2343,13 +2357,18 @@ func rawClickPointExpressionForElement(selector, formTokenName string, bound boo
 }
 
 func formSubmitPreflightExpression(selector, tokenName string) string {
+	return formSubmitPreflightExpressionForElement(selector, tokenName, false)
+}
+
+func formSubmitPreflightExpressionForElement(selector, tokenName string, bound bool) string {
 	selectorJSON, _ := json.Marshal(selector)
 	tokenJSON, _ := json.Marshal(tokenName)
 	return fmt.Sprintf(`(() => {
   %s
-  const elements = document.querySelectorAll(%s);
+  const selector = %s;
+  const elements = %s;
   return formSubmitPreflight(elements[0], %s, elements.length);
-})()`, formSubmitPreflightFunction, selectorJSON, tokenJSON)
+})()`, formSubmitPreflightFunction, selectorJSON, actionElementsJS(bound), tokenJSON)
 }
 
 var formSubmitPreflightFunction = fmt.Sprintf(`function formSubmitPreflight(button, tokenName, count) {

@@ -2603,7 +2603,7 @@ func waitForAriaSnapshotAssertion(ctx context.Context, session *cdp.PageSession,
 	}
 	for {
 		attempts++
-		snapshot, err := collectA11ySnapshot(ctx, session, selector, depth, limit, includeIgnored, nil)
+		snapshot, err := collectA11ySnapshot(ctx, session, selector, "", 0, depth, limit, includeIgnored, nil)
 		if err != nil {
 			return last, err
 		}

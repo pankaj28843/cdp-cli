@@ -932,6 +932,7 @@ jq -e '.assertion == "in-viewport" and .matched and .count > 0 and .attempts > 0
   | jq -e '.ok == true and (.frames | length >= 1)' >/dev/null
 frame_state="$state_dir/cdp-state"
 frame_parent="$("$binary" open "$app_url/popup?frame-parent" --state-dir "$frame_state" --json | jq -er '.page.id')"
+"$binary" wait eval 'document.querySelector("h1")?.textContent === "Popup target ready"' --target "$frame_parent" --state-dir "$frame_state" --timeout 10s --json >/dev/null
 frame_url="${app_url/127.0.0.1/localhost}/popup?frame-child"
 frame_src="$(jq -nc --arg url "$frame_url" '$url')"
 "$binary" eval "new Promise(resolve => { const frame = document.createElement('iframe'); frame.onload = resolve; frame.src = $frame_src; document.body.append(frame); }).then(() => true)" --target "$frame_parent" --state-dir "$frame_state" --json >/dev/null
@@ -971,6 +972,17 @@ frame_world="$("$binary" protocol exec Page.createIsolatedWorld --target "$frame
 frame_eval() {
   "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$1" --argjson contextId "$frame_world" '{expression:$expression,contextId:$contextId,returnByValue:true}')" --state-dir "$frame_state" --json
 }
+frame_eval '(() => { const button = document.createElement("button"); button.textContent = "Snapshot frame probe"; button.id = "snapshot-frame-probe"; button.onclick = event => button.dataset.trusted = String(event.isTrusted); document.body.prepend(button); return true; })()' | jq -e '.result.result.value' >/dev/null
+frame_snapshot_ref="$("$binary" a11y snapshot --frame "$nested_frame_id" --target "$frame_parent" --refs --state-dir "$frame_state" --json \
+  | jq -er --arg frame "$nested_frame_id" 'select(.ok and .frame_id == $frame) | . as $report | .references | to_entries[] | select($report.lines[(.key | tonumber) - 1] | contains("Snapshot frame probe")) | .value')"
+"$binary" click "$frame_snapshot_ref" --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .click.clicked' >/dev/null
+frame_eval '(() => { const button = document.querySelector("#snapshot-frame-probe"); if (button.dataset.trusted !== "true") return false; button.replaceWith(button.cloneNode(true)); return true; })()' | jq -e '.result.result.value' >/dev/null
+if "$binary" click "$frame_snapshot_ref" --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json >"$state_dir/stale-frame-snapshot.json"; then
+  exit 1
+fi
+jq -e '.code == "stale_snapshot_reference"' "$state_dir/stale-frame-snapshot.json" >/dev/null
+frame_eval 'document.querySelector("#snapshot-frame-probe").remove(); true' | jq -e '.result.result.value' >/dev/null
 frame_field='(() => { const field = document.createElement("input"); field.id = "owned-fill"; field.setAttribute("aria-label", "Owned field"); field.value = "untouched"; field.oninput = () => field.dataset.filled = "yes"; document.body.prepend(field); return true; })()'
 "$binary" eval "$frame_field" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
 if "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --timeout 1s --state-dir "$frame_state" --json >"$state_dir/frame-locator-timeout.json"; then
@@ -1028,7 +1040,7 @@ frame_eval "$frame_controls" | jq -e '.result.result.value' >/dev/null
 "$binary" uncheck '#owned-check' --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json | jq -e '.ok and (.uncheck.checked | not)' >/dev/null
 "$binary" select '#owned-select' second --target "$frame_parent" --frame "$nested_frame_id" --wait-selector '[data-changed=yes]' --state-dir "$frame_state" --json | jq -e '.ok and .select.selected and .select.verified and .verification.matched' >/dev/null
 "$binary" eval 'document.querySelector("#owned-check").checked === false && document.querySelector("#owned-select").value === "first"' --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
-frame_pointer='(() => { const button = document.createElement("button"); button.id = "owned-pointer"; button.textContent = "Owned pointer"; button.onmouseenter = () => button.dataset.hovered = "yes"; button.onmouseup = event => button.dataset.dragged = String(event.clientX); document.body.prepend(button); return true; })()'
+frame_pointer='(() => { const button = document.createElement("button"); button.id = "owned-pointer"; button.textContent = "Owned pointer"; button.onmousemove = () => button.dataset.hovered = "yes"; button.onmouseup = event => button.dataset.dragged = String(event.clientX); document.body.prepend(button); return true; })()'
 frame_eval "$frame_pointer" | jq -e '.result.result.value' >/dev/null
 "$binary" eval "$frame_pointer" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null
 "$binary" hover '#owned-pointer' --trial --target "$frame_parent" --frame "$nested_frame_id" --state-dir "$frame_state" --json | jq -e '.ok and .hover.trial and (.hover.hovered | not)' >/dev/null
@@ -2040,6 +2052,38 @@ isolated_page=$("${context_cdp[@]}" open "$app_url" --browser-context "$isolated
 "${context_cdp[@]}" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$isolated_page" --timeout 10s >/dev/null
 "${context_cdp[@]}" storage set localStorage isolatedContextProbe owned --target "$isolated_page" | jq -e '.ok' >/dev/null
 "${context_cdp[@]}" eval 'localStorage.getItem("isolatedContextProbe") === null' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
+"${context_cdp[@]}" eval 'new Promise((resolve, reject) => {
+  const request = indexedDB.open("cdp-complex");
+  request.onupgradeneeded = () => {
+    const shared = {bytes: new Uint8Array([0, 255, 128]), bigint: 12345678901234567890n};
+    const record = {left: shared, right: shared, pattern: /stored/gi, negativeZero: -0, missing: undefined};
+    record.self = record;
+    request.result.createObjectStore("records").add(record, new Date("2025-01-01T00:00:00Z"));
+  };
+  request.onerror = () => reject(request.error);
+  request.onsuccess = () => { request.result.close(); resolve(true); };
+})' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
+complex_idb=(storage export --format playwright --indexeddb-database cdp-complex --redact none)
+"${context_cdp[@]}" "${complex_idb[@]}" --target "$collector_target_id" --out "$state_dir/complex-idb.json" | jq -e '.ok' >/dev/null
+"${context_cdp[@]}" storage indexeddb restore --playwright-database cdp-complex --from "$state_dir/complex-idb.json" --target "$isolated_page" --apply \
+  | jq -e '.ok and .storage.applied == 1' >/dev/null
+"${context_cdp[@]}" eval 'new Promise((resolve, reject) => {
+  const request = indexedDB.open("cdp-complex");
+  request.onerror = () => reject(request.error);
+  request.onsuccess = () => {
+    const db = request.result;
+    const read = db.transaction("records").objectStore("records").get(new Date("2025-01-01T00:00:00Z"));
+    read.onerror = () => reject(read.error);
+    read.onsuccess = () => {
+      db.close();
+      const r = read.result;
+      resolve(r === r?.self && r.left === r.right && r.left.bytes instanceof Uint8Array &&
+        r.left.bytes[1] === 255 && r.left.bigint === 12345678901234567890n &&
+        String(r.pattern) === "/stored/gi" && Object.is(r.negativeZero, -0) &&
+        Object.hasOwn(r, "missing") && r.missing === undefined);
+    };
+  };
+})' --target "$isolated_page" | jq -e '.result.value == true' >/dev/null
 jq '.origins[0].indexedDB[0] |= (.name = "cdp-demo-restored" | .stores[0].records += [{keyEncoded: {n: 0}, valueEncoded: {b: false}}])' "$state_dir/playwright-idb.json" >"$state_dir/playwright-idb-import.json"
 idb_import=(storage indexeddb restore --target "$isolated_page" --from "$state_dir/playwright-idb-import.json" --playwright-database cdp-demo-restored)
 "${context_cdp[@]}" "${idb_import[@]}" | jq -e '.ok and .storage.dry_run and .storage.count > 1 and .storage.applied == 0' >/dev/null
@@ -2061,6 +2105,27 @@ if "${context_cdp[@]}" "${idb_import[@]}" --apply >"$state_dir/playwright-idb-ex
   exit 1
 fi
 jq -e '.code == "playwright_indexeddb_exists"' "$state_dir/playwright-idb-existing.json" >/dev/null
+"${context_cdp[@]}" eval '(async () => {
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle("nested", {create: true});
+  const file = await (await dir.getFileHandle("binary", {create: true})).createWritable();
+  await file.write(new Uint8Array([0, 255, 128, 42]));
+  await file.close();
+  await root.getDirectoryHandle("empty", {create: true});
+})()' --target "$collector_target_id" | jq -e '.ok' >/dev/null
+opfs_export=(storage export --format playwright --opfs --redact none)
+"${context_cdp[@]}" "${opfs_export[@]}" --target "$collector_target_id" --out "$state_dir/playwright-opfs.json" | jq -e '.ok' >/dev/null
+opfs_origin=$(jq -er '.origins[0].origin' "$state_dir/playwright-opfs.json")
+opfs_import=(storage import --only opfs --playwright-origin "$opfs_origin" --target "$isolated_page" --from "$state_dir/playwright-opfs.json")
+"${context_cdp[@]}" "${opfs_import[@]}" | jq -e '.ok and .dry_run and .opfs.count == 3 and .opfs.applied == 0' >/dev/null
+"${context_cdp[@]}" "${opfs_import[@]}" --apply | jq -e '.ok and .opfs.applied == 3' >/dev/null
+"${context_cdp[@]}" "${opfs_export[@]}" --target "$isolated_page" --out "$state_dir/playwright-opfs-restored.json" | jq -e '.ok' >/dev/null
+jq -es '.[0].origins[0].opfs == .[1].origins[0].opfs and any(.[1].origins[0].opfs[]; .base64 == "AP+AKg==")' "$state_dir/playwright-opfs.json" "$state_dir/playwright-opfs-restored.json" >/dev/null
+if "${context_cdp[@]}" "${opfs_import[@]}" --apply >"$state_dir/playwright-opfs-existing.json"; then
+  echo "Playwright import accepted a nonempty OPFS destination" >&2
+  exit 1
+fi
+jq -e '.code == "playwright_opfs_destination_not_empty"' "$state_dir/playwright-opfs-existing.json" >/dev/null
 "${context_cdp[@]}" protocol exec Target.disposeBrowserContext --params "$(jq -nc --arg context "$isolated_context" '{browserContextId:$context}')" | jq -e '.ok' >/dev/null
 "${context_cdp[@]}" pages | jq -e --arg target "$isolated_page" --arg default "$collector_target_id" 'all(.pages[]; .id != $target) and any(.pages[]; .id == $default)' >/dev/null
 

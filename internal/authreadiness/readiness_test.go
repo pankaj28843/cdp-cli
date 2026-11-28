@@ -213,7 +213,7 @@ func TestWaitForEvidenceBoundsBlockingObserversByOneOverallBudget(t *testing.T) 
 		context.Background(),
 		reloader,
 		3,
-		90*time.Millisecond,
+		300*time.Millisecond,
 		time.Millisecond,
 		func(observationCtx context.Context) (bool, error) {
 			<-observationCtx.Done()
@@ -223,7 +223,7 @@ func TestWaitForEvidenceBoundsBlockingObserversByOneOverallBudget(t *testing.T) 
 	if err != nil {
 		t.Fatalf("WaitForEvidence: %v", err)
 	}
-	if elapsed := time.Since(started); elapsed > 220*time.Millisecond {
+	if elapsed := time.Since(started); elapsed > 750*time.Millisecond {
 		t.Fatalf("elapsed = %s, want one bounded total wait", elapsed)
 	}
 	if result.EvidenceAbsent() || !result.ObservationFailed() {

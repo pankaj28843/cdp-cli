@@ -42,14 +42,35 @@ func projectFramePoint(quad [8]float64, u, v float64) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, download *clickDownloadWait, fileChooser *fileChooserWaitCriteria, dialog *dialogWaitOptions, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
+func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root *cdp.PageSession, target cdp.TargetInfo, parentID, frameID, query string, opts locatorActionOptions, snapshotRef, trial, force bool, poll time.Duration, criteria actionWaitCriteria, network clickNetworkWait, popup popupWaitCriteria, download *clickDownloadWait, fileChooser *fileChooserWaitCriteria, dialog *dialogWaitOptions, formTokenName string, writeDiagnostics func(map[string]any, string, clickResult) error) error {
 	return withExactFrame(ctx, client, root, parentID, frameID, func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
-		selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
+		selector := query
+		var locator *locatorFindResult
+		var objectID string
+		var node int
+		var err error
+		if snapshotRef {
+			objectID, node, err = resolveSnapshotClick(ctx, session, parentID, frameID, contextID, query)
+			if objectID != "" {
+				defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "cdp-snapshot-click"}, nil)
+			}
+		} else {
+			selector, locator, err = resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")
+		}
 		if err != nil {
 			return err
 		}
-		actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "click", "raw-input")
-		if err != nil {
+		evaluate := func(expression, stage string, out any) error {
+			if snapshotRef {
+				return evaluateSnapshotElement(ctx, session, objectID, expression, true, out)
+			}
+			return evaluateJSONValueInContext(ctx, session, contextID, expression, stage, out)
+		}
+		var actionability actionabilityResult
+		probe := func() error {
+			return evaluate(actionabilityExpressionForElement(selector, "click", "raw-input", snapshotRef), "click actionability", &actionability)
+		}
+		if err := probe(); err != nil {
 			return err
 		}
 		if actionability.Error != nil {
@@ -59,11 +80,10 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		bindSemanticLocatorIdentity(&actionability, locator)
 		if !trial && shouldAutoScrollBeforePointerAction("click", actionability) {
 			var scroll scrollResult
-			if err := evaluateJSONValueInContext(ctx, session, contextID, scrollExpression(selector, "center", "nearest", true), "auto-scroll", &scroll); err != nil {
+			if err := evaluate(scrollExpressionForElement(selector, "center", "nearest", true, snapshotRef), "auto-scroll", &scroll); err != nil {
 				return err
 			}
-			actionability, err = evaluateActionabilityInContext(ctx, session, contextID, selector, "click", "raw-input")
-			if err != nil {
+			if err := probe(); err != nil {
 				return err
 			}
 			prepareActionability(&actionability, "click", trial, force)
@@ -89,9 +109,11 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 			return blocked(actionabilityFailureMessage("click", evidenceSelector, actionability))
 		}
 
-		node, err := actionBackendNodeID(ctx, session, contextID, selector)
-		if err != nil {
-			return blocked("could not bind the element in the requested frame")
+		if !snapshotRef {
+			node, err = actionBackendNodeID(ctx, session, contextID, selector)
+			if err != nil {
+				return blocked("could not bind the element in the requested frame")
+			}
 		}
 		if locator != nil && locator.Matches[0].ResolvedBackendNodeID != node {
 			return blocked("the locator resolved to a different element before click dispatch")
@@ -99,7 +121,7 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		var preflight *formSubmitPreflight
 		if !trial && formTokenName != "" {
 			var evidence formSubmitPreflight
-			if err := evaluateJSONValueInContext(ctx, session, contextID, formSubmitPreflightExpression(selector, formTokenName), "form preflight", &evidence); err != nil {
+			if err := evaluate(formSubmitPreflightExpressionForElement(selector, formTokenName, snapshotRef), "form preflight", &evidence); err != nil {
 				return err
 			}
 			if !evidence.Ready {
@@ -157,7 +179,16 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		}
 		// A reload can preserve the frame owner but invalidate the isolated
 		// world. Recheck the exact node in that world before sending input.
-		if current, err := actionBackendNodeID(ctx, session, contextID, selector); err != nil || current != node {
+		if snapshotRef {
+			var attached bool
+			if err := evaluate("true", "verify snapshot element", &attached); err != nil {
+				return err
+			}
+			x, y, err = frameClickPoint(ctx, session, frameID, contextID, node, boundaries)
+			if err != nil {
+				return blocked(err.Error())
+			}
+		} else if current, err := actionBackendNodeID(ctx, session, contextID, selector); err != nil || current != node {
 			return blocked("the document or element changed before click dispatch")
 		}
 		started := time.Now()

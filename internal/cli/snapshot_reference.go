@@ -17,31 +17,39 @@ func staleSnapshotReference() error {
 		ExitCheckFailed, []string{"cdp a11y snapshot --target <target-id> --refs --json"})
 }
 
-func resolveSnapshotClick(ctx context.Context, session *cdp.PageSession, ref string) (string, error) {
+func resolveSnapshotClick(ctx context.Context, session *cdp.PageSession, targetID, frameID string, contextID int, ref string) (string, int, error) {
 	parts := strings.Split(ref, ":")
-	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
-		return "", commandError("invalid_snapshot_reference", "usage", "Pass a reference from a11y snapshot --refs.", ExitUsage, []string{"cdp a11y snapshot --refs --json"})
+	if (len(parts) != 3 && len(parts) != 4) || parts[0] == "" || parts[len(parts)-2] == "" {
+		return "", 0, commandError("invalid_snapshot_reference", "usage", "Pass a reference from a11y snapshot --refs.", ExitUsage, []string{"cdp a11y snapshot --refs --json"})
 	}
-	node, err := strconv.Atoi(parts[2])
-	if err != nil || node <= 0 || parts[0] != session.TargetID {
-		return "", staleSnapshotReference()
+	scope := targetID
+	if frameID != "" {
+		scope += ":" + frameID
 	}
-	loader, err := snapshotLoaderID(ctx, session)
+	node, err := strconv.Atoi(parts[len(parts)-1])
+	if err != nil || node <= 0 || strings.Join(parts[:len(parts)-2], ":") != scope {
+		return "", 0, staleSnapshotReference()
+	}
+	loader, err := snapshotLoaderID(ctx, session, frameID)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	if loader != parts[1] {
-		return "", staleSnapshotReference()
+	if loader != parts[len(parts)-2] {
+		return "", 0, staleSnapshotReference()
 	}
 	var resolved struct {
 		Object struct {
 			ID string `json:"objectId"`
 		} `json:"object"`
 	}
-	if err := execSessionJSON(ctx, session, "DOM.resolveNode", map[string]any{"backendNodeId": node, "objectGroup": "cdp-snapshot-click"}, &resolved); err != nil || resolved.Object.ID == "" {
-		return "", staleSnapshotReference()
+	params := map[string]any{"backendNodeId": node, "objectGroup": "cdp-snapshot-click"}
+	if contextID != 0 {
+		params["executionContextId"] = contextID
 	}
-	return resolved.Object.ID, nil
+	if err := execSessionJSON(ctx, session, "DOM.resolveNode", params, &resolved); err != nil || resolved.Object.ID == "" {
+		return "", 0, staleSnapshotReference()
+	}
+	return resolved.Object.ID, node, nil
 }
 
 func actionElementsJS(bound bool) string {
@@ -51,9 +59,9 @@ func actionElementsJS(bound bool) string {
 	return "Array.from(document.querySelectorAll(selector))"
 }
 
-func evaluateSnapshotElement(ctx context.Context, session *cdp.PageSession, objectID, expression string, out any) error {
+func evaluateSnapshotElement(ctx context.Context, session *cdp.PageSession, objectID, expression string, inFrame bool, out any) error {
 	return callSnapshotObject(ctx, session, objectID, `function(){
-		if (!(this instanceof Element) || !this.isConnected || this.ownerDocument !== document || window !== window.top) return null;
+		if (!(this instanceof Element) || !this.isConnected || this.ownerDocument !== document || (`+strconv.FormatBool(!inFrame)+` && window !== window.top)) return null;
 		return `+expression+`;
 	}`, out)
 }

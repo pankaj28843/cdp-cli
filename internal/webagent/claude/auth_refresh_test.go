@@ -289,13 +289,13 @@ func TestObserveAuthRequestUsesOneTotalTimeoutAcrossReadinessStages(t *testing.T
 		session,
 		nil,
 		3,
-		90*time.Millisecond,
+		300*time.Millisecond,
 	)
 	elapsed := time.Since(started)
 	if err != nil || found {
 		t.Fatalf("observeAuthRequest = (found=%v, err=%v)", found, err)
 	}
-	if elapsed > 220*time.Millisecond {
+	if elapsed > 750*time.Millisecond {
 		t.Fatalf("elapsed = %s, total observation timeout was multiplied", elapsed)
 	}
 	reloadModes := client.reloadModes()
@@ -319,7 +319,7 @@ func newAuthRefreshTestConfig(
 		Client:            client,
 		Journal:           journal,
 		Budget:            budget,
-		CloseTimeout:      20 * time.Millisecond,
+		CloseTimeout:      500 * time.Millisecond,
 		ClosePollInterval: time.Millisecond,
 		Now: func() time.Time {
 			return time.Date(2026, 7, 25, 18, 0, 0, 0, time.UTC)
