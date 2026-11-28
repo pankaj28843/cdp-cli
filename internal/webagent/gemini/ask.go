@@ -214,10 +214,12 @@ func Ask(ctx context.Context, config AskConfig, prompt string) webagent.Result {
 			expectedMode = liveMode
 			data.CurrentMode = liveMode
 			if len(files) > 0 {
-				if err := prepareAttachments(ctx, session, files, data.InputAttachments, 60*time.Second, config.PollInterval); err != nil {
+				var input attachmentInputObservation
+				if err := prepareAttachments(ctx, session, files, data.InputAttachments, &input, 60*time.Second, config.PollInterval); err != nil {
 					_ = lease.MarkIncomplete(context.Background())
+					data.Metadata["attachment_input"] = input
 					return askFailure(runID, config, webagent.StageAttached, target, pending, notPerformed, nil,
-						"gemini_attachment_prepare_failed", "capability", "Gemini attachments could not be verified before Send", "", data, cleanupCommands(runID, pending))
+						"gemini_attachment_prepare_failed", "capability", err.Error(), "", data, cleanupCommands(runID, pending))
 				}
 			}
 			if err := prepareExactPrompt(ctx, session, prompt); err != nil {

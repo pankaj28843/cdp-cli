@@ -71,6 +71,8 @@ func TestAskAttachmentBatchAndFailureBeforeSend(t *testing.T) {
 		supported, ready, assignmentError, changes, sendUnavailable bool
 	}{
 		{"ready_batch", true, true, false, false, false},
+		{"picker_hydrates", true, true, false, false, false},
+		{"single_file_only", true, true, false, false, false},
 		{"unsupported_type", false, true, false, false, false},
 		{"processing_incomplete", true, false, false, false, false},
 		{"assignment_unknown", true, true, true, false, false},
@@ -80,6 +82,7 @@ func TestAskAttachmentBatchAndFailureBeforeSend(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &attachmentBoundary{Browser: testsupport.NewBrowser("user-page"), assignmentError: tc.assignmentError, sendUnavailable: tc.sendUnavailable}
 			const prompt = "Review the two synthetic attachments"
+			inputReads := 0
 			client.Evaluate = func(expression string, b *testsupport.Browser) (any, error) {
 				switch {
 				case strings.Contains(expression, "geminiSendControl"):
@@ -87,7 +90,14 @@ func TestAskAttachmentBatchAndFailureBeforeSend(t *testing.T) {
 				case strings.Contains(expression, "geminiAttachmentNames"):
 					return map[string]any{"ready": tc.ready && !(tc.changes && b.InsertCount > 0), "failed": !tc.ready}, nil
 				case strings.Contains(expression, "geminiAttachmentInput"):
-					return map[string]any{"count": 1, "ready": true, "supported": tc.supported}, nil
+					inputReads++
+					if tc.name == "picker_hydrates" && inputReads == 1 {
+						return map[string]any{"menu_count": 1}, nil
+					}
+					if tc.name == "single_file_only" {
+						return map[string]any{"count": 1, "single_file_only": true}, nil
+					}
+					return map[string]any{"count": 1, "ready": true, "supported": tc.supported, "accepted_extensions": []string{".txt"}}, nil
 				case strings.Contains(expression, `button[aria-label="Upload & tools"]`):
 					return map[string]any{"count": 1, "ready": true, "x": 20, "y": 20}, nil
 				case strings.Contains(expression, "Open mode picker, currently "):
@@ -118,13 +128,19 @@ func TestAskAttachmentBatchAndFailureBeforeSend(t *testing.T) {
 				t.Fatal(err)
 			}
 			result := Ask(context.Background(), AskConfig{BrowserConfig: BrowserConfig{Client: client, Engine: engine, Journal: journal, BuildCommit: "test"}, Store: store, FilePaths: paths, Timeout: time.Second, ComposerTimeout: time.Second, PollInterval: time.Millisecond, Now: testsupport.FixedNow}, prompt)
-			wantOK := tc.supported && tc.ready && !tc.assignmentError && !tc.changes && !tc.sendUnavailable
+			wantOK := tc.supported && tc.ready && !tc.assignmentError && !tc.changes && !tc.sendUnavailable && tc.name != "single_file_only"
 			if result.OK != wantOK {
 				t.Fatalf("OK=%v want %v result=%+v", result.OK, wantOK, result)
 			}
+			if tc.name == "unsupported_type" && (result.Error == nil || !strings.Contains(result.Error.Message, "attachment type is not accepted")) {
+				t.Fatalf("unsupported extension needs actionable guidance: %+v", result.Error)
+			}
+			if tc.name == "single_file_only" && (result.Error == nil || !strings.Contains(result.Error.Message, "supply one --file")) {
+				t.Fatalf("single-file input needs actionable guidance: %+v", result.Error)
+			}
 			counts, _, _, _, _, _, targets := client.Snapshot()
 			wantAssignments := 1
-			if !tc.supported {
+			if !tc.supported || tc.name == "single_file_only" {
 				wantAssignments = 0
 			}
 			if client.assignments != wantAssignments {
@@ -239,5 +255,36 @@ const document={querySelectorAll:()=>[query]};
 	cmd.Stdin = strings.NewReader(script)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("delayed production clipboard capture: %v\n%s", err, output)
+	}
+}
+
+func TestAttachmentPickerDistinguishesMissingEmptyAndChangedMenu(t *testing.T) {
+	for _, tc := range []struct {
+		stage        string
+		menus, items int
+	}{
+		{"menu_missing", 0, 0},
+		{"menu_empty", 1, 0},
+		{"picker_structure", 1, 1},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			ctx := context.Background()
+			client := &attachmentBoundary{Browser: testsupport.NewBrowser("synthetic")}
+			client.Evaluate = func(expression string, _ *testsupport.Browser) (any, error) {
+				if strings.Contains(expression, "geminiAttachmentInput") {
+					return map[string]any{"menu_count": tc.menus, "menu_item_count": tc.items}, nil
+				}
+				return map[string]any{"count": 1, "ready": true, "x": 20, "y": 20}, nil
+			}
+			session, err := cdp.AttachToTargetWithClient(ctx, client, "synthetic", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var input attachmentInputObservation
+			err = prepareAttachments(ctx, session, nil, nil, &input, 20*time.Millisecond, time.Millisecond)
+			if err == nil || input.Stage != tc.stage || client.assignments != 0 {
+				t.Fatalf("stage=%q assignments=%d error=%v", input.Stage, client.assignments, err)
+			}
+		})
 	}
 }

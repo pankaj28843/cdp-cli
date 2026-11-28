@@ -163,7 +163,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "completion_state", Type: "string", Required: true, Description: "Whether submission and terminal readback completed."},
 				{Name: "current_mode", Type: "string", Required: false, Description: "Live mode verified before Send."},
 				{Name: "input_attachments", Type: "array<object>", Required: false, Description: "Name, size, assignment_attempts, assignment_outcome (not_attempted/confirmed/unknown), and processing_complete for each file. Assignment is never retried."},
-				{Name: "metadata", Type: "object", Required: true, Description: "Readiness, prompt identity and answer-readback evidence."},
+				{Name: "metadata", Type: "object", Required: true, Description: "Readiness, prompt identity, and answer-readback evidence. Attachment preparation failures include attachment_input with stage, safe menu counts, and accepted extensions when observed."},
 			},
 		},
 		"webagent-capabilities": {
