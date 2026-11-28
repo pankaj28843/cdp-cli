@@ -54,7 +54,7 @@ func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string
 		return nil, nil, fmt.Errorf("Playwright state needs origins and cookies arrays")
 	}
 	if len(state.Credentials) > 0 {
-		return nil, nil, fmt.Errorf("Playwright state contains virtual WebAuthn credentials; use the originating Playwright workflow to restore them")
+		return nil, nil, fmt.Errorf("this import cannot restore virtual WebAuthn credentials. Restore them with the originating Playwright workflow. For target-scoped diagnostics, see cdp protocol describe WebAuthn.enable")
 	}
 	seen := map[string]bool{}
 	for _, entry := range state.Origins {
