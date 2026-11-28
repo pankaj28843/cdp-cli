@@ -113,14 +113,18 @@ func collectPlaywrightOriginExtras(ctx context.Context, session *cdp.PageSession
 func playwrightCookies(source []map[string]any) ([]map[string]any, error) {
 	cookies := make([]map[string]any, 0, len(source))
 	for _, cookie := range source {
-		if cookie["partitionKey"] != nil || cookie["partitionKeyOpaque"] == true {
-			return nil, commandError("storage_export_incomplete", "check_failed", "Use --format cdp to export cookies with Chromium partition metadata.", ExitCheckFailed, []string{"cdp storage export --help"})
+		if cookie["partitionKeyOpaque"] == true {
+			return nil, commandError("storage_export_incomplete", "check_failed", "Use --format cdp to capture opaque Chromium cookie partitions.", ExitCheckFailed, []string{"cdp storage export --help"})
 		}
 		exported := map[string]any{"expires": -1, "sameSite": "Lax"}
 		for _, field := range []string{"name", "value", "domain", "path", "httpOnly", "secure", "sameSite", "expires"} {
 			if value := cookie[field]; value != nil {
 				exported[field] = value
 			}
+		}
+		if partition, ok := cookie["partitionKey"].(map[string]any); ok {
+			exported["partitionKey"] = partition["topLevelSite"]
+			exported["_crHasCrossSiteAncestor"] = partition["hasCrossSiteAncestor"]
 		}
 		cookies = append(cookies, exported)
 	}

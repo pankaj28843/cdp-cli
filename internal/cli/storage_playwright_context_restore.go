@@ -100,8 +100,27 @@ func readPlaywrightContext(path string) ([]playwrightContextOrigin, []map[string
 			scheme = "https"
 		}
 		scope := &url.URL{Scheme: scheme, Host: strings.TrimPrefix(domain, "."), Path: path, RawPath: path}
-		if scope.Hostname() == "" || cookie["partitionKey"] != nil {
-			return nil, nil, fmt.Errorf("Playwright state contains a malformed or unsupported partitioned cookie")
+		if scope.Hostname() == "" {
+			return nil, nil, fmt.Errorf("Playwright state contains a cookie without a valid domain")
+		}
+		if key := cookie["partitionKey"]; key != nil {
+			site, ok := key.(string)
+			parsed, parseErr := url.Parse(site)
+			if !ok || parseErr != nil || parsed.Hostname() == "" ||
+				(parsed.Scheme != "http" && parsed.Scheme != "https") ||
+				parsed.User != nil || parsed.Port() != "" || parsed.Path != "" ||
+				parsed.ForceQuery || parsed.RawQuery != "" || strings.Contains(site, "#") ||
+				cookie["secure"] != true {
+				return nil, nil, fmt.Errorf("Playwright partitioned cookies need a schemeful site and secure: true")
+			}
+			crossSite := true
+			if ancestor := cookie["_crHasCrossSiteAncestor"]; ancestor != nil {
+				crossSite, ok = ancestor.(bool)
+				if !ok {
+					return nil, nil, fmt.Errorf("Playwright partitioned cookie _crHasCrossSiteAncestor must be a boolean")
+				}
+			}
+			cookie["partitionKey"] = map[string]any{"topLevelSite": site, "hasCrossSiteAncestor": crossSite}
 		}
 		restore, err := prepareCookieRestore(scope, []map[string]any{cookie})
 		if err != nil {

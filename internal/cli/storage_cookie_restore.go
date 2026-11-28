@@ -66,7 +66,7 @@ func decodePlaywrightCookies(data []byte, scope *url.URL) (cookieRestore, error)
 			continue
 		}
 		if cookie["partitionKey"] != nil || cookie["partitionKeyOpaque"] == true {
-			return cookieRestore{}, fmt.Errorf("Playwright partitioned cookies require a native cdp snapshot. Use storage export --include cookies --redact none on the source page")
+			return cookieRestore{}, fmt.Errorf("Use storage import --new-context to restore Playwright partitioned cookies into an isolated context")
 		}
 		for _, field := range []string{"priority", "sourceScheme", "sourcePort", "session"} {
 			delete(cookie, field)

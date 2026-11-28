@@ -2144,11 +2144,17 @@ if "${context_cdp[@]}" "${opfs_import[@]}" --apply >"$state_dir/playwright-opfs-
   exit 1
 fi
 jq -e '.code == "playwright_opfs_destination_not_empty"' "$state_dir/playwright-opfs-existing.json" >/dev/null
+"${context_cdp[@]}" protocol exec Storage.setCookies --params "$(jq -nc --arg ctx "$isolated_context" --arg url "$app_url" '{
+  browserContextId: $ctx,
+  cookies: [false, true] | map({name: "partition-probe", value: "synthetic", url: $url, secure: true,
+    partitionKey: {topLevelSite: "https://example.test", hasCrossSiteAncestor: .}})
+}')" | jq -e '.ok' >/dev/null
 "${context_cdp[@]}" storage export --format playwright --browser-context "$isolated_context" --origin "$app_url" --origin "$context_second_origin" --indexeddb --opfs --redact none --out "$state_dir/context-state.json" \
   | jq -e '.ok and .storage.origin_count == 2 and (has("snapshot") | not)' >/dev/null
 jq -e '.origins | length == 2 and any(.[0].localStorage[]; .name == "isolatedContextProbe" and .value == "owned") and any(.[1].localStorage[]; .name == "contextSecondProbe" and .value == "second")' "$state_dir/context-state.json" >/dev/null
 jq -e '.origins[0] | any(.indexedDB[]; .name == "cdp-complex") and any(.opfs[]; .path == "nested/binary" and .base64 == "AP+AKg==")' "$state_dir/context-state.json" >/dev/null
 jq -e '[.cookies[] | select(.name == "context-probe") | .value] == ["isolated"]' "$state_dir/context-state.json" >/dev/null
+jq -e '[.cookies[] | select(.name == "partition-probe" and .partitionKey == "https://example.test") | ._crHasCrossSiteAncestor] | sort == [false, true]' "$state_dir/context-state.json" >/dev/null
 "${context_cdp[@]}" targets --type page --limit 0 | jq -e --arg context "$isolated_context" --arg page "$isolated_page" '[.targets[] | select(.browser_context_id == $context) | .id] == [$page]' >/dev/null
 restored_context=$("${context_cdp[@]}" storage import --new-context --from "$state_dir/context-state.json" --apply | jq -er '.browser_context_id')
 "${context_cdp[@]}" targets --type page --limit 0 | jq -e --arg context "$restored_context" '[.targets[] | select(.browser_context_id == $context)] == []' >/dev/null

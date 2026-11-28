@@ -547,7 +547,8 @@ Add `--apply` to restore cookies and every listed origin into a fresh isolated
 context. Use the returned `browser_context_id` with `open --browser-context`.
 The preview validates file metadata without launching Chrome. Chrome validates
 IndexedDB contents and storage constraints during application. An application
-failure disposes the new context. Imports reject partitioned cookies and
+failure disposes the new context. Context transfers preserve Chromium
+partitioned cookies, including the cross-site ancestor flag. Imports reject
 nonempty virtual WebAuthn credentials before creating a context.
 
 Export the cookies in an isolated context and storage for explicitly selected
