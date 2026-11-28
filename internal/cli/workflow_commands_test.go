@@ -3595,8 +3595,9 @@ func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
 				t.Fatalf("exit=%d want=%d stdout=%s stderr=%s", code, tc.code, &out, &stderr)
 			}
 			var result struct {
-				OK            bool   `json:"ok"`
-				BatchOutcome  string `json:"batch_outcome"`
+				OK            bool     `json:"ok"`
+				Recovery      []string `json:"recovery"`
+				BatchOutcome  string   `json:"batch_outcome"`
 				QueryOutcomes []struct {
 					Status string `json:"status"`
 				} `json:"query_outcomes"`
@@ -3617,6 +3618,15 @@ func TestWorkflowWebResearchSERPStrictExitAndInFlightTimeout(t *testing.T) {
 			if commands := result.Workflow.NextCommands; commands == nil || (len(commands) > 0) != (tc.outcome != "zero_coverage") {
 				t.Fatalf("unexpected extraction guidance for %s: %#v", tc.outcome, commands)
 			}
+			wantRecovery := map[string]string{
+				"blocked":    "provider blocked",
+				"promo only": "failures",
+				"in flight":  "--timeout",
+			}[tc.name]
+			if guidance := strings.Join(result.Recovery, " "); (wantRecovery == "" && guidance != "") || !strings.Contains(guidance, wantRecovery) {
+				t.Fatalf("recovery guidance = %q, want %q", guidance, wantRecovery)
+			}
+
 			for i, status := range tc.statuses {
 				if got := result.QueryOutcomes[i].Status; got != status {
 					t.Fatalf("outcome %d = %s, want %s", i, got, status)

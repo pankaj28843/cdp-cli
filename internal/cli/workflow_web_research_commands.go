@@ -81,6 +81,7 @@ from an unblocked page. --strict-exit returns 1 for zero_coverage after
 printing the same report and saving its artifacts. The default exits 0 for
 a completed report, even after an incomplete batch. Deadline retry entries
 retain the original zero-based query index, engine, time filter, and pages.
+The recovery field gives next steps for incomplete batches.
 Keep any candidates from partial runs and use retry_queries to select remaining
 deadline work for a smaller batch or longer timeout. For blocked pages, inspect
 failures and the reported fallback outcome before deciding whether to use
@@ -672,7 +673,18 @@ another configured engine or stop for operator input.`,
 			if len(candidates) > 0 {
 				nextCommands = []string{"jq -r '.[].url' " + candidateOut + " > " + filepath.Join(outDir, "visit-urls.txt"), "cdp workflow web-research extract --url-file " + filepath.Join(outDir, "visit-urls.txt") + " --out-dir " + filepath.Join(outDir, "pages") + " --json"}
 			}
+			recovery := []string{}
+			if len(retryQueries) > 0 {
+				recovery = append(recovery, "The batch deadline left pages unfinished. Read "+retryPath+" and retry those rows by engine with a larger --timeout or a smaller batch. Preserve time filters and reuse evidence from completed pages.")
+			}
+			if countSERPFailures(failures, "serp_blocked") > 0 {
+				recovery = append(recovery, "A provider blocked one or more pages. Check failures for the blocked engine and workflow.fallback_triggered for fallback activity. Use another approved engine or stop for operator input if the provider requires it.")
+			}
+			if batchOutcome != "success" && len(recovery) == 0 {
+				recovery = append(recovery, "The batch did not complete with usable evidence for all requested work. Inspect failures and query_outcomes before changing the query or engine.")
+			}
 			report := map[string]any{
+				"recovery":       recovery,
 				"ok":             batchOutcome == "success",
 				"batch_outcome":  batchOutcome,
 				"query_outcomes": queryOutcomes,
@@ -738,7 +750,8 @@ another configured engine or stop for operator input.`,
 				reportCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 				defer cancel()
 			}
-			if err := a.render(reportCtx, fmt.Sprintf("web-research-serp\t%d queries\t%d candidates\t%s", len(queries), len(candidates), batchOutcome), report); err != nil {
+			summary := fmt.Sprintf("web-research-serp\t%d queries\t%d candidates\t%s", len(queries), len(candidates), batchOutcome)
+			if err := a.render(reportCtx, strings.Join(append([]string{summary}, recovery...), "\n"), report); err != nil {
 				return err
 			}
 			if strictExit && batchOutcome == "zero_coverage" {
