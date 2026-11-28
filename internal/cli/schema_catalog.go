@@ -3394,6 +3394,10 @@ func schemaCatalog() map[string]schemaInfo {
 			Required:    false,
 			Description: "The 1-based page target index used for selection when --target-index was supplied.",
 		})
+		schema.Fields = append(schema.Fields,
+			schemaField{Name: "matched", Type: "boolean", Required: true, Description: "Whether the assertion matched."},
+			schemaField{Name: "elapsed_ms", Type: "integer", Required: true, Description: "Elapsed polling time in milliseconds, including the final wait on timeout."},
+		)
 		catalog[name] = schema
 	}
 	catalog["emulation"] = emulationCommandSchema("emulation", "Target emulation result.", "Applied emulation metadata and cleanup command.")

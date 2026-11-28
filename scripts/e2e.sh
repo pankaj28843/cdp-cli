@@ -978,7 +978,7 @@ for field in url title; do
   "$binary" schema "assert-$field" --json | jq -e '.ok and (.schema.fields | map(.name) | index("artifact"))' >/dev/null
 done
 for assertion_schema in assert-value assert-text assert-url assert-title assert-count assert-attribute assert-class assert-focused assert-css assert-role assert-name assert-aria-snapshot assert-attached assert-detached assert-visible assert-hidden assert-in-viewport assert-enabled assert-disabled assert-editable assert-readonly assert-checked assert-unchecked assert-indeterminate; do
-  "$binary" schema "$assertion_schema" --json | jq -e '.ok == true and (.schema.description | contains("target-index")) and (.schema.fields[] | select(.name == "target_index" and .type == "integer"))' >/dev/null
+  "$binary" schema "$assertion_schema" --json | jq -e '.ok == true and (.schema.description | contains("target-index")) and (.schema.fields[] | select(.name == "target_index" and .type == "integer")) and (.schema.fields | any(.name == "matched" and .type == "boolean" and .required)) and (.schema.fields | any(.name == "elapsed_ms" and .type == "integer" and .required))' >/dev/null
 done
 "$binary" schema workflow-hacker-news --json | jq -e '.ok == true and .schema.name == "workflow-hacker-news" and (.schema.fields | map(.name) | index("organization"))' >/dev/null
 "$binary" schema workflow-reddit-posts --json | jq -e '.ok == true and .schema.name == "workflow-reddit-posts" and (.schema.fields | map(.name) | index("request")) and (.schema.fields | map(.name) | index("threads")) and (.schema.fields[] | select(.name == "threads").description | contains("same-subreddit") and contains("t3")) and (.schema.fields[] | select(.name == "next_cursor").description | contains("never proves"))' >/dev/null
