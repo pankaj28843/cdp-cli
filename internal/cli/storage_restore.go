@@ -315,6 +315,7 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 				if err := evaluateJSONValueInContext(ctx, session, contextID, cacheRestoreExpression(cache, apply, replace), "cache restore", &restored); err != nil {
 					return err
 				}
+				restored.Bucket = cache.Bucket
 				report["cache"] = restored
 				if restored.Failure != "" {
 					report["ok"] = false
@@ -322,6 +323,8 @@ func (a *app) newStorageRestoreCommand() *cobra.Command {
 					switch restored.Failure {
 					case "origin":
 						message = "The target navigated to a different origin. Select a page on the snapshot origin and preview again without --apply."
+					case "storage_bucket_unavailable", "storage_bucket_missing":
+						message = "The snapshot requires an existing named storage bucket. Check cdp storage list --include buckets on the destination page and preview again."
 					case "invalid_entry":
 						message = "An entry cannot be restored. Export a fresh snapshot with cdp storage export --redact none --cache-name NAME and preview again without --apply."
 					}

@@ -119,7 +119,10 @@ cookie scope and may be combined with `--target-index`, while `--target`,
 Cache commands accept `--bucket` to select an existing named bucket on the
 page. Use `storage list --include buckets` to find names. With a bucket
 selected, `storage cache clear --all` clears only that bucket’s caches.
-Snapshot and restore currently use default Cache Storage.
+To capture a named bucket cache, pass `--cache-bucket NAME` with
+`--cache-name NAME --redact none` to snapshot or export. Restore and import
+use the bucket recorded in the snapshot. The bucket must already exist on
+the destination origin.
 
 The existing-page workflows use that same page-only selector:
 

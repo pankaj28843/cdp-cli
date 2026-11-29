@@ -1721,10 +1721,25 @@ jq -e '.code == "storage_bucket_missing"' "$state_dir/cache-bucket-error.json" >
 "$binary" storage cache put cdp-demo-cache "$app_url/bucket-only" bucket-value --bucket fixture-bucket "${cache_scope[@]}" >/dev/null
 "$binary" storage cache get cdp-demo-cache "$app_url/bucket-only" --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.bucket == "fixture-bucket" and .storage.body.text == "bucket-value"' >/dev/null
 "$binary" storage cache list --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.request_count == 1' >/dev/null
+bucket_snapshot="$state_dir/cache-bucket.local.json"
+"$binary" storage export --redact none --cache-name cdp-demo-cache --cache-bucket fixture-bucket --out "$bucket_snapshot" "${cache_scope[@]}" | jq -e '.snapshot.cache_dump | .bucket == "fixture-bucket" and .complete and .count == 1' >/dev/null
+"$binary" storage export --redact none --cache-name cdp-demo-cache --cache-bucket missing-bucket "${cache_scope[@]}" | jq -e '.snapshot.cache_dump | .complete == false and .reason == "storage_bucket_missing"' >/dev/null
 "$binary" storage cache delete cdp-demo-cache "$app_url/bucket-only" --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.deleted' >/dev/null
 "$binary" storage cache clear --all --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.cleared == ["cdp-demo-cache"]' >/dev/null
 "$binary" storage cache list "${cache_scope[@]}" | jq -e 'any(.storage.caches[]; .name == "cdp-demo-cache")' >/dev/null
 "$binary" storage list --include buckets "${cache_scope[@]}" | jq -e '.storage.buckets == ["fixture-bucket"]' >/dev/null
+bucket_restore=(storage import --only cache "${cache_scope[@]}" --from "$bucket_snapshot" --replace)
+"$binary" "${bucket_restore[@]}" | jq -e '.dry_run and .cache.bucket == "fixture-bucket" and .cache.applied == 0' >/dev/null
+"$binary" storage cache get cdp-demo-cache "$app_url/bucket-only" --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.found != true' >/dev/null
+jq '.snapshot.cache_dump.bucket = "missing-bucket"' "$bucket_snapshot" >"$state_dir/cache-missing-bucket.local.json"
+if "$binary" storage import --only cache "${cache_scope[@]}" --from "$state_dir/cache-missing-bucket.local.json" --apply >"$state_dir/cache-bucket-restore-error.json"; then
+  echo "restore accepted a missing storage bucket" >&2
+  exit 1
+fi
+jq -e '.code == "cache_restore_failed" and .data.cache.failure == "storage_bucket_missing" and .data.cache.applied == 0' "$state_dir/cache-bucket-restore-error.json" >/dev/null
+"$binary" "${bucket_restore[@]}" --apply | jq -e '.cache.bucket == "fixture-bucket" and .cache.applied == 1' >/dev/null
+"$binary" storage cache get cdp-demo-cache "$app_url/bucket-only" --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.body.text == "bucket-value"' >/dev/null
+"$binary" storage cache get cdp-demo-cache "$app_url/bucket-only" "${cache_scope[@]}" | jq -e '.storage.found != true' >/dev/null
 cache_snapshot="$state_dir/cache-snapshot.local.json"
 "$binary" storage export --redact none "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --out "$cache_snapshot" | jq -e '.snapshot.cache_dump.complete and any(.snapshot.cache_dump.entries[]; .body == "AP8q")' >/dev/null
 "$binary" storage export --redact none "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --cache-max-bytes 1 --out "$state_dir/cache-partial.local.json" | jq -e '.snapshot.cache_dump | .complete == false and .reason == "byte_limit"' >/dev/null

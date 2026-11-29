@@ -9,6 +9,7 @@ import (
 
 type cacheRestoreDump struct {
 	Origin   string          `json:"origin"`
+	Bucket   string          `json:"bucket,omitempty"`
 	Name     string          `json:"name"`
 	Entries  json.RawMessage `json:"entries"`
 	Count    int             `json:"count"`
@@ -16,10 +17,11 @@ type cacheRestoreDump struct {
 	Reason   string          `json:"reason,omitempty"`
 }
 
-func cacheCaptureExpression(name string, limit int) string {
+func cacheCaptureExpression(name, bucket string, limit int) string {
 	return fmt.Sprintf(`(async () => {
 		const name = %s;
 		const result = {origin: location.origin, name, count: 0, entries: [], complete: false};
+		%s
 		if (!(await caches.keys()).includes(name)) return {...result, reason: "cache_missing"};
 		const cache = await caches.open(name);
 		const requests = await cache.keys();
@@ -58,7 +60,7 @@ func cacheCaptureExpression(name string, limit int) string {
 		}
 		result.complete = true;
 		return result;
-	})()`, jsStringLiteral(name), limit)
+	})()`, jsStringLiteral(name), cacheBucketBinding(bucket, "{...result, reason}"), limit)
 }
 
 func decodeCacheRestore(data []byte) (cacheRestoreDump, error) {
@@ -93,6 +95,7 @@ func decodeCacheRestore(data []byte) (cacheRestoreDump, error) {
 }
 
 type cacheRestoreResult struct {
+	Bucket           string `json:"bucket,omitempty"`
 	Failure          string `json:"failure,omitempty"`
 	Count            int    `json:"count"`
 	Applied          int    `json:"applied"`
@@ -119,6 +122,7 @@ func cacheRestoreExpression(dump cacheRestoreDump, apply, replace bool) string {
 			return {...result, failure: "invalid_entry"};
 		}
 		try {
+			%s
 			const exists = (await caches.keys()).includes(name);
 			if (%t && exists) {
 				const old = await caches.open(name);
@@ -136,15 +140,15 @@ func cacheRestoreExpression(dump cacheRestoreDump, apply, replace bool) string {
 		} catch {
 			return {...result, failure: "write_or_inventory"};
 		}
-	})()`, jsStringLiteral(dump.Name), dump.Count, jsStringLiteral(dump.Origin), jsStringLiteral(string(dump.Entries)), replace, apply, apply)
+	})()`, jsStringLiteral(dump.Name), dump.Count, jsStringLiteral(dump.Origin), jsStringLiteral(string(dump.Entries)), cacheBucketBinding(dump.Bucket, "{...result, failure: reason}"), replace, apply, apply)
 }
 
 func diffCacheDumps(left, right storageSnapshot) (*storageAreaDiff, string) {
 	before, after := left.CacheDump, right.CacheDump
 	if before == nil || after == nil || left.Origin != right.Origin ||
 		before.Origin != left.Origin || after.Origin != right.Origin ||
-		before.Name != after.Name {
-		return nil, "Export both snapshots on the same origin with matching --cache-name."
+		before.Name != after.Name || before.Bucket != after.Bucket {
+		return nil, "Export both snapshots on the same origin with matching --cache-name and --cache-bucket."
 	}
 	for _, dump := range []*cacheRestoreDump{before, after} {
 		if !dump.Complete {

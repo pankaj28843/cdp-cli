@@ -904,16 +904,24 @@ func runCacheStorageCommand(ctx context.Context, cmd *cobra.Command, session *cd
 	return runCacheStorageOperation(ctx, session, bucket, expression)
 }
 
+// Bind the selected bucket's cache API in the caller's evaluation scope.
+func cacheBucketBinding(bucket, failureResult string) string {
+	if bucket == "" {
+		return ""
+	}
+	return fmt.Sprintf(`
+		const manager = navigator.storageBuckets;
+		const bucketName = %s;
+		const failure = reason => (%s);
+		if (!manager) return failure("storage_bucket_unavailable");
+		if (!(await manager.keys()).includes(bucketName)) return failure("storage_bucket_missing");
+		const caches = (await manager.open(bucketName)).caches;
+	`, jsStringLiteral(bucket), failureResult)
+}
+
 func runCacheStorageOperation(ctx context.Context, session *cdp.PageSession, bucket, expression string) (cacheStorageOperationResult, error) {
 	if bucket != "" {
-		expression = fmt.Sprintf(`(async () => {
-		  const manager = navigator.storageBuckets;
-		  if (!manager) return {operation: "storage_bucket_unavailable"};
-		  const name = %s;
-		  if (!(await manager.keys()).includes(name)) return {operation: "storage_bucket_missing"};
-		  const caches = (await manager.open(name)).caches;
-		  return %s;
-		})()`, jsStringLiteral(bucket), expression)
+		expression = "(async () => {" + cacheBucketBinding(bucket, "{operation: reason}") + "return " + expression + ";})()"
 	}
 	result, err := session.Evaluate(ctx, expression, true)
 	if err != nil {
