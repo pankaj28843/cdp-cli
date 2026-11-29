@@ -219,7 +219,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var include string
 	var outPath string
 	var redact, format string
-	var database, store, cacheName, cacheBucket string
+	var database, store, cacheName, cacheBucket, indexedDBBucket string
 	var indexedDBLimit, cacheBytes int
 	var opfs, allDatabases, webAuthn bool
 	var contextID string
@@ -257,7 +257,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				if !cmd.Flags().Changed("redact") || redact != "none" || strings.TrimSpace(outPath) == "" || (strings.TrimSpace(targetID) == "" && contextID == "") {
 					return commandError("usage", "usage", "Playwright export requires --target or --browser-context, --redact none, and --out for the private state file.", ExitUsage, []string{"cdp storage export --help"})
 				}
-				if cmd.Flags().Changed("include") || store != "" || cacheName != "" || cmd.Flags().Changed("cache-bucket") || cmd.Flags().Changed("cache-max-bytes") {
+				if cmd.Flags().Changed("include") || cmd.Flags().Changed("indexeddb-bucket") || store != "" || cacheName != "" || cmd.Flags().Changed("cache-bucket") || cmd.Flags().Changed("cache-max-bytes") {
 					return commandError("usage", "usage", "Playwright export accepts --indexeddb-database for a complete database. Omit --include, --indexeddb-store, and cache options.", ExitUsage, []string{"cdp storage export --help"})
 				}
 				includeSet = map[string]bool{"localStorage": true, "cookies": true}
@@ -266,6 +266,9 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			if format == "cdp" && ((database == "") != (store == "") || (database != "" && redact != "none")) {
 				return commandError("usage", "usage", "Pass both --indexeddb-database and --indexeddb-store with --redact none to capture IndexedDB records.", ExitUsage, []string{"cdp storage snapshot --help"})
+			}
+			if cmd.Flags().Changed("indexeddb-bucket") && (database == "" || indexedDBBucket == "") {
+				return commandError("usage", "usage", "Pass a non-empty --indexeddb-bucket with --indexeddb-database and --indexeddb-store.", ExitUsage, []string{"cdp storage snapshot --help"})
 			}
 			if indexedDBLimit < 1 || (cmd.Flags().Changed("indexeddb-limit") && database == "" && !allDatabases) {
 				return commandError("usage", "usage", "--indexeddb-limit must be positive and requires an IndexedDB capture.", ExitUsage, []string{"cdp storage snapshot --help"})
@@ -303,7 +306,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				return err
 			}
 			if database != "" && format == "cdp" {
-				dump, err := runIndexedDBOperation(ctx, session, indexedDBDumpExpression(database, store, indexedDBDumpOptions{Limit: indexedDBLimit, Direction: "next"}))
+				dump, err := runIndexedDBOperation(ctx, session, indexedDBBucket, indexedDBDumpExpression(database, store, indexedDBDumpOptions{Limit: indexedDBLimit, Direction: "next"}))
 				if err != nil {
 					return err
 				}
@@ -397,6 +400,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&redact, "redact", "", "redaction preset for output and artifacts: none or safe (snapshot defaults to none, export defaults to safe)")
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
 	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture records from this IndexedDB store")
+	cmd.Flags().StringVar(&indexedDBBucket, "indexeddb-bucket", "", "capture records from this existing named storage bucket")
 	cmd.Flags().IntVar(&indexedDBLimit, "indexeddb-limit", 500, "maximum IndexedDB records to capture")
 	cmd.Flags().StringVar(&cacheName, "cache-name", "", "capture up to 500 restorable requests and responses from this cache")
 	cmd.Flags().StringVar(&cacheBucket, "cache-bucket", "", "capture the cache from this existing named storage bucket")
@@ -632,16 +636,22 @@ func (a *app) newStorageCookiesDeleteCommand() *cobra.Command {
 
 func (a *app) newStorageIndexedDBCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "indexeddb",
-		Short: "List, read, write, delete, and clear IndexedDB records",
+		Use:     "indexeddb",
+		Short:   "List, read, write, delete, and clear IndexedDB records",
+		Example: "  cdp storage indexeddb list --bucket app-data --target TARGET_ID --json",
 	}
-	cmd.AddCommand(a.newStorageIndexedDBListCommand())
-	cmd.AddCommand(a.newStorageIndexedDBGetCommand())
-	cmd.AddCommand(a.newStorageIndexedDBPutCommand())
-	cmd.AddCommand(a.newStorageIndexedDBDumpCommand())
+	for _, operation := range []*cobra.Command{
+		a.newStorageIndexedDBListCommand(),
+		a.newStorageIndexedDBGetCommand(),
+		a.newStorageIndexedDBPutCommand(),
+		a.newStorageIndexedDBDumpCommand(),
+		a.newStorageIndexedDBDeleteCommand(),
+		a.newStorageIndexedDBClearCommand(),
+	} {
+		operation.Flags().String("bucket", "", "use an existing named storage bucket for the selected target")
+		cmd.AddCommand(operation)
+	}
 	cmd.AddCommand(a.newStorageIndexedDBRestoreCommand())
-	cmd.AddCommand(a.newStorageIndexedDBDeleteCommand())
-	cmd.AddCommand(a.newStorageIndexedDBClearCommand())
 	return cmd
 }
 
@@ -661,7 +671,7 @@ func (a *app) newStorageIndexedDBListCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runIndexedDBOperation(ctx, session, indexedDBListExpression())
+			result, err := runIndexedDBCommand(ctx, cmd, session, indexedDBListExpression())
 			if err != nil {
 				return err
 			}
@@ -692,7 +702,7 @@ func (a *app) newStorageIndexedDBGetCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runIndexedDBOperation(ctx, session, indexedDBGetExpression(args[0], args[1], args[2], keyJSON))
+			result, err := runIndexedDBCommand(ctx, cmd, session, indexedDBGetExpression(args[0], args[1], args[2], keyJSON))
 			if err != nil {
 				return err
 			}
@@ -728,7 +738,7 @@ func (a *app) newStorageIndexedDBPutCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runIndexedDBOperation(ctx, session, indexedDBPutExpression(args[0], args[1], args[2], value, keyJSON))
+			result, err := runIndexedDBCommand(ctx, cmd, session, indexedDBPutExpression(args[0], args[1], args[2], value, keyJSON))
 			if err != nil {
 				return err
 			}
@@ -788,7 +798,7 @@ func (a *app) newStorageIndexedDBDumpCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runIndexedDBOperation(ctx, session, indexedDBDumpExpression(args[0], args[1], indexedDBDumpOptions{
+			result, err := runIndexedDBCommand(ctx, cmd, session, indexedDBDumpExpression(args[0], args[1], indexedDBDumpOptions{
 				Limit:      limit,
 				Offset:     offset,
 				PageSize:   pageSize,
@@ -849,7 +859,7 @@ func (a *app) newStorageIndexedDBDeleteCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runIndexedDBOperation(ctx, session, indexedDBDeleteExpression(args[0], args[1], args[2], keyJSON))
+			result, err := runIndexedDBCommand(ctx, cmd, session, indexedDBDeleteExpression(args[0], args[1], args[2], keyJSON))
 			if err != nil {
 				return err
 			}
@@ -880,7 +890,7 @@ func (a *app) newStorageIndexedDBClearCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runIndexedDBOperation(ctx, session, indexedDBClearExpression(args[0], args[1]))
+			result, err := runIndexedDBCommand(ctx, cmd, session, indexedDBClearExpression(args[0], args[1]))
 			if err != nil {
 				return err
 			}

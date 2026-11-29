@@ -1682,7 +1682,7 @@ fi
 printf '%s\n' "$storage_output" | jq -e '.ok == false and .code == "connection_not_configured"' >/dev/null
 
 set +e
-indexeddb_output="$("$binary" storage indexeddb list --state-dir "$state_dir" --json 2>/tmp/cdp-cli-indexeddb.err)"
+indexeddb_output="$("$binary" storage indexeddb list --bucket app-data --state-dir "$state_dir" --json 2>/tmp/cdp-cli-indexeddb.err)"
 indexeddb_code=$?
 set -e
 

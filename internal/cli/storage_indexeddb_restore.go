@@ -80,10 +80,14 @@ func (r indexedDBRestoreResult) applied(dump indexedDBOperationResult, apply boo
 }
 
 func (r indexedDBRestoreResult) report(dump indexedDBOperationResult, apply, replace bool) map[string]any {
-	return map[string]any{
+	report := map[string]any{
 		"operation": "restore", "origin": dump.Origin, "database": dump.Database, "store": dump.Store,
 		"dry_run": !apply, "replace": replace, "count": dump.Count, "applied": r.applied(dump, apply), "existing": r.Existing,
 	}
+	if dump.Bucket != "" {
+		report["bucket"] = dump.Bucket
+	}
+	return report
 }
 
 func (r indexedDBRestoreResult) err(origin string, report map[string]any) error {
@@ -92,6 +96,8 @@ func (r indexedDBRestoreResult) err(origin string, report map[string]any) error 
 		return nil
 	case "origin":
 		return commandErrorWithData("storage_origin_mismatch", "check_failed", "Choose a destination page on "+origin+" and retry with its exact --target ID.", ExitCheckFailed, []string{"cdp pages --json"}, report)
+	case "storage_bucket_unavailable", "storage_bucket_missing":
+		return commandErrorWithData(r.Failure, "check_failed", "The dump requires an existing named storage bucket. Check cdp storage list --include buckets on the destination page and preview again.", ExitCheckFailed, []string{"cdp storage list --include buckets --target TARGET_ID --json"}, report)
 	case "store":
 		return commandErrorWithData("indexeddb_store_unavailable", "check_failed", "Open the destination app and let it initialize the database and store before retrying in preview mode.", ExitCheckFailed, []string{"cdp storage indexeddb list --help"}, report)
 	default:
@@ -197,6 +203,6 @@ func indexedDBRestoreExpression(dump indexedDBOperationResult, apply, replace bo
   } finally {
     db.close();
   }
-})()`, jsStringLiteral(dump.Origin), indexedDBOperationHelpers(), jsStringLiteral(dump.Store), apply, replace,
+})()`, jsStringLiteral(dump.Origin), storageBucketBinding(dump.Bucket, "indexedDB", "{failure: reason}")+indexedDBOperationHelpers(), jsStringLiteral(dump.Store), apply, replace,
 		jsStringLiteral(dump.Database), jsStringLiteral(string(input))), nil
 }

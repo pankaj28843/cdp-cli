@@ -124,6 +124,11 @@ To capture a named bucket cache, pass `--cache-bucket NAME` with
 use the bucket recorded in the snapshot. The bucket must already exist on
 the destination origin.
 
+IndexedDB record commands accept `--bucket NAME`. Use `--indexeddb-bucket NAME`
+with `--indexeddb-database` and `--indexeddb-store` to capture a named bucket
+store in a native snapshot. Restore uses the bucket recorded in the dump and
+requires that the bucket, database, and store exist.
+
 The existing-page workflows use that same page-only selector:
 
     cdp workflow action-capture --target-index 2 --action press:Enter --selector 'input[name=q]' --json

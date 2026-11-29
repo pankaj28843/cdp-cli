@@ -1740,6 +1740,20 @@ jq -e '.code == "cache_restore_failed" and .data.cache.failure == "storage_bucke
 "$binary" "${bucket_restore[@]}" --apply | jq -e '.cache.bucket == "fixture-bucket" and .cache.applied == 1' >/dev/null
 "$binary" storage cache get cdp-demo-cache "$app_url/bucket-only" --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.body.text == "bucket-value"' >/dev/null
 "$binary" storage cache get cdp-demo-cache "$app_url/bucket-only" "${cache_scope[@]}" | jq -e '.storage.found != true' >/dev/null
+indexed_bucket_scope=(--bucket fixture-bucket "${cache_scope[@]}")
+"$binary" eval '(async () => {const bucket = await navigator.storageBuckets.open("fixture-bucket"); await new Promise((resolve, reject) => {const request = bucket.indexedDB.open("cdp-demo-db", 1); request.onupgradeneeded = () => request.result.createObjectStore("settings"); request.onsuccess = () => {request.result.close(); resolve(true);}; request.onerror = () => reject(request.error);});})()' --await-promise "${cache_scope[@]}" >/dev/null
+"$binary" storage indexeddb list "${indexed_bucket_scope[@]}" | jq -e '.storage.bucket == "fixture-bucket" and any(.storage.databases[]; .name == "cdp-demo-db")' >/dev/null
+"$binary" storage indexeddb put cdp-demo-db settings bucket-only '{"preserved":true}' "${indexed_bucket_scope[@]}" | jq -e '.storage.created' >/dev/null
+"$binary" storage indexeddb get cdp-demo-db settings bucket-only "${indexed_bucket_scope[@]}" | jq -e '.storage.value.preserved' >/dev/null
+"$binary" storage indexeddb dump cdp-demo-db settings "${indexed_bucket_scope[@]}" | jq -e '.storage.bucket == "fixture-bucket" and .storage.records[0].key == "bucket-only"' >/dev/null
+"$binary" storage export --redact none --indexeddb-database cdp-demo-db --indexeddb-store settings --indexeddb-bucket fixture-bucket --out "$state_dir/indexeddb-bucket.local.json" "${cache_scope[@]}" | jq -e '.snapshot.indexeddb_dump.bucket == "fixture-bucket"' >/dev/null
+"$binary" storage indexeddb delete cdp-demo-db settings bucket-only "${indexed_bucket_scope[@]}" | jq -e '.storage.deleted' >/dev/null
+indexed_bucket_restore=(storage import --only indexeddb "${cache_scope[@]}" --from "$state_dir/indexeddb-bucket.local.json" --replace)
+"$binary" "${indexed_bucket_restore[@]}" | jq -e '.indexeddb.bucket == "fixture-bucket" and .indexeddb.applied == 0' >/dev/null
+"$binary" "${indexed_bucket_restore[@]}" --apply | jq -e '.indexeddb.applied == 1' >/dev/null
+"$binary" storage indexeddb get cdp-demo-db settings bucket-only "${indexed_bucket_scope[@]}" | jq -e '.storage.value.preserved' >/dev/null
+"$binary" storage indexeddb get cdp-demo-db settings bucket-only "${cache_scope[@]}" | jq -e '.storage.found != true' >/dev/null
+"$binary" storage indexeddb clear cdp-demo-db settings "${indexed_bucket_scope[@]}" | jq -e '.storage.cleared == 1' >/dev/null
 cache_snapshot="$state_dir/cache-snapshot.local.json"
 "$binary" storage export --redact none "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --out "$cache_snapshot" | jq -e '.snapshot.cache_dump.complete and any(.snapshot.cache_dump.entries[]; .body == "AP8q")' >/dev/null
 "$binary" storage export --redact none "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --cache-max-bytes 1 --out "$state_dir/cache-partial.local.json" | jq -e '.snapshot.cache_dump | .complete == false and .reason == "byte_limit"' >/dev/null

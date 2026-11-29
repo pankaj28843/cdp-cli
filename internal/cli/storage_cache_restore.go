@@ -60,7 +60,7 @@ func cacheCaptureExpression(name, bucket string, limit int) string {
 		}
 		result.complete = true;
 		return result;
-	})()`, jsStringLiteral(name), cacheBucketBinding(bucket, "{...result, reason}"), limit)
+	})()`, jsStringLiteral(name), storageBucketBinding(bucket, "caches", "{...result, reason}"), limit)
 }
 
 func decodeCacheRestore(data []byte) (cacheRestoreDump, error) {
@@ -140,7 +140,7 @@ func cacheRestoreExpression(dump cacheRestoreDump, apply, replace bool) string {
 		} catch {
 			return {...result, failure: "write_or_inventory"};
 		}
-	})()`, jsStringLiteral(dump.Name), dump.Count, jsStringLiteral(dump.Origin), jsStringLiteral(string(dump.Entries)), cacheBucketBinding(dump.Bucket, "{...result, failure: reason}"), replace, apply, apply)
+	})()`, jsStringLiteral(dump.Name), dump.Count, jsStringLiteral(dump.Origin), jsStringLiteral(string(dump.Entries)), storageBucketBinding(dump.Bucket, "caches", "{...result, failure: reason}"), replace, apply, apply)
 }
 
 func diffCacheDumps(left, right storageSnapshot) (*storageAreaDiff, string) {

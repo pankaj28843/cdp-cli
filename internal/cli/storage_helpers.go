@@ -60,6 +60,7 @@ type webStorageOperationResult struct {
 }
 
 type indexedDBOperationResult struct {
+	Bucket       string                 `json:"bucket,omitempty"`
 	URL          string                 `json:"url,omitempty"`
 	Origin       string                 `json:"origin,omitempty"`
 	Operation    string                 `json:"operation"`
@@ -321,7 +322,7 @@ func collectStorageSnapshot(ctx context.Context, session *cdp.PageSession, targe
 		}
 	}
 	if includeSet["indexedDB"] {
-		indexedDBResult, err := runIndexedDBOperation(ctx, session, indexedDBListExpression())
+		indexedDBResult, err := runIndexedDBOperation(ctx, session, "", indexedDBListExpression())
 		if err != nil {
 			collectorErrors = append(collectorErrors, collectorError("indexeddb", err))
 		} else {
@@ -538,8 +539,16 @@ func webStorageOperationExpression(op, area, key, value string) string {
 })()`, op, jsStringLiteral(area), jsStringLiteral(key), jsStringLiteral(value), op, jsStringLiteral(area), op, jsStringLiteral(area), op, jsStringLiteral(area), op, jsStringLiteral(area))
 }
 
-func runIndexedDBOperation(ctx context.Context, session *cdp.PageSession, expression string) (indexedDBOperationResult, error) {
-	result, err := session.Evaluate(ctx, expression, true)
+func runIndexedDBCommand(ctx context.Context, cmd *cobra.Command, session *cdp.PageSession, expression string) (indexedDBOperationResult, error) {
+	bucket, err := cmd.Flags().GetString("bucket")
+	if err != nil {
+		return indexedDBOperationResult{}, err
+	}
+	return runIndexedDBOperation(ctx, session, bucket, expression)
+}
+
+func runIndexedDBOperation(ctx context.Context, session *cdp.PageSession, bucket, expression string) (indexedDBOperationResult, error) {
+	result, err := session.Evaluate(ctx, bucketOperationExpression(bucket, "indexedDB", expression), true)
 	if err != nil {
 		return indexedDBOperationResult{}, storageCommandFailed("inspect indexeddb", session.TargetID, err)
 	}
@@ -550,6 +559,10 @@ func runIndexedDBOperation(ctx context.Context, session *cdp.PageSession, expres
 	if err := json.Unmarshal(result.Object.Value, &opResult); err != nil {
 		return indexedDBOperationResult{}, commandError("invalid_storage_result", "runtime", fmt.Sprintf("decode indexeddb result: %v", err), ExitCheckFailed, []string{"cdp storage indexeddb list --json"})
 	}
+	if err := storageBucketError(opResult.Operation, bucket); err != nil {
+		return indexedDBOperationResult{}, err
+	}
+	opResult.Bucket = bucket
 	return opResult, nil
 }
 
@@ -904,8 +917,8 @@ func runCacheStorageCommand(ctx context.Context, cmd *cobra.Command, session *cd
 	return runCacheStorageOperation(ctx, session, bucket, expression)
 }
 
-// Bind the selected bucket's cache API in the caller's evaluation scope.
-func cacheBucketBinding(bucket, failureResult string) string {
+// Bind the selected bucket's storage API in the caller's evaluation scope.
+func storageBucketBinding(bucket, api, failureResult string) string {
 	if bucket == "" {
 		return ""
 	}
@@ -915,15 +928,19 @@ func cacheBucketBinding(bucket, failureResult string) string {
 		const failure = reason => (%s);
 		if (!manager) return failure("storage_bucket_unavailable");
 		if (!(await manager.keys()).includes(bucketName)) return failure("storage_bucket_missing");
-		const caches = (await manager.open(bucketName)).caches;
-	`, jsStringLiteral(bucket), failureResult)
+		const %[3]s = (await manager.open(bucketName)).%[3]s;
+	`, jsStringLiteral(bucket), failureResult, api)
+}
+
+func bucketOperationExpression(bucket, api, expression string) string {
+	if bucket == "" {
+		return expression
+	}
+	return "(async () => {" + storageBucketBinding(bucket, api, "{operation: reason}") + "return " + expression + ";})()"
 }
 
 func runCacheStorageOperation(ctx context.Context, session *cdp.PageSession, bucket, expression string) (cacheStorageOperationResult, error) {
-	if bucket != "" {
-		expression = "(async () => {" + cacheBucketBinding(bucket, "{operation: reason}") + "return " + expression + ";})()"
-	}
-	result, err := session.Evaluate(ctx, expression, true)
+	result, err := session.Evaluate(ctx, bucketOperationExpression(bucket, "caches", expression), true)
 	if err != nil {
 		return cacheStorageOperationResult{}, storageCommandFailed("inspect cache storage", session.TargetID, err)
 	}
@@ -934,14 +951,21 @@ func runCacheStorageOperation(ctx context.Context, session *cdp.PageSession, buc
 	if err := json.Unmarshal(result.Object.Value, &opResult); err != nil {
 		return cacheStorageOperationResult{}, commandError("invalid_storage_result", "runtime", fmt.Sprintf("decode cache storage result: %v", err), ExitCheckFailed, []string{"cdp storage cache list --json"})
 	}
-	switch opResult.Operation {
-	case "storage_bucket_unavailable":
-		return cacheStorageOperationResult{}, commandError(opResult.Operation, "runtime", "Storage Buckets are unavailable on this page. Select a secure page in Chrome with Storage Buckets support.", ExitCheckFailed, []string{"cdp storage list --include buckets --target TARGET_ID --json"})
-	case "storage_bucket_missing":
-		return cacheStorageOperationResult{}, commandError(opResult.Operation, "runtime", fmt.Sprintf("Storage bucket %q does not exist for this page. List the available buckets and select an existing name.", bucket), ExitCheckFailed, []string{"cdp storage list --include buckets --target TARGET_ID --json"})
+	if err := storageBucketError(opResult.Operation, bucket); err != nil {
+		return cacheStorageOperationResult{}, err
 	}
 	opResult.Bucket = bucket
 	return opResult, nil
+}
+
+func storageBucketError(code, bucket string) error {
+	switch code {
+	case "storage_bucket_unavailable":
+		return commandError(code, "runtime", "Storage Buckets are unavailable on this page. Select a secure page in Chrome with Storage Buckets support.", ExitCheckFailed, []string{"cdp storage list --include buckets --target TARGET_ID --json"})
+	case "storage_bucket_missing":
+		return commandError(code, "runtime", fmt.Sprintf("Storage bucket %q does not exist for this page. List the available buckets and select an existing name.", bucket), ExitCheckFailed, []string{"cdp storage list --include buckets --target TARGET_ID --json"})
+	}
+	return nil
 }
 
 func cacheStorageListExpression(cacheName, requestURLContains string) string {
@@ -1365,8 +1389,8 @@ func diffStorageSnapshots(left, right storageSnapshot) storageDiffReport {
 	if left.Dump != nil || right.Dump != nil {
 		switch {
 		case left.Dump == nil || right.Dump == nil || left.Origin != right.Origin ||
-			left.Dump.Database != right.Dump.Database || left.Dump.Store != right.Dump.Store:
-			report.IndexedDBRecordsSkipped = "Capture both snapshots on the same origin with matching --indexeddb-database and --indexeddb-store."
+			left.Dump.Database != right.Dump.Database || left.Dump.Store != right.Dump.Store || left.Dump.Bucket != right.Dump.Bucket:
+			report.IndexedDBRecordsSkipped = "Capture both snapshots on the same origin with matching --indexeddb-database, --indexeddb-store, and --indexeddb-bucket."
 		case !left.Dump.complete() || !right.Dump.complete():
 			report.IndexedDBRecordsSkipped = "Recapture partial snapshots with a larger --indexeddb-limit before comparing records."
 		default:
