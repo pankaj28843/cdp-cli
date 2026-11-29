@@ -447,7 +447,7 @@ func accessibleNameHelpersJS() string {
 	return `const labelledBy = (el) => {
     const labels = el.ariaLabelledByElements ?? norm(el.getAttribute("aria-labelledby")).split(" ").filter(Boolean)
       .map((id) => el.getRootNode().getElementById(id)).filter(Boolean);
-    return norm(labels.map((label) => label.innerText || label.textContent || "").join(" "));
+    return norm(labels.map((label) => norm(label.getAttribute("aria-label")) || label.innerText || label.textContent || "").join(" "));
   };
   const labelText = (el) => norm(el.labels && el.labels.length ? Array.from(el.labels).map((label) => label.innerText || label.textContent || "").join(" ") : "");
   const accessibleName = (el) => norm(labelledBy(el) || norm(el.getAttribute("aria-label")) || labelText(el) ||

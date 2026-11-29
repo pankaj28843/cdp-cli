@@ -602,6 +602,13 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
 "$binary" observe --selector '#locator-image-submit' --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok and (.interactive | length == 1 and .[0].role == "button" and .[0].name == "Continue")' >/dev/null
 "$binary" eval 'document.querySelector("#locator-image-submit").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
+# A self-reference contributes its aria-label before the next label's text.
+"$binary" eval 'document.body.insertAdjacentHTML("beforeend", String.raw`<div id="locator-self-label-demo"><span id="locator-resource-name">Synthetic document</span><button id="locator-self-label" aria-label="Remove" aria-labelledby="locator-self-label locator-resource-name">Icon</button></div>`)' --state-dir "$state_dir/cdp-state" --json >/dev/null
+"$binary" a11y snapshot --selector '#locator-self-label' --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.snapshot.lines | index("- button \"Remove Synthetic document\"") != null' >/dev/null
+"$binary" locator find "Remove Synthetic document" --by role --role button --exact --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .locator.count == 1 and .locator.matches[0].selector_hint == "button#locator-self-label"' >/dev/null
+"$binary" eval 'document.querySelector("#locator-self-label-demo").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 # Explicit ARIA names take precedence over the native label.
 "$binary" eval 'document.body.insertAdjacentHTML("beforeend", String.raw`<div id="locator-label-demo"><label for="locator-named-input">Native demo</label><span id="locator-referenced-label">Referenced demo</span><input id="locator-named-input" aria-label="ARIA demo" aria-labelledby="locator-referenced-label"></div>`)' --state-dir "$state_dir/cdp-state" --json >/dev/null
 fill_snapshot_ref="$("$binary" a11y snapshot --selector '#locator-named-input' --refs --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json \
