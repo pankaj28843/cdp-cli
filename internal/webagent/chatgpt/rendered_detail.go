@@ -27,19 +27,22 @@ type renderedDetail struct {
 const renderedDetailExpression = `(() => {
   const match = location.pathname.match(/^\/c\/([A-Za-z0-9_-]+)$/);
   const units = [...document.querySelectorAll('[data-content-search-unit-key]')];
-  const users = units.filter(unit => unit.querySelector('[data-user-message-bubble]'));
-  const assistants = units.filter(unit =>
-    !unit.querySelector('[data-user-message-bubble]') &&
+  const turns = units.length ? units : [...document.querySelectorAll(
+    '[data-conversation-role="user"],[data-conversation-role="assistant"]')];
+  const promptContent = unit => unit.querySelector('[data-user-message-bubble]') ||
+    (!units.length && unit.getAttribute('data-conversation-role') === 'user' ? unit : null);
+  const users = turns.filter(promptContent);
+  const assistants = turns.filter(unit => !promptContent(unit) &&
     unit.querySelector('.markdown,[data-markdown-text-style]'));
   const lastUser = users.at(-1);
   const lastAssistant = assistants.at(-1);
   const answer = lastAssistant && lastAssistant.querySelector('.markdown,[data-markdown-text-style]');
   const text = String(answer && (answer.innerText || answer.textContent) || '').trim();
-  const promptNode = lastUser && lastUser.querySelector('[data-user-message-bubble]');
+  const promptNode = lastUser && promptContent(lastUser);
   const prompt = String(promptNode && (promptNode.innerText || promptNode.textContent) || '').trim();
   const ordered = Boolean(lastUser && lastAssistant &&
     (lastUser.compareDocumentPosition(lastAssistant) & Node.DOCUMENT_POSITION_FOLLOWING) &&
-    units.at(-1) === lastAssistant);
+    turns.at(-1) === lastAssistant);
   const visible = node => Boolean(node && !node.disabled &&
     node.getAttribute('aria-hidden') !== 'true' &&
     (node.offsetWidth || node.offsetHeight || node.getClientRects().length));
@@ -51,17 +54,15 @@ const renderedDetailExpression = `(() => {
   const controls = lastAssistant && [...lastAssistant.querySelectorAll(
     'button[data-testid="copy-turn-action-button"],button[aria-label^="Copy"]'
   )].some(visible);
-  const latest = [...document.querySelectorAll('[aria-label],[title]')].some(node =>
-    visible(node) && /latest response/i.test(
-      (node.getAttribute('aria-label') || '') + ' ' + (node.getAttribute('title') || '')
-    ));
-  const latestText = /\bLatest response\b/i.test(
-    String(document.querySelector('main')?.innerText || ''));
+  const latest = [...document.querySelectorAll('[aria-label],[title],button,a')].some(node =>
+    visible(node) && !node.closest('.markdown,[data-markdown-text-style],[data-user-message-bubble]') &&
+    [node.getAttribute('aria-label'), node.getAttribute('title'), node.matches('button,a') ? node.innerText : '']
+      .some(label => /^latest response$/i.test(String(label || '').trim())));
   return {
     conversation_id: match ? match[1] : '', route_matches: Boolean(match),
     user_count: users.length, assistant_count: assistants.length,
     ordered, text, prompt, streaming: stop || busy,
-    terminal: Boolean((controls || latest || latestText) && !stop && !busy)
+    terminal: Boolean((controls || latest) && !stop && !busy)
   };
 })()`
 

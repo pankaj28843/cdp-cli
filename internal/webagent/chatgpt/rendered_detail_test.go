@@ -139,12 +139,18 @@ const user = {querySelector: s => s === '[data-user-message-bubble]' ? {innerTex
 const assistant = {querySelector: s => s === '[data-user-message-bubble]' ? null :
   s === '.markdown,[data-markdown-text-style]' ? answer : null,
  querySelectorAll: () => []};
-let units = [user, assistant], stop = false, latest = true;
+const legacyUser = {...user, getAttribute: () => 'user'};
+const legacyAssistant = {...assistant, getAttribute: () => 'assistant'};
+const marker = {innerText: 'Latest response', getAttribute: () => null, offsetWidth: 1, matches: () => true, closest: () => null};
+let units = [user, assistant], legacy = [], stop = false, latest = true;
+let generatedLink = false;
 global.document = {querySelectorAll: selector => {
  if (selector === '[data-content-search-unit-key]') return units;
+ if (selector.includes('[data-conversation-role=')) return legacy;
+ if (selector === '[aria-label],[title],button,a') return latest ? [marker] : generatedLink ? [{...marker, closest: () => answer}] : [];
  if (selector.startsWith('button[data-testid="stop-button"]')) return stop ? [{disabled:false,getAttribute:()=>null,offsetWidth:1}] : [];
  return [];
-}, querySelector: selector => selector === 'main' ? {innerText: latest ? 'Latest response' : ''} : null};
+}, querySelector: selector => selector === 'main' ? {innerText: 'Latest response appears in the generated text.'} : null};
 function observe() { return ` + renderedDetailExpression + `; }
 let result = observe();
 assert.equal(result.text, 'A complete synthetic answer.');
@@ -158,6 +164,15 @@ assert.equal(result.streaming, true);
 assert.equal(result.terminal, false);
 stop = false; latest = false; result = observe();
 assert.equal(result.terminal, false);
+generatedLink = true; result = observe();
+assert.equal(result.terminal, false);
+units = []; legacy = [legacyUser, legacyAssistant]; latest = true; result = observe();
+assert.equal(result.text, 'A complete synthetic answer.');
+assert.equal(result.prompt, 'Exact synthetic prompt.');
+assert.equal(result.ordered, true);
+assert.equal(result.terminal, true);
+legacy = [legacyAssistant, legacyUser]; result = observe();
+assert.equal(result.ordered, false);
 `
 	command := exec.Command(node)
 	command.Stdin = strings.NewReader(script)
