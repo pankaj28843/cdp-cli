@@ -123,6 +123,7 @@ type indexedDBIndex struct {
 }
 
 type cacheStorageOperationResult struct {
+	Bucket       string                `json:"bucket,omitempty"`
 	URL          string                `json:"url,omitempty"`
 	Origin       string                `json:"origin,omitempty"`
 	Operation    string                `json:"operation"`
@@ -328,7 +329,7 @@ func collectStorageSnapshot(ctx context.Context, session *cdp.PageSession, targe
 		}
 	}
 	if includeSet["cacheStorage"] {
-		cacheResult, err := runCacheStorageOperation(ctx, session, cacheStorageListExpression("", ""))
+		cacheResult, err := runCacheStorageOperation(ctx, session, "", cacheStorageListExpression("", ""))
 		if err != nil {
 			collectorErrors = append(collectorErrors, collectorError("cache_storage", err))
 		} else {
@@ -895,7 +896,25 @@ func indexedDBKeySource(keyJSON bool) string {
 	return "string"
 }
 
-func runCacheStorageOperation(ctx context.Context, session *cdp.PageSession, expression string) (cacheStorageOperationResult, error) {
+func runCacheStorageCommand(ctx context.Context, cmd *cobra.Command, session *cdp.PageSession, expression string) (cacheStorageOperationResult, error) {
+	bucket, err := cmd.Flags().GetString("bucket")
+	if err != nil {
+		return cacheStorageOperationResult{}, err
+	}
+	return runCacheStorageOperation(ctx, session, bucket, expression)
+}
+
+func runCacheStorageOperation(ctx context.Context, session *cdp.PageSession, bucket, expression string) (cacheStorageOperationResult, error) {
+	if bucket != "" {
+		expression = fmt.Sprintf(`(async () => {
+		  const manager = navigator.storageBuckets;
+		  if (!manager) return {operation: "storage_bucket_unavailable"};
+		  const name = %s;
+		  if (!(await manager.keys()).includes(name)) return {operation: "storage_bucket_missing"};
+		  const caches = (await manager.open(name)).caches;
+		  return %s;
+		})()`, jsStringLiteral(bucket), expression)
+	}
 	result, err := session.Evaluate(ctx, expression, true)
 	if err != nil {
 		return cacheStorageOperationResult{}, storageCommandFailed("inspect cache storage", session.TargetID, err)
@@ -907,6 +926,13 @@ func runCacheStorageOperation(ctx context.Context, session *cdp.PageSession, exp
 	if err := json.Unmarshal(result.Object.Value, &opResult); err != nil {
 		return cacheStorageOperationResult{}, commandError("invalid_storage_result", "runtime", fmt.Sprintf("decode cache storage result: %v", err), ExitCheckFailed, []string{"cdp storage cache list --json"})
 	}
+	switch opResult.Operation {
+	case "storage_bucket_unavailable":
+		return cacheStorageOperationResult{}, commandError(opResult.Operation, "runtime", "Storage Buckets are unavailable on this page. Select a secure page in Chrome with Storage Buckets support.", ExitCheckFailed, []string{"cdp storage list --include buckets --target TARGET_ID --json"})
+	case "storage_bucket_missing":
+		return cacheStorageOperationResult{}, commandError(opResult.Operation, "runtime", fmt.Sprintf("Storage bucket %q does not exist for this page. List the available buckets and select an existing name.", bucket), ExitCheckFailed, []string{"cdp storage list --include buckets --target TARGET_ID --json"})
+	}
+	opResult.Bucket = bucket
 	return opResult, nil
 }
 

@@ -2362,7 +2362,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "ok", Type: "boolean", Required: true, Description: "True when the Cache Storage command completed."},
 				{Name: "target", Type: "page", Required: true, Description: "Selected page target metadata."},
 				{Name: "target_index", Type: "integer", Required: false, Description: "Explicit 1-based page index; workers do not consume indexes."},
-				{Name: "storage", Type: "cache_storage_result", Required: true, Description: "Cache names, request rows, response metadata, body truncation metadata, and mutation booleans."},
+				{Name: "storage", Type: "cache_storage_result", Required: true, Description: "Cache names, request rows, response metadata, body truncation metadata, mutation booleans, and bucket when a named storage bucket was selected."},
 			},
 		},
 		"storage-indexeddb": {

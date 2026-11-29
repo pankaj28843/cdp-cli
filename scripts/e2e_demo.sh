@@ -1713,6 +1713,18 @@ cache_scope=(--state-dir "$state_dir/cdp-state" --target "$collector_target_id" 
 "$binary" eval 'navigator.storageBuckets.open("fixture-bucket").then(bucket => bucket.name)' "${cache_scope[@]}" >/dev/null
 "$binary" storage list --include buckets "${cache_scope[@]}" | jq -e '.storage.buckets == ["fixture-bucket"]' >/dev/null
 "$binary" storage export --include buckets "${cache_scope[@]}" | jq -e '.snapshot.buckets == ["fixture-bucket"]' >/dev/null
+if "$binary" storage cache list --bucket missing-bucket "${cache_scope[@]}" >"$state_dir/cache-bucket-error.json"; then
+  echo "missing storage bucket was accepted" >&2
+  exit 1
+fi
+jq -e '.code == "storage_bucket_missing"' "$state_dir/cache-bucket-error.json" >/dev/null
+"$binary" storage cache put cdp-demo-cache "$app_url/bucket-only" bucket-value --bucket fixture-bucket "${cache_scope[@]}" >/dev/null
+"$binary" storage cache get cdp-demo-cache "$app_url/bucket-only" --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.bucket == "fixture-bucket" and .storage.body.text == "bucket-value"' >/dev/null
+"$binary" storage cache list --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.request_count == 1' >/dev/null
+"$binary" storage cache delete cdp-demo-cache "$app_url/bucket-only" --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.deleted' >/dev/null
+"$binary" storage cache clear --all --bucket fixture-bucket "${cache_scope[@]}" | jq -e '.storage.cleared == ["cdp-demo-cache"]' >/dev/null
+"$binary" storage cache list "${cache_scope[@]}" | jq -e 'any(.storage.caches[]; .name == "cdp-demo-cache")' >/dev/null
+"$binary" storage list --include buckets "${cache_scope[@]}" | jq -e '.storage.buckets == ["fixture-bucket"]' >/dev/null
 cache_snapshot="$state_dir/cache-snapshot.local.json"
 "$binary" storage export --redact none "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --out "$cache_snapshot" | jq -e '.snapshot.cache_dump.complete and any(.snapshot.cache_dump.entries[]; .body == "AP8q")' >/dev/null
 "$binary" storage export --redact none "${cache_scope[@]}" --include cache --cache-name cdp-demo-cache --cache-max-bytes 1 --out "$state_dir/cache-partial.local.json" | jq -e '.snapshot.cache_dump | .complete == false and .reason == "byte_limit"' >/dev/null

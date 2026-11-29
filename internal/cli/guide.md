@@ -113,7 +113,13 @@ cookie scope and may be combined with `--target-index`, while `--target`,
     cdp storage cookies list --target-index 2 --url 'https://example.com' --json
     cdp storage indexeddb dump app settings --target-index 2 --page-size 100 --json
     cdp storage cache list --target-index 2 --cache app-cache --json
+    cdp storage cache list --target-index 2 --bucket app-data --json
     cdp storage service-workers list --target-index 2 --json
+
+Cache commands accept `--bucket` to select an existing named bucket on the
+page. Use `storage list --include buckets` to find names. With a bucket
+selected, `storage cache clear --all` clears only that bucket’s caches.
+Snapshot and restore currently use default Cache Storage.
 
 The existing-page workflows use that same page-only selector:
 

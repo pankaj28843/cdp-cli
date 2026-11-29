@@ -891,9 +891,11 @@ func (a *app) newStorageIndexedDBClearCommand() *cobra.Command {
 
 func (a *app) newStorageCacheCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "cache",
-		Short: "List, read, write, delete, and clear Cache Storage entries",
+		Use:     "cache",
+		Short:   "List, read, write, delete, and clear Cache Storage entries",
+		Example: "  cdp storage cache list --bucket app-data --target TARGET_ID --json",
 	}
+	cmd.PersistentFlags().String("bucket", "", "use an existing named storage bucket for the selected target")
 	cmd.AddCommand(a.newStorageCacheListCommand())
 	cmd.AddCommand(a.newStorageCacheGetCommand())
 	cmd.AddCommand(a.newStorageCachePutCommand())
@@ -920,7 +922,7 @@ func (a *app) newStorageCacheListCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runCacheStorageOperation(ctx, session, cacheStorageListExpression(cacheName, requestURLContains))
+			result, err := runCacheStorageCommand(ctx, cmd, session, cacheStorageListExpression(cacheName, requestURLContains))
 			if err != nil {
 				return err
 			}
@@ -956,7 +958,7 @@ func (a *app) newStorageCacheGetCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runCacheStorageOperation(ctx, session, cacheStorageGetExpression(args[0], args[1], maxBodyBytes))
+			result, err := runCacheStorageCommand(ctx, cmd, session, cacheStorageGetExpression(args[0], args[1], maxBodyBytes))
 			if err != nil {
 				return err
 			}
@@ -996,7 +998,7 @@ func (a *app) newStorageCachePutCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runCacheStorageOperation(ctx, session, cacheStoragePutExpression(args[0], args[1], body, contentType, status))
+			result, err := runCacheStorageCommand(ctx, cmd, session, cacheStoragePutExpression(args[0], args[1], body, contentType, status))
 			if err != nil {
 				return err
 			}
@@ -1030,7 +1032,7 @@ func (a *app) newStorageCacheDeleteCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runCacheStorageOperation(ctx, session, cacheStorageDeleteExpression(args[0], args[1]))
+			result, err := runCacheStorageCommand(ctx, cmd, session, cacheStorageDeleteExpression(args[0], args[1]))
 			if err != nil {
 				return err
 			}
@@ -1068,7 +1070,7 @@ func (a *app) newStorageCacheClearCommand() *cobra.Command {
 				return err
 			}
 			defer session.Close(ctx)
-			result, err := runCacheStorageOperation(ctx, session, cacheStorageClearExpression(cacheName, all))
+			result, err := runCacheStorageCommand(ctx, cmd, session, cacheStorageClearExpression(cacheName, all))
 			if err != nil {
 				return err
 			}
