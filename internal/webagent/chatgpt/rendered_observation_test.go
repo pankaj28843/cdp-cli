@@ -145,7 +145,7 @@ func TestWaitRenderedAnswerShortCompletion(t *testing.T) {
 			client := &selectionActivationClient{evaluation: value}
 			_, stable, attempts := waitRenderedAnswer(context.Background(),
 				newSelectionActivationSession(t, client), "synthetic-conversation",
-				prompt, "", time.Now().Add(30*time.Millisecond), time.Millisecond)
+				prompt, "", time.Now().Add(30*time.Millisecond), time.Millisecond, ReadConfig{})
 			if got := stable >= 2; got != test.want {
 				t.Fatalf("terminal stable reads = %d across %d attempts, want completion %t", stable, attempts, test.want)
 			}
@@ -158,8 +158,28 @@ func TestWaitRenderedAnswerStopsBeforeNextScheduledRead(t *testing.T) {
 	session := newSelectionActivationSession(t, client)
 	deadline := time.Now().Add(250 * time.Millisecond)
 	_, stable, attempts := waitRenderedAnswer(context.Background(), session,
-		"synthetic-conversation", "A pending request", "", deadline, 20*time.Second)
+		"synthetic-conversation", "A pending request", "", deadline, 20*time.Second, ReadConfig{})
 	if stable != 0 || attempts != 1 {
 		t.Fatalf("got %d terminal reads in %d observations, want one pending observation", stable, attempts)
+	}
+}
+
+func TestWaitRenderedAnswerPublishesThrottleToSharedBudget(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	budget := ReadConfig{Store: store, MinAwaitInterval: 20 * time.Second, Now: func() time.Time { return now }}
+	client := &selectionActivationClient{evaluation: json.RawMessage(`{"rate_limited":true}`)}
+	observation, stable, attempts := waitRenderedAnswer(context.Background(),
+		newSelectionActivationSession(t, client), "synthetic-conversation", "pending", "",
+		now.Add(time.Second), time.Millisecond, budget)
+	if stable != 0 || attempts != 1 || observation.budgetFailure == nil || observation.budgetFailure.code != "chatgpt_rate_limited" {
+		t.Fatalf("throttle result = %+v, stable = %d, attempts = %d", observation, stable, attempts)
+	}
+	_, _, failure := beginReadObservation(context.Background(), budget)
+	if failure == nil || !failure.retryAt.Equal(now.Add(15*time.Minute)) {
+		t.Fatalf("shared cooldown = %+v", failure)
 	}
 }

@@ -753,8 +753,12 @@ func browserReadTemplate(
 	}, false
 }
 
+func readFailureBlocksBrowserRecovery(failure *readFailure) bool {
+	return failure.errClass == "rate_limit" || failure.errClass == "internal" || failure.code == "chatgpt_direct_read_deferred"
+}
+
 func recoverBrowserReadFailure(ctx context.Context, config ReadConfig, lease *browserflow.Lease, conversationID string, data ConversationDetailData, failure *readFailure) (ConversationDetailData, bool) {
-	if failure.errClass == "rate_limit" || failure.errClass == "internal" || failure.code == "chatgpt_direct_read_deferred" {
+	if readFailureBlocksBrowserRecovery(failure) {
 		return data, false
 	}
 	return recoverRenderedDetail(ctx, config, lease, conversationID, data, failure.code, "")

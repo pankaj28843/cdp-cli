@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -180,6 +181,8 @@ func recordSelectionExpectation(
 }
 
 type renderedObservation struct {
+	RateLimited                  bool `json:"rate_limited"`
+	budgetFailure                *readFailure
 	RouteMatches                 bool     `json:"route_matches"`
 	ConversationID               string   `json:"conversation_id"`
 	Text                         string   `json:"text"`
@@ -1026,6 +1029,7 @@ func Ask(
 				renderedIdentityMisses
 			data.Metadata["acknowledgement_user_message_count"] =
 				rendered.UserMessageCount
+			readBudget := ReadConfig{Store: config.Store, MinAwaitInterval: config.RenderedReadInterval}
 			detailFallbackUsed := false
 			if routeObserved &&
 				routeUserObserved &&
@@ -1041,6 +1045,7 @@ func Ask(
 					session,
 					template,
 					observedConversationID,
+					readBudget,
 				)
 				if detailFailure != nil {
 					_ = lease.MarkIncomplete(context.Background())
@@ -1173,6 +1178,7 @@ func Ask(
 				data.Tool,
 				renderedDeadline,
 				renderedInterval,
+				readBudget,
 			)
 			data.Metadata["rendered_read_attempts"] = renderedAttempts
 			data.Metadata["rendered_assistant_count"] = rendered.AssistantCount
@@ -1195,6 +1201,18 @@ func Ask(
 			)
 			data.Metadata["rendered_prompt_identity_proved"] =
 				renderedPromptMatched
+			if failure := rendered.budgetFailure; failure != nil {
+				_ = lease.MarkIncomplete(context.Background())
+				data.CompletionState = "incomplete"
+				data.ReadMode = browserReadMode
+				data.Metadata["rendered_read_error"] = failure.code
+				if !failure.retryAt.IsZero() {
+					data.Metadata["retry_at"] = failure.retryAt.UTC().Format(time.RFC3339Nano)
+				}
+				return finishAsk(ctx, lease, runID, config, webagent.StateIncomplete,
+					target, pending, action, conversation, data,
+					[]string{conversationAwaitCommand(conversationID)})
+			}
 			if renderedStable >= 2 {
 				data.Text = strings.TrimSpace(rendered.Text)
 				if isImageTool(data.Tool) {
@@ -1278,14 +1296,21 @@ func Ask(
 			data.DetailReadAttempts = 1
 			detailPath := "/backend-api/conversation/" +
 				url.PathEscape(conversationID)
-			response, detailFailure := browserFetch(
-				ctx,
+			response, detailFailure := budgetedAskFetch(
+				ctx, readBudget,
 				session,
 				template,
 				Origin+detailPath,
 				ConversationDetailRoute,
 			)
 			if detailFailure != nil {
+				if readFailureBlocksBrowserRecovery(detailFailure) {
+					_ = lease.MarkIncomplete(context.Background())
+					return askFailure(runID, config, webagent.StageAcknowledged,
+						target, pending, action, conversation, detailFailure.code, detailFailure.errClass,
+						detailFailure.message, formatRetryAt(detailFailure.retryAt), data,
+						[]string{conversationAwaitCommand(conversationID)})
+				}
 				if recovered, ok := recoverRenderedDetail(
 					ctx,
 					ReadConfig{BrowserConfig: &config.BrowserConfig},
@@ -2318,6 +2343,9 @@ func observeRendered(
 	    text: substantiveAssistantText,
 	    prompt_candidates: promptCandidates,
 	    is_streaming: streamingState || streamingControl,
+	    rate_limited: Array.from(document.querySelectorAll('[role="alert"]')).some(node =>
+	      visible(node) && !node.closest('.markdown,[data-user-message-bubble]') &&
+	      /^too many requests\b/i.test(normalizeMarker(node.innerText || node.textContent))),
 	    terminal_control_present: terminalControl,
 	    completion_control_present: completionControl,
 	    assistant_count: assistants.length,
@@ -2450,9 +2478,11 @@ func waitRenderedAnswer(
 	tool string,
 	deadline time.Time,
 	poll time.Duration,
+	budget ReadConfig,
 ) (renderedObservation, int, int) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	budget.WaitForReadBudget = true
 	var observation renderedObservation
 	lastResult := ""
 	stable := 0
@@ -2462,9 +2492,26 @@ func waitRenderedAnswer(
 	imageTool := isImageTool(tool)
 	promptFingerprint := fingerprintPrompt(prompt)
 	for ctx.Err() == nil && time.Now().Before(deadline) {
+		lock, path, failure := beginReadObservation(ctx, budget)
+		if failure != nil {
+			observation.budgetFailure = failure
+			return observation, 0, attempts
+		}
 		attempts++
 		current := renderedObservation{}
-		if err := observeRendered(ctx, session, &current); err == nil {
+		err := observeRendered(ctx, session, &current)
+		if err == nil && current.RateLimited {
+			now := nowForRead(budget)
+			retryAt, _ := retryAtFromHeader("", now)
+			current.budgetFailure = finishBrowserReadObservation(budget, path, &readFailure{
+				code: "chatgpt_rate_limited", errClass: "rate_limit",
+				statusCode: http.StatusTooManyRequests, retryAt: retryAt,
+			})
+			lock.Release()
+			return current, 0, attempts
+		}
+		lock.Release()
+		if err == nil {
 			if imagePlaceholderNeedsRecovery(tool, current) {
 				imagePendingReads++
 			} else {
@@ -2590,11 +2637,22 @@ func renderedPromptMatches(
 	return false
 }
 
+func budgetedAskFetch(ctx context.Context, budget ReadConfig, session *cdp.PageSession, template RequestTemplate, endpoint, route string) (browserFetchResult, *readFailure) {
+	lock, path, failure := beginReadObservation(ctx, budget)
+	if failure != nil {
+		return browserFetchResult{}, failure
+	}
+	defer lock.Release()
+	response, failure := browserFetch(ctx, session, template, endpoint, route)
+	return response, finishBrowserReadObservation(budget, path, failure)
+}
+
 func fetchOneHydratedDetail(
 	ctx context.Context,
 	session *cdp.PageSession,
 	template RequestTemplate,
 	conversationID string,
+	budget ReadConfig,
 ) (ConversationDetailData, *readFailure) {
 	data := newConversationDetailData(
 		conversationID,
@@ -2603,8 +2661,8 @@ func fetchOneHydratedDetail(
 	)
 	detailPath := "/backend-api/conversation/" +
 		url.PathEscape(conversationID)
-	response, failure := browserFetch(
-		ctx,
+	response, failure := budgetedAskFetch(
+		ctx, budget,
 		session,
 		template,
 		Origin+detailPath,

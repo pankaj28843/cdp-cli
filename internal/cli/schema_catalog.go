@@ -88,6 +88,23 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "receipt_path", Type: "string", Required: true, Description: "Path to the new owner-only receipt usable by ask --clear-owned-restored-draft-from."},
 			},
 		},
+		"chatgpt-job-status": {
+			Name:        "chatgpt-job-status",
+			Description: "Last persisted local evidence for one exact ChatGPT job.",
+			Fields: []schemaField{
+				{Name: "schema_version", Type: "string", Required: true, Description: "Currently " + chatgptJobStatusSchema + "."},
+				{Name: "run_id", Type: "string", Required: true, Description: "Exact job run ID."},
+				{Name: "operation", Type: "string", Required: true, Description: "Journaled operation."},
+				{Name: "phase", Type: "string", Required: true, Description: "Last persisted lifecycle phase."},
+				{Name: "dispatch", Type: "string", Description: "Recorded dispatch outcome, including unknown."},
+				{Name: "action_attempt_count", Type: "integer", Required: true, Description: "Journaled dispatch attempts."},
+				{Name: "conversation_id", Type: "string", Description: "Exact conversation ID when established."},
+				{Name: "target_id", Type: "string", Description: "Recorded owned browser target ID."},
+				{Name: "cleanup", Type: "string", Required: true, Description: "Last persisted cleanup state."},
+				{Name: "retry_at", Type: "string", Description: "Recorded retry time when available."},
+				{Name: "updated_at", Type: "string", Required: true, Description: "When the journal was last updated."},
+			},
+		},
 		"chatgpt-direct-read-status": {
 			Name:        "chatgpt-direct-read-status",
 			Description: "Local timing for the shared ChatGPT direct conversation read budget.",

@@ -349,6 +349,16 @@ mkdir -p "$state_dir/webagent/chatgpt"
   | jq -e '.next_read_at == "2026-01-01T00:00:00Z" and (has("last_read_at") | not)' >/dev/null
 rm "$state_dir/webagent/chatgpt/next-direct-read"
 "$binary" schema chatgpt-direct-read-status --json | jq -e '.ok and (.schema.fields | map(.name) | index("next_read_at"))' >/dev/null
+chatgpt_job_dir="$state_dir/webagent/recovery"
+mkdir -p "$chatgpt_job_dir"
+(umask 077; cat >"$chatgpt_job_dir/synthetic-job.json" <<'JSON'
+{"schema_version":"browserflow-recovery/v1","run_id":"synthetic-job","provider":"chatgpt","operation":"ask","phase":"action_unknown","dispatch":"unknown","action_attempt_count":1,"raw_input_count":1,"pending_persisted":true,"target_id":"synthetic-target","session_id":"synthetic-session","cleanup":"pending","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
+JSON
+)
+"$binary" workflow agent chatgpt job-status synthetic-job --state-dir "$state_dir" --json \
+  | jq -e '.schema_version == "chatgpt-job-status/v1" and .phase == "action_unknown" and .dispatch == "unknown" and .action_attempt_count == 1 and .target_id == "synthetic-target" and .cleanup == "pending" and (has("conversation_id") | not)' >/dev/null
+"$binary" schema chatgpt-job-status --json | jq -e '.ok and (.schema.fields | map(.name) | index("phase"))' >/dev/null
+rm "$chatgpt_job_dir/synthetic-job.json"
 chatgpt_attachment_help="$("$binary" workflow agent chatgpt conversations download-attachments --help)"
 chatgpt_quota_help="$("$binary" workflow agent chatgpt quota --help)"
 grep -q 'direct authenticated GET' <<<"$chatgpt_quota_help"

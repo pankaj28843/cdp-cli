@@ -232,7 +232,7 @@ fi
 jq -e '.traceEvents | length > 0' "$state_dir/perf-trace.json" >/dev/null
 expired_id="$("$binary" perf trace start --expires-in 1s --state-dir "$state_dir/cdp-state" --json | jq -er '.trace_id')"
 sleep 1.1
-new_trace_id="$("$binary" perf trace start --state-dir "$state_dir/cdp-state" --json | jq -er '.trace_id')"
+new_trace_id="$("$binary" perf trace start --timeout 30s --state-dir "$state_dir/cdp-state" --json | jq -er '.trace_id')"
 if "$binary" perf trace stop "$expired_id" --out "$state_dir/expired-trace.json" --state-dir "$state_dir/cdp-state" --json >/dev/null 2>&1; then
   echo "expired trace ID was accepted" >&2
   exit 1
