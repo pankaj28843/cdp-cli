@@ -185,6 +185,11 @@ func (a *app) exportPlaywrightContext(ctx context.Context, contextID string, ori
 		if err != nil {
 			return err
 		}
+		var unsupported *cdp.ProtocolError
+		err = client.Call(ctx, daemon.RPCMethodIgnoreContextRead, map[string]string{"browserContextId": contextID, "targetId": session.TargetID}, nil)
+		if err != nil && (!errors.As(err, &unsupported) || unsupported.Code != -32601) {
+			return err
+		}
 		for _, origin := range selected {
 			if err := navigateStorageOrigin(ctx, client, session, origin); err != nil {
 				return err

@@ -22,9 +22,12 @@ type contextOrigins struct {
 	browser string
 	mu      sync.Mutex
 	origins map[string]map[string]struct{}
-	pages   map[string]string // observer session ID to context ID
+	pages   map[string]observedPage // by observer session ID
+	reads   map[string]struct{}     // temporary export target IDs
 	failed  bool
 }
+
+type observedPage struct{ targetID, contextID string }
 
 type observedFrame struct {
 	ParentID       string
@@ -58,6 +61,18 @@ func (o *contextOrigins) track(ctx context.Context, id string) error {
 							o.failed = true
 						}
 					}
+				case "Target.targetDestroyed":
+					var params struct{ TargetID string }
+					if json.Unmarshal(event.Params, &params) == nil {
+						if _, read := o.reads[params.TargetID]; read {
+							delete(o.reads, params.TargetID)
+							for session, page := range o.pages {
+								if page.targetID == params.TargetID {
+									delete(o.pages, session)
+								}
+							}
+						}
+					}
 				case "Target.detachedFromTarget":
 					var params struct{ SessionID string }
 					if json.Unmarshal(event.Params, &params) == nil {
@@ -66,14 +81,14 @@ func (o *contextOrigins) track(ctx context.Context, id string) error {
 				}
 				return true
 			}
-			id, owned := o.pages[event.SessionID]
+			page, owned := o.pages[event.SessionID]
 			if !owned {
 				return false
 			}
 			if event.Method == "Page.frameNavigated" {
 				var params struct{ Frame observedFrame }
 				if json.Unmarshal(event.Params, &params) == nil {
-					o.record(id, params.Frame)
+					o.record(page, params.Frame)
 				}
 			}
 			return true
@@ -113,8 +128,9 @@ func (o *contextOrigins) observe(browser string, events <-chan cdp.TargetInfo) {
 func (o *contextOrigins) observePage(browser string, target cdp.TargetInfo) {
 	o.mu.Lock()
 	_, owned := o.origins[target.BrowserContextID]
+	_, read := o.reads[target.TargetID]
 	o.mu.Unlock()
-	if !owned {
+	if !owned || read {
 		return
 	}
 	ctx, cancel := context.WithTimeout(o.lifetime, 3*time.Second)
@@ -124,7 +140,8 @@ func (o *contextOrigins) observePage(browser string, target cdp.TargetInfo) {
 		return
 	}
 	o.mu.Lock()
-	o.pages[attached.SessionID] = target.BrowserContextID
+	page := observedPage{targetID: target.TargetID, contextID: target.BrowserContextID}
+	o.pages[attached.SessionID] = page
 	o.mu.Unlock()
 	if err := o.client.CallSession(ctx, attached.SessionID, "Page.enable", nil, nil); err != nil {
 		_ = o.client.CallSession(ctx, browser, "Target.detachFromTarget", map[string]string{"sessionId": attached.SessionID}, nil)
@@ -133,13 +150,16 @@ func (o *contextOrigins) observePage(browser string, target cdp.TargetInfo) {
 	var result struct{ FrameTree struct{ Frame observedFrame } }
 	if err := o.client.CallSession(ctx, attached.SessionID, "Page.getFrameTree", nil, &result); err == nil {
 		o.mu.Lock()
-		o.record(target.BrowserContextID, result.FrameTree.Frame)
+		if o.pages[attached.SessionID] == page {
+			o.record(page, result.FrameTree.Frame)
+		}
 		o.mu.Unlock()
 	}
 }
 
-func (o *contextOrigins) record(id string, frame observedFrame) {
-	if origins := o.origins[id]; origins != nil && frame.ParentID == "" && frame.UnreachableURL == "" &&
+func (o *contextOrigins) record(page observedPage, frame observedFrame) {
+	_, read := o.reads[page.targetID]
+	if origins := o.origins[page.contextID]; !read && origins != nil && frame.ParentID == "" && frame.UnreachableURL == "" &&
 		(strings.HasPrefix(frame.SecurityOrigin, "http://") || strings.HasPrefix(frame.SecurityOrigin, "https://")) {
 		origins[frame.SecurityOrigin] = struct{}{}
 	}
@@ -158,6 +178,17 @@ func (o *contextOrigins) list(id string) ([]string, error) {
 	}
 	sort.Strings(result)
 	return result, nil
+}
+
+func (o *contextOrigins) ignoreRead(contextID, targetID string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.origins[contextID] != nil {
+		if o.reads == nil {
+			o.reads = make(map[string]struct{})
+		}
+		o.reads[targetID] = struct{}{}
+	}
 }
 
 func (o *contextOrigins) release(id string) {

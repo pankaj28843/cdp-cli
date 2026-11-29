@@ -29,6 +29,7 @@ const RuntimeSocketFileName = "daemon.sock"
 const RuntimeLogFileName = "daemon.log"
 
 const (
+	RPCMethodIgnoreContextRead     = "Daemon.ignoreContextRead"
 	RPCMethodContextOrigins        = "Daemon.contextOrigins"
 	RPCMethodDrainEvents           = "Daemon.drainEvents"
 	RPCMethodReadEvent             = "Daemon.readEvent"
@@ -1349,7 +1350,7 @@ func holdConnection(ctx context.Context, stateDir, socketPath string, client *cd
 	defer cancel()
 	opts.contextOrigins = &contextOrigins{
 		lifetime: cycleCtx, client: client,
-		origins: make(map[string]map[string]struct{}), pages: make(map[string]string),
+		origins: make(map[string]map[string]struct{}), pages: make(map[string]observedPage),
 	}
 	var marker *windowMarkerController
 	if browserMode == "headless" && runtime.ManagedBrowser != nil && os.Getenv("CDP_DAEMON_VIRTUAL_WEBAUTHN") == "1" {
@@ -1604,6 +1605,17 @@ func handleRPC(ctx context.Context, conn net.Conn, client runtimeRPCClient, opts
 			return
 		}
 		writeRPCResult(responseCtx, conn, marker.Status())
+		return
+	case RPCMethodIgnoreContextRead:
+		var params struct{ BrowserContextID, TargetID string }
+		if json.Unmarshal(req.Params, &params) != nil || params.BrowserContextID == "" || params.TargetID == "" {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponse("context_read_params_invalid", "usage", "An exact context and target ID are required."))
+			return
+		}
+		if opts.contextOrigins != nil {
+			opts.contextOrigins.ignoreRead(params.BrowserContextID, params.TargetID)
+		}
+		writeRPCResult(responseCtx, conn, struct{}{})
 		return
 	case RPCMethodContextOrigins:
 		var params struct{ BrowserContextID string }
