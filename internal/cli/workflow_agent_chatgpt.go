@@ -966,6 +966,7 @@ func (a *app) newWorkflowAgentChatGPTAskCommand() *cobra.Command {
 	var tool string
 	var conversationID string
 	var ownedDraftReceiptPath string
+	var renderedReadInterval time.Duration
 	cmd := &cobra.Command{
 		Use:   "ask [PROMPT]",
 		Short: "Submit one exact visible ChatGPT request",
@@ -978,6 +979,12 @@ func (a *app) newWorkflowAgentChatGPTAskCommand() *cobra.Command {
 			"  printf '%s' 'A paper boat has washed up at the lighthouse during a silver storm. Paint the moment the keeper opens it.' | cdp workflow agent chatgpt ask --stdin --tool create-image --thinking Pro --model 'GPT-5.6 Sol' --json --timeout 40m",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if renderedReadInterval < 20*time.Second {
+				return commandError("usage", "usage", "--min-read-interval must be at least 20s", ExitUsage, nil)
+			}
+			if conversationID != "" && cmd.Flags().Changed("min-read-interval") {
+				return commandError("usage", "usage", "--min-read-interval applies to fresh asks", ExitUsage, nil)
+			}
 			commandTimeout := 10 * time.Minute
 			if normalizedTool, err := chatgpt.NormalizeTool(tool); err == nil {
 				switch normalizedTool {
@@ -1086,6 +1093,7 @@ func (a *app) newWorkflowAgentChatGPTAskCommand() *cobra.Command {
 				Store:                 store,
 				FilePaths:             filePaths,
 				OwnedDraftReceiptPath: ownedDraftReceiptPath,
+				RenderedReadInterval:  renderedReadInterval,
 				Tool:                  tool,
 				Timeout:               timeout,
 				Selection:             selection,
@@ -1099,6 +1107,7 @@ func (a *app) newWorkflowAgentChatGPTAskCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&conversationID, "conversation", "", "continue this exact conversation ID in a fresh owned headed tab; supports --tool, not new --file uploads")
 	cmd.Flags().StringVar(&ownedDraftReceiptPath, "clear-owned-restored-draft-from", "", "opt in to clearing only a restored draft whose canonical SHA-256 matches a private-journal-proven prior one-Send ChatGPT ask receipt; refuse mismatches before input")
+	cmd.Flags().DurationVar(&renderedReadInterval, "min-read-interval", 2*time.Minute, "minimum delay between rendered answer observations on a fresh ask")
 	cmd.Flags().BoolVar(&stdin, "stdin", false, "read the exact prompt from stdin")
 	cmd.Flags().StringArrayVar(
 		&filePaths,

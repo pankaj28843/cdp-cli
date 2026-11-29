@@ -37,6 +37,7 @@ type AskConfig struct {
 	Timeout               time.Duration
 	ComposerTimeout       time.Duration
 	PollInterval          time.Duration
+	RenderedReadInterval  time.Duration
 	Now                   func() time.Time
 	Send                  browserflow.Dispatcher
 	Selection             SelectionPolicy
@@ -1162,6 +1163,8 @@ func Ask(
 					)
 				}
 			}
+			renderedInterval := max(config.PollInterval, config.RenderedReadInterval)
+			data.Metadata["rendered_read_interval_ms"] = renderedInterval.Milliseconds()
 			rendered, renderedStable, renderedAttempts := waitRenderedAnswer(
 				ctx,
 				session,
@@ -1169,7 +1172,7 @@ func Ask(
 				prompt,
 				data.Tool,
 				renderedDeadline,
-				config.PollInterval,
+				renderedInterval,
 			)
 			data.Metadata["rendered_read_attempts"] = renderedAttempts
 			data.Metadata["rendered_assistant_count"] = rendered.AssistantCount
@@ -2458,7 +2461,7 @@ func waitRenderedAnswer(
 	imageRecoveryAttempted := false
 	imageTool := isImageTool(tool)
 	promptFingerprint := fingerprintPrompt(prompt)
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && time.Now().Before(deadline) {
 		attempts++
 		current := renderedObservation{}
 		if err := observeRendered(ctx, session, &current); err == nil {

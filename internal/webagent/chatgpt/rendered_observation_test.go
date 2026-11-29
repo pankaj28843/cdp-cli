@@ -152,3 +152,14 @@ func TestWaitRenderedAnswerShortCompletion(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitRenderedAnswerStopsBeforeNextScheduledRead(t *testing.T) {
+	client := &selectionActivationClient{evaluation: json.RawMessage(`{}`)}
+	session := newSelectionActivationSession(t, client)
+	deadline := time.Now().Add(250 * time.Millisecond)
+	_, stable, attempts := waitRenderedAnswer(context.Background(), session,
+		"synthetic-conversation", "A pending request", "", deadline, 20*time.Second)
+	if stable != 0 || attempts != 1 {
+		t.Fatalf("got %d terminal reads in %d observations, want one pending observation", stable, attempts)
+	}
+}

@@ -339,6 +339,8 @@ grep -q 'agents.google.exclusive_ai_mode' <<<"$agent_help"
 grep -q -- '--google-ai auto|mode|off' <<<"$agent_help"
 await_help="$("$binary" workflow agent chatgpt conversations await --help)"
 rg -q -- '--min-read-interval duration.*\(default 2m0s\)' <<<"$await_help"
+ask_help="$("$binary" workflow agent chatgpt ask --help)"
+rg -q -- '--min-read-interval duration.*\(default 2m0s\)' <<<"$ask_help"
 chatgpt_read_status="$("$binary" workflow agent chatgpt conversations read-status --state-dir "$state_dir" --json)"
 jq -e '.schema_version == "chatgpt-direct-read-status/v1" and (has("next_read_at") | not)' <<<"$chatgpt_read_status" >/dev/null
 mkdir -p "$state_dir/webagent/chatgpt"
