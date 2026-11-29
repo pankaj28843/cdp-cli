@@ -801,10 +801,26 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
     let lastKey = null;
     let hasMore = false;
     let lossless = !keysOnly && !valuesOnly;
+    let blobBytes = 0;
+    const pendingBlobs = [];
     const capture = (row, field, value) => {
       if (encoding) {
         try {
-          row[field] = encode(value, true);
+          const blobs = [];
+          let bytes = 0;
+          row[field] = encode(value, blob => {
+            bytes += blob.size;
+            if (blobBytes + bytes > 8 * 1024 * 1024) throw new Error("IndexedDB Blob byte limit exceeded");
+            const data = {type: blob.type};
+            if (blob instanceof File) {
+              data.name = blob.name;
+              data.lastModified = blob.lastModified;
+            }
+            blobs.push([blob, data]);
+            return data;
+          });
+          blobBytes += bytes;
+          if (blobs.length) pendingBlobs.push({row, field, blobs});
         } catch {
           lossless = false;
         }
@@ -841,6 +857,14 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
       };
     });
     await done;
+    for (const {row, field, blobs} of pendingBlobs) {
+      try {
+        for (const [blob, data] of blobs) data.b = base64(await blob.arrayBuffer());
+      } catch {
+        delete row[field];
+        lossless = false;
+      }
+    }
     return {
       url: location.href,
       origin: location.origin,

@@ -1657,6 +1657,9 @@ write_non_json='new Promise((resolve, reject) => {
     const array = new Array(4);
     array[1] = undefined;
     array.self = array;
+    array.file = new File([new Uint8Array([0, 255])], "demo.bin", {type: "application/octet-stream", lastModified: 123});
+    array[2] = array.file;
+    array.blob = new Blob(["demo"], {type: "text/plain"});
     tx.objectStore("settings").put(array, "sparse");
   };
 })' --await-promise --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json | jq -e '.result.value == true' >/dev/null
@@ -1680,7 +1683,10 @@ structured_restore=(storage import --only indexeddb --from "$state_dir/structure
     request.onsuccess = () => {
       const value = request.result;
       db.close();
-      resolve(value.length === 4 && !(0 in value) && (1 in value) && value[1] === undefined && !(3 in value) && value.self === value);
+      resolve(value.length === 4 && !(0 in value) && (1 in value) && value[1] === undefined && !(3 in value) && value.self === value
+        && value.file instanceof File && value.file === value[2] && value.file.name === "demo.bin"
+        && value.file.type === "application/octet-stream" && value.file.lastModified === 123 && value.file.size === 2
+        && value.blob instanceof Blob && !(value.blob instanceof File) && value.blob.type === "text/plain" && value.blob.size === 4);
     };
   };
 })' --await-promise "${structured_scope[@]}" | jq -e '.result.value == true' >/dev/null

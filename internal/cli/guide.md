@@ -131,9 +131,10 @@ requires that the bucket, database, and store exist.
 
 Use `storage indexeddb dump --structured` or `storage snapshot
 --indexeddb-structured` for supported structured values such as dates, BigInt,
-binary data, maps, sets, sparse arrays, and cyclic objects. Check `structured_lossless` before
-restoring. The dump omits fields it cannot encode, such as Blob values, and
-restore rejects incomplete encodings.
+binary data, maps, sets, sparse arrays, cyclic objects, Blobs, and Files.
+Check `structured_lossless` before restoring. The dump omits fields it cannot
+encode, including fields that would exceed the 8 MiB total Blob and File byte
+budget per dump. Restore rejects incomplete encodings.
 
 The existing-page workflows use that same page-only selector:
 

@@ -18,7 +18,7 @@ const playwrightIndexedDBEncode = `
     for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return btoa(binary);
   };
-  const encode = (root, native = false) => {
+  const encode = (root, captureBlob) => {
     const refs = new Map();
     const specialObjects = new Set();
     const visit = (value) => {
@@ -57,6 +57,7 @@ const playwrightIndexedDBEncode = `
       }
       const id = refs.size + 1;
       refs.set(value, id);
+      if (captureBlob && value instanceof Blob) return {blob: captureBlob(value), id};
       if (value instanceof Map) return {m: Array.from(value, ([k, v]) => ({k: visit(k), v: visit(v)})), id};
       if (value instanceof Set) return {s: Array.from(value, visit), id};
       if (Array.isArray(value)) {
@@ -64,7 +65,7 @@ const playwrightIndexedDBEncode = `
         if (keys.length === value.length && keys.every((key, i) => key === String(i))) {
           return {a: value.map(visit), id};
         }
-        if (native && !Object.hasOwn(value, "__proto__")) {
+        if (captureBlob && !Object.hasOwn(value, "__proto__")) {
           return {sparse: {length: value.length, entries: Object.entries(value).map(([k, v]) => ({k, v: visit(v)}))}, id};
         }
       } else if (Object.getPrototypeOf(value) === Object.prototype && !Object.hasOwn(value, "__proto__")) {
@@ -86,6 +87,19 @@ const playwrightIndexedDBDecode = `
       const tags = Object.keys(item);
       const tag = tags.find(key => key !== "id");
       const data = item[tag];
+      if (native && tag === "blob" && tags.length === 2 && Number.isSafeInteger(item.id) && !refs.has(item.id)) {
+        if (typeof data?.type !== "string" || typeof data.b !== "string") throw new Error("invalid encoded Blob");
+        const bytes = fromBase64(data.b);
+        let result;
+        if (Object.hasOwn(data, "name")) {
+          if (typeof data.name !== "string" || !Number.isInteger(data.lastModified)) throw new Error("invalid encoded File");
+          result = new File([bytes], data.name, data);
+        } else {
+          result = new Blob([bytes], data);
+        }
+        refs.set(item.id, result);
+        return result;
+      }
       if (native && tag === "sparse" && tags.length === 2 && Number.isSafeInteger(item.id) && !refs.has(item.id)) {
         if (!Number.isInteger(data?.length) || data.length < 0 || data.length > 0xffffffff || !Array.isArray(data.entries)) {
           throw new Error("invalid encoded array");
