@@ -2429,14 +2429,14 @@ func collectFrameSummaries(node *frameTreeNode, parent string) []frameSummary {
 	return out
 }
 
-func fillExpression(selector, value string) string {
+func fillExpression(selector, value string, bound bool) string {
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_fill__";
   const selector = %s;
   const value = String(%s);
   let elements;
   try {
-    elements = Array.from(document.querySelectorAll(selector));
+    elements = %s;
   } catch (error) {
     return { url: location.href, title: document.title, selector, count: 0, filled: false, previous: "", value: "", error: { name: error.name, message: error.message }, marker };
   }
@@ -2466,7 +2466,7 @@ func fillExpression(selector, value string) string {
   } catch (error) {
     return { url: location.href, title: document.title, selector, count: 0, filled: false, previous, value: readValue(), error: { name: error.name, message: error.message }, marker };
   }
-})()`, jsStringLiteral(selector), jsStringLiteral(value))
+})()`, jsStringLiteral(selector), jsStringLiteral(value), actionElementsJS(bound))
 }
 
 func typeExpression(selector, text, strategy string) string {

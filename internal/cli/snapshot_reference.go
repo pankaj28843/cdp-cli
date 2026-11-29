@@ -9,7 +9,23 @@ import (
 	"strings"
 
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
+	"github.com/spf13/cobra"
 )
+
+const snapshotObjectGroup = "cdp-snapshot-element"
+
+func validateSnapshotReferenceOptions(cmd *cobra.Command, targetID string, first bool) error {
+	for _, flag := range []string{"nth", "by", "role", "exact", "include-hidden", "test-id-attr"} {
+		if cmd.Flags().Changed(flag) {
+			targetID = ""
+			break
+		}
+	}
+	if targetID == "" || first {
+		return commandError("invalid_snapshot_reference_options", "usage", "--snapshot-ref requires --target. For a frame reference, also pass its --frame. Omit locator flags.", ExitUsage, []string{"cdp " + cmd.Name() + " --help"})
+	}
+	return nil
+}
 
 func staleSnapshotReference() error {
 	return commandError("stale_snapshot_reference", "check_failed",
@@ -17,7 +33,7 @@ func staleSnapshotReference() error {
 		ExitCheckFailed, []string{"cdp a11y snapshot --target <target-id> --refs --json"})
 }
 
-func resolveSnapshotClick(ctx context.Context, session *cdp.PageSession, targetID, frameID string, contextID int, ref string) (string, int, error) {
+func resolveSnapshotElement(ctx context.Context, session *cdp.PageSession, targetID, frameID string, contextID int, ref string) (string, int, error) {
 	parts := strings.Split(ref, ":")
 	if (len(parts) != 3 && len(parts) != 4) || parts[0] == "" || parts[len(parts)-2] == "" {
 		return "", 0, commandError("invalid_snapshot_reference", "usage", "Pass a reference from a11y snapshot --refs.", ExitUsage, []string{"cdp a11y snapshot --refs --json"})
@@ -42,7 +58,7 @@ func resolveSnapshotClick(ctx context.Context, session *cdp.PageSession, targetI
 			ID string `json:"objectId"`
 		} `json:"object"`
 	}
-	params := map[string]any{"backendNodeId": node, "objectGroup": "cdp-snapshot-click"}
+	params := map[string]any{"backendNodeId": node, "objectGroup": snapshotObjectGroup}
 	if contextID != 0 {
 		params["executionContextId"] = contextID
 	}

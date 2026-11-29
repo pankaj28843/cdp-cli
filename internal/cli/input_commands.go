@@ -321,10 +321,10 @@ func (a *app) newClickCommand() *cobra.Command {
 				return err
 			}
 
-			if snapshotRef && (targetID == "" ||
-				selection.first || cmd.Flags().Changed("nth") || cmd.Flags().Changed("by") ||
-				cmd.Flags().Changed("role") || cmd.Flags().Changed("exact") || cmd.Flags().Changed("include-hidden") || cmd.Flags().Changed("test-id-attr")) {
-				return commandError("invalid_snapshot_reference_options", "usage", "--snapshot-ref requires --target. For a frame reference, also pass its --frame. Omit locator flags.", ExitUsage, []string{"cdp click --help"})
+			if snapshotRef {
+				if err := validateSnapshotReferenceOptions(cmd, targetID, selection.first); err != nil {
+					return err
+				}
 			}
 
 			stateWaitCriteria := actionWaitCriteria{Text: waitText, Selector: waitSelector, URL: waitURL, URLContains: waitURLContains}
@@ -466,9 +466,9 @@ func (a *app) newClickCommand() *cobra.Command {
 			var locator *locatorFindResult
 			var snapshotObject string
 			if snapshotRef {
-				snapshotObject, _, err = resolveSnapshotClick(ctx, session, session.TargetID, "", 0, args[0])
+				snapshotObject, _, err = resolveSnapshotElement(ctx, session, session.TargetID, "", 0, args[0])
 				if snapshotObject != "" {
-					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "cdp-snapshot-click"}, nil)
+					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
 				}
 			} else {
 				selector, locator, err = resolveActionSelector(ctx, session, args[0], locatorOpts, "click")
@@ -1570,7 +1570,7 @@ func (a *app) newFillCommand() *cobra.Command {
 	var titleContains string
 	var locatorOpts locatorActionOptions
 	var selection locatorPositionFlags
-	var trial bool
+	var trial, snapshotRef bool
 	var force bool
 	var waitText string
 	var waitSelector string
@@ -1578,9 +1578,10 @@ func (a *app) newFillCommand() *cobra.Command {
 	var waitURLContains string
 	var poll time.Duration
 	cmd := &cobra.Command{
-		Use:   "fill <selector-or-locator> <value>",
-		Short: "Set the value of the first matching form control by CSS selector or strict locator",
-		Args:  cobra.ExactArgs(2),
+		Use:     "fill <selector-or-locator> <value>",
+		Short:   "Set a form control value by CSS selector, strict locator, or snapshot reference",
+		Example: "  cdp fill <ref> Alice --snapshot-ref --target <target-id> --json",
+		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 			if err != nil {
@@ -1588,6 +1589,11 @@ func (a *app) newFillCommand() *cobra.Command {
 			}
 			if err := selection.normalize(cmd, &locatorOpts); err != nil {
 				return err
+			}
+			if snapshotRef {
+				if err := validateSnapshotReferenceOptions(cmd, targetID, selection.first); err != nil {
+					return err
+				}
 			}
 			if frameID != "" && targetID == "" {
 				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp fill --help"})
@@ -1625,13 +1631,30 @@ func (a *app) newFillCommand() *cobra.Command {
 			defer root.Close(ctx)
 
 			fill := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
-				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "fill")
+				selector := args[0]
+				var locator *locatorFindResult
+				var objectID string
+				var err error
+				if snapshotRef {
+					objectID, _, err = resolveSnapshotElement(ctx, session, target.TargetID, frameID, contextID, selector)
+					if objectID != "" {
+						defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
+					}
+				} else {
+					selector, locator, err = resolveActionSelectorInContext(ctx, session, contextID, selector, locatorOpts, "fill")
+				}
 				if err != nil {
 					return err
 				}
 
-				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "fill", "")
-				if err != nil {
+				evaluate := func(expression, operation string, out any) error {
+					if snapshotRef {
+						return evaluateSnapshotElement(ctx, session, objectID, expression, frameID != "", out)
+					}
+					return evaluateJSONValueInContext(ctx, session, contextID, expression, operation, out)
+				}
+				var actionability actionabilityResult
+				if err := evaluate(actionabilityExpressionForElement(selector, "fill", "", snapshotRef), "actionability", &actionability); err != nil {
 					return err
 				}
 				if actionability.Error != nil {
@@ -1665,7 +1688,7 @@ func (a *app) newFillCommand() *cobra.Command {
 				}
 
 				var result fillResult
-				if err := evaluateJSONValueInContext(ctx, session, contextID, fillExpression(selector, args[1]), "fill", &result); err != nil {
+				if err := evaluate(fillExpression(selector, args[1], snapshotRef), "fill", &result); err != nil {
 					return err
 				}
 				result.Force = force
@@ -1734,6 +1757,7 @@ func (a *app) newFillCommand() *cobra.Command {
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
 	selection.bind(cmd)
+	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs")
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without changing the value")
 	cmd.Flags().BoolVar(&force, "force", false, "skip non-essential fill actionability checks and record skipped checks in JSON")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")

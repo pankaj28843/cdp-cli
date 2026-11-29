@@ -428,6 +428,7 @@ accept the same mutually exclusive page-only selector. The selected page is
 resolved before actionability checks or input dispatch, and indexed success or
 bounded actionability failure data includes `target_index`:
 
+    cdp fill <ref> Aarhus --snapshot-ref --target <target-id> --json
     cdp fill 'Search' Aarhus --by label --target-index 2 --json
     cdp type 'Search' Aarhus --by label --target-index 2 --json
     cdp insert-text '[contenteditable=true]' hello --target-index 2 --json

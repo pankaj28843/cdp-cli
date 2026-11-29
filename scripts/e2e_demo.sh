@@ -604,6 +604,17 @@ jq -e '.matched == false and .attempts >= 1 and .diff.expected_index == 0 and (.
 "$binary" eval 'document.querySelector("#locator-image-submit").remove()' --state-dir "$state_dir/cdp-state" --json >/dev/null
 # Explicit ARIA names take precedence over the native label.
 "$binary" eval 'document.body.insertAdjacentHTML("beforeend", String.raw`<div id="locator-label-demo"><label for="locator-named-input">Native demo</label><span id="locator-referenced-label">Referenced demo</span><input id="locator-named-input" aria-label="ARIA demo" aria-labelledby="locator-referenced-label"></div>`)' --state-dir "$state_dir/cdp-state" --json >/dev/null
+fill_snapshot_ref="$("$binary" a11y snapshot --selector '#locator-named-input' --refs --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json \
+  | jq -er '.references["1"]')"
+"$binary" fill "$fill_snapshot_ref" synthetic-fill --snapshot-ref --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .fill.filled and .fill.value == "synthetic-fill"' >/dev/null
+"$binary" eval '(() => { const input = document.querySelector("#locator-named-input"); const replacement = input.cloneNode(); replacement.value = ""; input.replaceWith(replacement); })()' --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json >/dev/null
+if "$binary" fill "$fill_snapshot_ref" stale-fill --snapshot-ref --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json >"$state_dir/stale-fill.json"; then
+  exit 1
+fi
+jq -e '.code == "stale_snapshot_reference"' "$state_dir/stale-fill.json" >/dev/null
+"$binary" form get '#locator-named-input' --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .control.value == ""' >/dev/null
 "$binary" locator find "Referenced demo" --by label --exact --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok and .locator.strict and .locator.matches[0].selector_hint == "input#locator-named-input"' >/dev/null
 "$binary" locator find "Native demo" --by label --exact --state-dir "$state_dir/cdp-state" --json \
@@ -1034,6 +1045,12 @@ if "$binary" form values --target "$collector_target_id" --frame "$nested_frame_
   exit 1
 fi
 jq -e '.ok == false and .data.stage == "frame_owner"' "$state_dir/foreign-frame-form.json" >/dev/null
+frame_fill_ref="$("$binary" a11y snapshot --selector '#owned-fill' --frame "$nested_frame_id" --target "$frame_parent" --refs --state-dir "$frame_state" --json \
+  | jq -er '.references["1"]')"
+"$binary" fill "$frame_fill_ref" nested-snapshot --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .fill.previous == "nested-only" and .fill.value == "nested-snapshot"' >/dev/null
+"$binary" form get '#owned-fill' --target "$frame_parent" --state-dir "$frame_state" --json \
+  | jq -e '.control.value == "untouched"' >/dev/null
 frame_eval 'document.querySelector("#owned-fill").remove(); true' | jq -e '.result.result.value' >/dev/null
 if "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --timeout 3s --state-dir "$frame_state" --json >"$state_dir/frame-locator-timeout.json"; then
   exit 1

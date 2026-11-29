@@ -50,9 +50,9 @@ func (a *app) runFrameClick(ctx context.Context, client browserEventClient, root
 		var node int
 		var err error
 		if snapshotRef {
-			objectID, node, err = resolveSnapshotClick(ctx, session, parentID, frameID, contextID, query)
+			objectID, node, err = resolveSnapshotElement(ctx, session, parentID, frameID, contextID, query)
 			if objectID != "" {
-				defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "cdp-snapshot-click"}, nil)
+				defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
 			}
 		} else {
 			selector, locator, err = resolveActionSelectorInContext(ctx, session, contextID, query, opts, "click")

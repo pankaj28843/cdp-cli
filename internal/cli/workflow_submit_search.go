@@ -215,7 +215,7 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 			var typed *typeResult
 			if inputMode == "fill" {
 				var result fillResult
-				if err := evaluateJSONValue(ctx, session, fillExpression(selector, args[1]), "submit-search fill", &result); err != nil {
+				if err := evaluateJSONValue(ctx, session, fillExpression(selector, args[1], false), "submit-search fill", &result); err != nil {
 					return err
 				}
 				result.Force = force
