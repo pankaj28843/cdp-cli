@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -25,10 +26,13 @@ type traceDocument struct {
 }
 
 type traceEvent struct {
-	Name string         `json:"name"`
-	TS   float64        `json:"ts"`
-	Dur  float64        `json:"dur"`
-	Args map[string]any `json:"args"`
+	Name  string          `json:"name"`
+	Phase string          `json:"ph"`
+	PID   int             `json:"pid"`
+	ID    json.RawMessage `json:"id"`
+	TS    float64         `json:"ts"`
+	Dur   float64         `json:"dur"`
+	Args  map[string]any  `json:"args"`
 }
 
 func startPerformanceTrace(ctx context.Context, client browserEventClient, sessionID string) error {
@@ -135,17 +139,19 @@ func performanceTraceInsights(raw []byte) map[string]any {
 	if err != nil {
 		reason := "trace artifact could not be decoded: " + err.Error()
 		return map[string]any{
-			"lcp":               unavailableInsight(reason),
-			"cls":               unavailableInsight(reason),
-			"long_tasks":        unavailableInsight(reason),
-			"blocking_requests": unavailableInsight(reason),
+			"lcp":                 unavailableInsight(reason),
+			"cls":                 unavailableInsight(reason),
+			"long_tasks":          unavailableInsight(reason),
+			"blocking_requests":   unavailableInsight(reason),
+			"interaction_latency": unavailableInsight(reason),
 		}
 	}
 	return map[string]any{
-		"lcp":               traceLCPInsight(events),
-		"cls":               traceCLSInsight(events),
-		"long_tasks":        traceLongTaskInsight(events),
-		"blocking_requests": traceBlockingRequestInsight(events),
+		"lcp":                 traceLCPInsight(events),
+		"cls":                 traceCLSInsight(events),
+		"long_tasks":          traceLongTaskInsight(events),
+		"blocking_requests":   traceBlockingRequestInsight(events),
+		"interaction_latency": traceInteractionLatencyInsight(events),
 	}
 }
 
@@ -267,6 +273,43 @@ func traceBlockingRequestInsight(events []traceEvent) map[string]any {
 		}
 	}
 	return map[string]any{"available": true, "source": "trace", "definition": "request duration at least threshold_ms", "threshold_ms": thresholdMS, "count": count, "longest_ms": longest, "paired_request_count": len(durations), "scope": "captured-trace-window"}
+}
+
+func traceInteractionLatencyInsight(events []traceEvent) map[string]any {
+	var timing []traceEvent
+	for _, event := range events {
+		if event.Name == "EventTiming" && len(event.ID) > 0 && string(event.ID) != "null" {
+			timing = append(timing, event)
+		}
+	}
+	sort.SliceStable(timing, func(i, j int) bool { return timing[i].TS < timing[j].TS })
+	type timingKey struct {
+		pid int
+		id  string
+	}
+	starts := make(map[timingKey][]traceEvent)
+	var longest float64
+	for _, event := range timing {
+		key := timingKey{event.PID, string(event.ID)}
+		switch event.Phase {
+		case "b":
+			starts[key] = append(starts[key], event)
+		case "e":
+			pending := starts[key]
+			if len(pending) == 0 {
+				continue
+			}
+			begin := pending[len(pending)-1]
+			starts[key] = pending[:len(pending)-1]
+			if id, _ := firstFloat(nestedMap(begin.Args, "data"), "interactionId"); id > 0 {
+				longest = max(longest, event.TS-begin.TS)
+			}
+		}
+	}
+	if longest == 0 {
+		return unavailableInsight("no completed interaction EventTiming pairs in the trace")
+	}
+	return map[string]any{"available": true, "source": "trace", "scope": "captured-trace-window", "max_ms": longest / 1000}
 }
 
 func unavailableInsight(reason string) map[string]any {

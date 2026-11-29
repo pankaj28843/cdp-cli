@@ -21,7 +21,7 @@ func (a *app) newWorkflowPerfCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "perf [url]",
 		Short:   "Collect post-load performance metrics",
-		Long:    "Collect post-load performance metrics. URL-only runs own one disposable page and report bounded exact-target cleanup; --target-index runs retain the caller-owned page.",
+		Long:    "Collect post-load performance metrics and trace insights, including the maximum captured interaction latency when available. URL-only runs own one disposable page and report bounded exact-target cleanup; --target-index runs retain the caller-owned page.",
 		Example: "  cdp workflow perf https://example.test --dry-run --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
@@ -130,10 +130,11 @@ func (a *app) newWorkflowPerfCommand() *cobra.Command {
 			}
 
 			trace := performanceTraceResult{Insights: map[string]any{
-				"lcp":               unavailableInsight("trace capture did not start"),
-				"cls":               unavailableInsight("trace capture did not start"),
-				"long_tasks":        unavailableInsight("trace capture did not start"),
-				"blocking_requests": unavailableInsight("trace capture did not start"),
+				"lcp":                 unavailableInsight("trace capture did not start"),
+				"cls":                 unavailableInsight("trace capture did not start"),
+				"long_tasks":          unavailableInsight("trace capture did not start"),
+				"blocking_requests":   unavailableInsight("trace capture did not start"),
+				"interaction_latency": unavailableInsight("trace capture did not start"),
 			}}
 			if traceStarted {
 				trace, err = finishPerformanceTrace(ctx, client, session.SessionID, tracePath, traceRedact, traceMaxBytes)

@@ -2796,7 +2796,7 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "target_index", Type: "integer", Required: false, Description: "The 1-based page target index used for existing-page selection when --target-index was supplied; workers do not consume indexes."},
 				{Name: "cleanup", Type: "workflow_page_cleanup", Required: true, Description: "Metadata-only exact-target cleanup for URL-created pages; closed is reported only after target_gone, while caller-owned indexed pages report skipped=true and reason=caller_owned."},
 				{Name: "performance", Type: "performance_metrics", Required: true, Description: "Performance.getMetrics output after Performance.enable."},
-				{Name: "insights", Type: "performance_insights", Required: true, Description: "LCP, CLS, long-task, and blocking-request summaries; unavailable metrics include reasons rather than invented values."},
+				{Name: "insights", Type: "performance_insights", Required: true, Description: "LCP, CLS, long-task, blocking-request, and interaction-latency summaries. interaction_latency.max_ms covers completed EventTiming interactions within the trace window. Unavailable metrics include reasons."},
 				{Name: "trace", Type: "performance_trace_summary", Required: true, Description: "Tracing ReturnAsStream, bounded IO.read, mandatory IO.close, max-byte, and artifact-safety metadata."},
 				{Name: "artifact", Type: "artifact", Required: false, Description: "Optional bounded streamed JSON performance trace artifact when --trace is used."},
 				{Name: "artifacts", Type: "array<artifact>", Required: false, Description: "Artifact list for agent workflows."},
