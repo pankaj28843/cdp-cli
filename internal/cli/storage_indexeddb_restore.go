@@ -15,7 +15,7 @@ func (a *app) newStorageIndexedDBRestoreCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "restore",
 		Short:   "Preview or restore an IndexedDB dump or Playwright database",
-		Long:    "Restore a JSON-lossless IndexedDB dump into the named database and store on a matching origin. Apply merges records in one transaction. Replace clears the store in the same transaction and requires a complete dump.",
+		Long:    "Restore a lossless JSON or structured IndexedDB dump into the named database and store on a matching origin. Apply merges records in one transaction. Replace clears the store in the same transaction and requires a complete dump.",
 		Example: "  cdp storage indexeddb restore --target PAGE_ID --from records.local.json --apply --json\n  cdp storage indexeddb restore --target PAGE_ID --from state.local.json --playwright-database app --apply --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -134,10 +134,10 @@ func decodeIndexedDBRestore(data []byte, replace bool) (indexedDBOperationResult
 			return dump, fmt.Errorf("IndexedDB dump origin differs from its snapshot origin")
 		}
 	}
-	if !file.OK || dump.Operation != "dump" || dump.JSONLossless == nil || !*dump.JSONLossless ||
+	if !file.OK || dump.Operation != "dump" || !dump.lossless() ||
 		dump.Database == "" || dump.Store == "" || dump.Count != len(dump.Records) ||
 		(!strings.HasPrefix(dump.Origin, "https://") && !strings.HasPrefix(dump.Origin, "http://")) {
-		return dump, fmt.Errorf("Capture a fresh dump from an HTTP or HTTPS page with both keys and values. Check that storage.json_lossless is true before retrying.")
+		return dump, fmt.Errorf("Capture a fresh dump from an HTTP or HTTPS page with both keys and values. Check that json_lossless or structured_lossless is true. Use --structured to capture supported non-JSON values.")
 	}
 	if replace && !dump.complete() {
 		return dump, fmt.Errorf("capture a complete artifact with cdp storage indexeddb dump using a larger --limit and no --cursor or --offset, then retry --replace")
@@ -159,9 +159,15 @@ func indexedDBRestoreExpression(dump indexedDBOperationResult, apply, replace bo
 	if err != nil {
 		return "", err
 	}
+	codec, decode := "", "item => item"
+	if dump.Encoding == indexedDBStructuredEncoding {
+		codec, decode = playwrightIndexedDBTypes+playwrightIndexedDBDecode, "decodePlaywrightValue"
+	}
 	return fmt.Sprintf(`(async () => {
   if (location.origin !== %s) return {failure: "origin"};
   %s
+  %s
+  const decode = %s;
   const storeName = %s;
   const apply = %t;
   const replace = %t;
@@ -184,7 +190,9 @@ func indexedDBRestoreExpression(dump indexedDBOperationResult, apply, replace bo
     try {
       if (apply) {
         if (replace) store.clear();
-        for (const {key, value} of (JSON.parse(%s) || [])) {
+        for (const row of (JSON.parse(%s) || [])) {
+          const key = decode(row.key);
+          const value = decode(row.value);
           const request = store.keyPath === null ? store.put(value, key) : store.put(value);
           request.onsuccess = () => {
             try {
@@ -203,6 +211,6 @@ func indexedDBRestoreExpression(dump indexedDBOperationResult, apply, replace bo
   } finally {
     db.close();
   }
-})()`, jsStringLiteral(dump.Origin), storageBucketBinding(dump.Bucket, "indexedDB", "{failure: reason}")+indexedDBOperationHelpers(), jsStringLiteral(dump.Store), apply, replace,
+})()`, jsStringLiteral(dump.Origin), storageBucketBinding(dump.Bucket, "indexedDB", "{failure: reason}")+indexedDBOperationHelpers(), codec, decode, jsStringLiteral(dump.Store), apply, replace,
 		jsStringLiteral(dump.Database), jsStringLiteral(string(input))), nil
 }

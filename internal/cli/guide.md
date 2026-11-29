@@ -129,6 +129,12 @@ with `--indexeddb-database` and `--indexeddb-store` to capture a named bucket
 store in a native snapshot. Restore uses the bucket recorded in the dump and
 requires that the bucket, database, and store exist.
 
+Use `storage indexeddb dump --structured` or `storage snapshot
+--indexeddb-structured` for supported structured values such as dates, BigInt,
+binary data, maps, sets, and cyclic objects. Check `structured_lossless` before
+restoring. The dump omits fields it cannot encode, such as Blob values, and
+restore rejects incomplete encodings.
+
 The existing-page workflows use that same page-only selector:
 
     cdp workflow action-capture --target-index 2 --action press:Enter --selector 'input[name=q]' --json

@@ -1634,7 +1634,8 @@ write_non_json='new Promise((resolve, reject) => {
     tx.onerror = () => { db.close(); reject(tx.error); };
     const store = tx.objectStore("settings");
     store.put(new Map([["key", "value"]]), "non-json");
-    store.put({large: 1n}, "bigint");
+    store.put({large: 1n, bytes: new Uint8Array([0, 255])}, "bigint");
+    store.put("date-key", new Date(1234));
     const cyclic = {};
     cyclic.self = cyclic;
     store.put(cyclic, "cyclic");
@@ -1644,6 +1645,22 @@ write_non_json='new Promise((resolve, reject) => {
   | jq -e '.ok and .result.value == true' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok and .storage.json_lossless == false and ([.storage.records[] | select(has("value") | not) | .key] == ["bigint", "cyclic", "non-json"]) and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
+structured_scope=(--target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json)
+structured_dump=(storage indexeddb dump cdp-demo-db settings --structured "${structured_scope[@]}")
+"$binary" "${structured_dump[@]}" | jq -e '.storage.encoding == "structured-v1" and .storage.structured_lossless and (.storage.json_lossless | not)' >/dev/null
+"$binary" storage snapshot --indexeddb-database cdp-demo-db --indexeddb-store settings --indexeddb-structured --out "$state_dir/structured.local.json" "${structured_scope[@]}" | jq -e '.snapshot.indexeddb_dump.structured_lossless' >/dev/null
+"$binary" storage indexeddb clear cdp-demo-db settings "${structured_scope[@]}" >/dev/null
+structured_restore=(storage import --only indexeddb --from "$state_dir/structured.local.json" --replace "${structured_scope[@]}")
+"$binary" "${structured_restore[@]}" | jq -e '.dry_run and .indexeddb.applied == 0' >/dev/null
+"$binary" "${structured_dump[@]}" | jq -e '.storage.count == 0' >/dev/null
+"$binary" "${structured_restore[@]}" --apply | jq -e '.indexeddb.applied > 0' >/dev/null
+"$binary" "${structured_dump[@]}" | jq -e --slurpfile original "$state_dir/structured.local.json" '.storage.structured_lossless and .storage.records == $original[0].snapshot.indexeddb_dump.records' >/dev/null
+jq '.snapshot.indexeddb_dump.records[-1].value = {"unknown":true}' "$state_dir/structured.local.json" >"$state_dir/structured-invalid.local.json"
+if "$binary" "${structured_restore[@]}" --from "$state_dir/structured-invalid.local.json" --apply >"$state_dir/structured-invalid.json"; then
+  exit 1
+fi
+jq -e '.code == "indexeddb_restore_aborted" and .data.indexeddb.applied == 0' "$state_dir/structured-invalid.json" >/dev/null
+"$binary" "${structured_dump[@]}" | jq -e --slurpfile original "$state_dir/structured.local.json" '.storage.records == $original[0].snapshot.indexeddb_dump.records' >/dev/null
 "$binary" storage indexeddb delete cdp-demo-db settings agent --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok == true and .storage.deleted == true' >/dev/null
 "$binary" storage indexeddb clear cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \

@@ -842,6 +842,10 @@ fi
 jq -e '.code == "invalid_storage_snapshot" and (.remediation_commands | length > 0)' "$state_dir/cookie-restore.json" >/dev/null
 "$binary" schema storage-diff --json \
   | jq -e '.ok == true and ([.schema.fields[] | select(.name == "target_index")] | length == 0)' >/dev/null
+if "$binary" storage snapshot --indexeddb-structured --json >"$state_dir/indexeddb-structured-usage.json"; then
+  exit 1
+fi
+jq -e '.code == "usage" and (.message | contains("--indexeddb-database"))' "$state_dir/indexeddb-structured-usage.json" >/dev/null
 jq -n '{snapshot:{origin:"https://example.test",indexeddb_dump:{origin:"https://example.test",operation:"dump",database:"app",store:"settings",json_lossless:true,count:2,records:[{key:"changed",value:null},{key:"removed",value:1}]}}}' >"$state_dir/idb-before.json"
 jq '.snapshot.indexeddb_dump.records = [{key:"changed",value:false},{key:"added",value:2}]' "$state_dir/idb-before.json" >"$state_dir/idb-after.json"
 "$binary" storage diff --left "$state_dir/idb-before.json" --right "$state_dir/idb-after.json" --json \

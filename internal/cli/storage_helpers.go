@@ -60,35 +60,50 @@ type webStorageOperationResult struct {
 }
 
 type indexedDBOperationResult struct {
-	Bucket       string                 `json:"bucket,omitempty"`
-	URL          string                 `json:"url,omitempty"`
-	Origin       string                 `json:"origin,omitempty"`
-	Operation    string                 `json:"operation"`
-	Available    bool                   `json:"available"`
-	Found        bool                   `json:"found,omitempty"`
-	Database     string                 `json:"database,omitempty"`
-	Store        string                 `json:"store,omitempty"`
-	Key          any                    `json:"key,omitempty"`
-	Value        any                    `json:"value,omitempty"`
-	Previous     any                    `json:"previous,omitempty"`
-	KeySource    string                 `json:"key_source,omitempty"`
-	ValueSource  string                 `json:"value_source,omitempty"`
-	Created      bool                   `json:"created,omitempty"`
-	Updated      bool                   `json:"updated,omitempty"`
-	Deleted      bool                   `json:"deleted,omitempty"`
-	Cleared      int                    `json:"cleared,omitempty"`
-	Count        int                    `json:"count"`
-	Limit        int                    `json:"limit,omitempty"`
-	Offset       int                    `json:"offset,omitempty"`
-	PageSize     int                    `json:"page_size,omitempty"`
-	Cursor       string                 `json:"cursor,omitempty"`
-	NextCursor   string                 `json:"next_cursor,omitempty"`
-	JSONLossless *bool                  `json:"json_lossless,omitempty"`
-	HasMore      bool                   `json:"has_more,omitempty"`
-	Direction    string                 `json:"direction,omitempty"`
-	Records      []indexedDBRecord      `json:"records,omitempty"`
-	Databases    []indexedDBDatabase    `json:"databases,omitempty"`
-	Stores       []indexedDBObjectStore `json:"stores,omitempty"`
+	Bucket             string                 `json:"bucket,omitempty"`
+	URL                string                 `json:"url,omitempty"`
+	Origin             string                 `json:"origin,omitempty"`
+	Operation          string                 `json:"operation"`
+	Available          bool                   `json:"available"`
+	Found              bool                   `json:"found,omitempty"`
+	Database           string                 `json:"database,omitempty"`
+	Store              string                 `json:"store,omitempty"`
+	Key                any                    `json:"key,omitempty"`
+	Value              any                    `json:"value,omitempty"`
+	Previous           any                    `json:"previous,omitempty"`
+	KeySource          string                 `json:"key_source,omitempty"`
+	ValueSource        string                 `json:"value_source,omitempty"`
+	Created            bool                   `json:"created,omitempty"`
+	Updated            bool                   `json:"updated,omitempty"`
+	Deleted            bool                   `json:"deleted,omitempty"`
+	Cleared            int                    `json:"cleared,omitempty"`
+	Count              int                    `json:"count"`
+	Limit              int                    `json:"limit,omitempty"`
+	Offset             int                    `json:"offset,omitempty"`
+	PageSize           int                    `json:"page_size,omitempty"`
+	Cursor             string                 `json:"cursor,omitempty"`
+	NextCursor         string                 `json:"next_cursor,omitempty"`
+	Encoding           string                 `json:"encoding,omitempty"`
+	StructuredLossless *bool                  `json:"structured_lossless,omitempty"`
+	JSONLossless       *bool                  `json:"json_lossless,omitempty"`
+	HasMore            bool                   `json:"has_more,omitempty"`
+	Direction          string                 `json:"direction,omitempty"`
+	Records            []indexedDBRecord      `json:"records,omitempty"`
+	Databases          []indexedDBDatabase    `json:"databases,omitempty"`
+	Stores             []indexedDBObjectStore `json:"stores,omitempty"`
+}
+
+const indexedDBStructuredEncoding = "structured-v1"
+
+func (dump indexedDBOperationResult) lossless() bool {
+	switch dump.Encoding {
+	case "":
+		return dump.JSONLossless != nil && *dump.JSONLossless
+	case indexedDBStructuredEncoding:
+		return dump.StructuredLossless != nil && *dump.StructuredLossless
+	default:
+		return false
+	}
 }
 
 func (dump indexedDBOperationResult) complete() bool {
@@ -698,6 +713,7 @@ type indexedDBDumpOptions struct {
 	Direction  string
 	KeysOnly   bool
 	ValuesOnly bool
+	Structured bool
 }
 
 const indexedDBJSONLossless = `  // JSON cannot preserve structured-clone types, sparse arrays, or shared references.
@@ -723,6 +739,10 @@ const indexedDBJSONLossless = `  // JSON cannot preserve structured-clone types,
   };`
 
 func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) string {
+	encoding, codec := "", ""
+	if opts.Structured {
+		encoding, codec = indexedDBStructuredEncoding, playwrightIndexedDBTypes+playwrightIndexedDBEncode
+	}
 	return fmt.Sprintf(`(async () => {
   "__cdp_cli_indexeddb_dump__";
   %s
@@ -735,6 +755,8 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
   const direction = %s;
   const keysOnly = %t;
   const valuesOnly = %t;
+  const encoding = %s;
+  %s
   %s
   const encodeKey = (key) => {
     if (key instanceof Date) return {date: key.getTime()};
@@ -778,7 +800,20 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
     let skipped = 0;
     let lastKey = null;
     let hasMore = false;
-    let jsonLossless = !keysOnly && !valuesOnly;
+    let lossless = !keysOnly && !valuesOnly;
+    const capture = (row, field, value) => {
+      if (encoding) {
+        try {
+          row[field] = encode(value);
+        } catch {
+          lossless = false;
+        }
+      } else if (isJSONLossless(value)) {
+        row[field] = value;
+      } else {
+        lossless = false;
+      }
+    };
     await new Promise((resolve, reject) => {
       request.onerror = () => reject(request.error || new Error("IndexedDB cursor failed"));
       request.onsuccess = (event) => {
@@ -798,14 +833,8 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
           return;
         }
         const row = {};
-        if (!valuesOnly) {
-          if (isJSONLossless(cursor.key)) row.key = cursor.key;
-          else jsonLossless = false;
-        }
-        if (!keysOnly) {
-          if (isJSONLossless(cursor.value)) row.value = cursor.value;
-          else jsonLossless = false;
-        }
+        if (!valuesOnly) capture(row, "key", cursor.key);
+        if (!keysOnly) capture(row, "value", cursor.value);
         records.push(row);
         lastKey = cursor.key;
         cursor.continue();
@@ -827,14 +856,15 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
       cursor: cursorToken,
       next_cursor: hasMore && lastKey !== null ? encodeCursor(lastKey) : "",
       has_more: hasMore,
-      json_lossless: jsonLossless,
+      json_lossless: !encoding && lossless,
+      ...(encoding ? {encoding, structured_lossless: lossless} : {}),
       direction,
       records
     };
   } finally {
     db.close();
   }
-})()`, indexedDBOperationHelpers(), jsStringLiteral(database), jsStringLiteral(store), opts.Limit, opts.Offset, opts.PageSize, jsStringLiteral(opts.Cursor), jsStringLiteral(opts.Direction), opts.KeysOnly, opts.ValuesOnly, indexedDBJSONLossless)
+})()`, indexedDBOperationHelpers(), jsStringLiteral(database), jsStringLiteral(store), opts.Limit, opts.Offset, opts.PageSize, jsStringLiteral(opts.Cursor), jsStringLiteral(opts.Direction), opts.KeysOnly, opts.ValuesOnly, jsStringLiteral(encoding), indexedDBJSONLossless, codec)
 }
 
 func indexedDBClearExpression(database, store string) string {
@@ -1391,13 +1421,15 @@ func diffStorageSnapshots(left, right storageSnapshot) storageDiffReport {
 		case left.Dump == nil || right.Dump == nil || left.Origin != right.Origin ||
 			left.Dump.Database != right.Dump.Database || left.Dump.Store != right.Dump.Store || left.Dump.Bucket != right.Dump.Bucket:
 			report.IndexedDBRecordsSkipped = "Capture both snapshots on the same origin with matching --indexeddb-database, --indexeddb-store, and --indexeddb-bucket."
+		case left.Dump.Encoding != right.Dump.Encoding:
+			report.IndexedDBRecordsSkipped = "Capture both snapshots using the same IndexedDB encoding. Pass --indexeddb-structured to both or omit it from both."
 		case !left.Dump.complete() || !right.Dump.complete():
 			report.IndexedDBRecordsSkipped = "Recapture partial snapshots with a larger --indexeddb-limit before comparing records."
 		default:
 			before := indexedDBRecordValues(left)
 			after := indexedDBRecordValues(right)
 			if before == nil || after == nil {
-				report.IndexedDBRecordsSkipped = "Capture valid snapshots with storage snapshot and check that snapshot.indexeddb_dump.json_lossless is true in both."
+				report.IndexedDBRecordsSkipped = "Capture valid snapshots with storage snapshot and check that json_lossless or structured_lossless is true in both dumps."
 				break
 			}
 			records := diffStringMaps(before, after)
@@ -1432,7 +1464,7 @@ func diffStorageSnapshots(left, right storageSnapshot) storageDiffReport {
 func indexedDBRecordValues(snapshot storageSnapshot) map[string]string {
 	dump := snapshot.Dump
 	if dump.Operation != "dump" || dump.Origin == "" || dump.Origin != snapshot.Origin ||
-		dump.Database == "" || dump.Store == "" || dump.JSONLossless == nil || !*dump.JSONLossless ||
+		dump.Database == "" || dump.Store == "" || !dump.lossless() ||
 		dump.Count != len(dump.Records) {
 		return nil
 	}

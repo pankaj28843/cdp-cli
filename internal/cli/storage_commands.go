@@ -219,6 +219,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	var include string
 	var outPath string
 	var redact, format string
+	var indexedDBStructured bool
 	var database, store, cacheName, cacheBucket, indexedDBBucket string
 	var indexedDBLimit, cacheBytes int
 	var opfs, allDatabases, webAuthn bool
@@ -257,7 +258,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				if !cmd.Flags().Changed("redact") || redact != "none" || strings.TrimSpace(outPath) == "" || (strings.TrimSpace(targetID) == "" && contextID == "") {
 					return commandError("usage", "usage", "Playwright export requires --target or --browser-context, --redact none, and --out for the private state file.", ExitUsage, []string{"cdp storage export --help"})
 				}
-				if cmd.Flags().Changed("include") || cmd.Flags().Changed("indexeddb-bucket") || store != "" || cacheName != "" || cmd.Flags().Changed("cache-bucket") || cmd.Flags().Changed("cache-max-bytes") {
+				if cmd.Flags().Changed("include") || cmd.Flags().Changed("indexeddb-bucket") || indexedDBStructured || store != "" || cacheName != "" || cmd.Flags().Changed("cache-bucket") || cmd.Flags().Changed("cache-max-bytes") {
 					return commandError("usage", "usage", "Playwright export accepts --indexeddb-database for a complete database. Omit --include, --indexeddb-store, and cache options.", ExitUsage, []string{"cdp storage export --help"})
 				}
 				includeSet = map[string]bool{"localStorage": true, "cookies": true}
@@ -269,6 +270,9 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 			}
 			if cmd.Flags().Changed("indexeddb-bucket") && (database == "" || indexedDBBucket == "") {
 				return commandError("usage", "usage", "Pass a non-empty --indexeddb-bucket with --indexeddb-database and --indexeddb-store.", ExitUsage, []string{"cdp storage snapshot --help"})
+			}
+			if indexedDBStructured && database == "" {
+				return commandError("usage", "usage", "--indexeddb-structured requires --indexeddb-database and --indexeddb-store.", ExitUsage, []string{"cdp storage snapshot --help"})
 			}
 			if indexedDBLimit < 1 || (cmd.Flags().Changed("indexeddb-limit") && database == "" && !allDatabases) {
 				return commandError("usage", "usage", "--indexeddb-limit must be positive and requires an IndexedDB capture.", ExitUsage, []string{"cdp storage snapshot --help"})
@@ -306,7 +310,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				return err
 			}
 			if database != "" && format == "cdp" {
-				dump, err := runIndexedDBOperation(ctx, session, indexedDBBucket, indexedDBDumpExpression(database, store, indexedDBDumpOptions{Limit: indexedDBLimit, Direction: "next"}))
+				dump, err := runIndexedDBOperation(ctx, session, indexedDBBucket, indexedDBDumpExpression(database, store, indexedDBDumpOptions{Limit: indexedDBLimit, Direction: "next", Structured: indexedDBStructured}))
 				if err != nil {
 					return err
 				}
@@ -401,6 +405,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&database, "indexeddb-database", "", "capture records from this IndexedDB database")
 	cmd.Flags().StringVar(&store, "indexeddb-store", "", "capture records from this IndexedDB store")
 	cmd.Flags().StringVar(&indexedDBBucket, "indexeddb-bucket", "", "capture records from this existing named storage bucket")
+	cmd.Flags().BoolVar(&indexedDBStructured, "indexeddb-structured", false, "encode supported IndexedDB structured types for native restore")
 	cmd.Flags().IntVar(&indexedDBLimit, "indexeddb-limit", 500, "maximum IndexedDB records to capture")
 	cmd.Flags().StringVar(&cacheName, "cache-name", "", "capture up to 500 restorable requests and responses from this cache")
 	cmd.Flags().StringVar(&cacheBucket, "cache-bucket", "", "capture the cache from this existing named storage bucket")
@@ -764,13 +769,14 @@ func (a *app) newStorageIndexedDBDumpCommand() *cobra.Command {
 	var cursor string
 	var direction string
 	var keysOnly bool
-	var valuesOnly bool
+	var valuesOnly, structured bool
 	var outPath string
 	cmd := &cobra.Command{
-		Use:   "dump <database> <store>",
-		Short: "Dump a bounded range of IndexedDB records",
-		Long:  "Dump a bounded range of IndexedDB records. json_lossless reports whether the returned page includes both keys and values and JSON preserves their types and structure.",
-		Args:  cobra.ExactArgs(2),
+		Use:     "dump <database> <store>",
+		Short:   "Dump a bounded range of IndexedDB records",
+		Long:    "Dump a bounded range of IndexedDB records. json_lossless reports whether the returned page includes both keys and values and JSON preserves their types and structure.",
+		Example: "  cdp storage indexeddb dump app records --structured --out records.local.json --json",
+		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			direction = strings.ToLower(strings.TrimSpace(direction))
 			if direction == "" {
@@ -806,6 +812,7 @@ func (a *app) newStorageIndexedDBDumpCommand() *cobra.Command {
 				Direction:  direction,
 				KeysOnly:   keysOnly,
 				ValuesOnly: valuesOnly,
+				Structured: structured,
 			}))
 			if err != nil {
 				return err
@@ -836,6 +843,7 @@ func (a *app) newStorageIndexedDBDumpCommand() *cobra.Command {
 	cmd.Flags().StringVar(&cursor, "cursor", "", "opaque cursor returned by a previous dump page")
 	cmd.Flags().StringVar(&direction, "direction", "next", "cursor direction: next, nextunique, prev, or prevunique")
 	cmd.Flags().BoolVar(&keysOnly, "keys-only", false, "include keys without values")
+	cmd.Flags().BoolVar(&structured, "structured", false, "encode supported IndexedDB structured types for native restore")
 	cmd.Flags().BoolVar(&valuesOnly, "values-only", false, "include values without keys")
 	cmd.Flags().StringVar(&outPath, "out", "", "optional path for the JSON IndexedDB dump artifact")
 	return cmd
