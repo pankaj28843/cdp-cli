@@ -323,7 +323,7 @@ func (a *app) newWorkflowSubmitSearchCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-				} else if err := evaluateJSONValue(ctx, session, pressExpression(submitKey, selector), "submit-search press", &result); err != nil {
+				} else if err := evaluateJSONValue(ctx, session, pressExpression(submitKey, selector, false), "submit-search press", &result); err != nil {
 					return err
 				}
 				if result.Error != nil {

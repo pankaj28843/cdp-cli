@@ -2086,7 +2086,7 @@ func (a *app) newPressCommand() *cobra.Command {
 	var titleContains string
 	var selector string
 	var locatorOpts locatorActionOptions
-	var trial bool
+	var trial, snapshotRef bool
 	var waitText string
 	var waitSelector string
 	var waitURL string
@@ -2094,9 +2094,9 @@ func (a *app) newPressCommand() *cobra.Command {
 	var poll time.Duration
 	cmd := &cobra.Command{
 		Use:     "press <key> [selector-or-locator]",
-		Short:   "Press a key on the focused element or a resolved selector/locator",
-		Long:    "Press a key on the focused element or a resolved selector/locator. Arrow keys, Home, End, PageUp, PageDown, and Escape use browser input and support Alt, Control (Ctrl), Meta, and Shift.",
-		Example: "cdp press Control+Shift+End --selector '#editor' --json\n  cdp press Enter '#control' --target <page-id> --frame <frame-id> --json",
+		Short:   "Press a key on the focused element or a resolved selector, locator, or snapshot reference",
+		Long:    "Press a key on the focused element or a resolved selector, locator, or snapshot reference. Arrow keys, Home, End, PageUp, PageDown, and Escape use browser input and support Alt, Control (Ctrl), Meta, and Shift.",
+		Example: "cdp press Control+Shift+End --selector '#editor' --json\n  cdp press Enter '#control' --target <page-id> --frame <frame-id> --json\n  cdp press Enter <ref> --snapshot-ref --target <target-id> --json",
 		Args:    cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nativeKey, virtualKey, modifiers, err := parseNavigationKey(args[0])
@@ -2109,6 +2109,14 @@ func (a *app) newPressCommand() *cobra.Command {
 			}
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
+			}
+			if snapshotRef {
+				if err := validateSnapshotReferenceOptions(cmd, targetID, false); err != nil {
+					return err
+				}
+				if cmd.Flags().Changed("selector") || len(args) != 2 || strings.TrimSpace(args[1]) == "" {
+					return commandError("invalid_snapshot_reference_options", "usage", "Pass the snapshot reference positionally after the key.", ExitUsage, []string{"cdp press --help"})
+				}
 			}
 			if selector != "" && len(args) == 2 {
 				return commandError("conflicting_selector", "usage", "use either positional selector-or-locator or --selector, not both", ExitUsage, []string{"cdp press Enter 'Search' --by label --json", "cdp press Enter --selector 'input[name=\"q\"]' --json"})
@@ -2163,13 +2171,18 @@ func (a *app) newPressCommand() *cobra.Command {
 			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
 				resolvedSelector := query
 				var locator *locatorFindResult
+				var objectID string
+				if snapshotRef {
+					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
+				}
 				if query != "" {
-					resolvedSelector, locator, err = resolveActionSelectorInContext(ctx, session, contextID, query, locatorOpts, "press")
+					resolvedSelector, locator, objectID, err = resolveInputElement(ctx, session, contextID, target.TargetID, frameID, query, locatorOpts, "press", snapshotRef)
 					if err != nil {
 						return err
 					}
 				}
 
+				evaluate := inputElementEvaluator(ctx, session, contextID, objectID, frameID != "")
 				report := map[string]any{"target": pageRow(target)}
 				if locator != nil {
 					report["locator"] = locator
@@ -2179,8 +2192,8 @@ func (a *app) newPressCommand() *cobra.Command {
 				}
 				addInputTargetIndexEvidence(report, targetIndex)
 				if resolvedSelector != "" {
-					checks, err := evaluateActionabilityInContext(ctx, session, contextID, resolvedSelector, "press", "")
-					if err != nil {
+					var checks actionabilityResult
+					if err := evaluate(actionabilityExpressionForElement(resolvedSelector, "press", "", snapshotRef), "actionability", &checks); err != nil {
 						return err
 					}
 					prepareActionability(&checks, "press", trial, false)
@@ -2215,7 +2228,19 @@ func (a *app) newPressCommand() *cobra.Command {
 					var err error
 					dispatchSelector := resolvedSelector
 					var focus browserflow.KeyFocus
-					if frameID != "" {
+					if snapshotRef {
+						expression := `(() => {
+							this.focus();
+							return {focused: this.isConnected && !this.matches("iframe, frame, object, embed") && ` + snapshotElementFocusedJS + `, url: location.href, title: document.title};
+						})()`
+						if err := evaluate(expression, "focus snapshot element", &focus); err != nil {
+							return err
+						}
+						if !focus.Focused {
+							return commandErrorWithData("input_target_not_focused", "check_failed", "The snapshot element did not retain focus before key dispatch.", ExitCheckFailed, nil, report)
+						}
+						dispatchSelector = ""
+					} else if frameID != "" {
 						focus, err = browserflow.FocusKeyTarget(ctx, session, contextID, resolvedSelector)
 						if err != nil {
 							return commandErrorWithData("input_target_not_focused", "check_failed", err.Error(), ExitCheckFailed, nil, report)
@@ -2227,11 +2252,11 @@ func (a *app) newPressCommand() *cobra.Command {
 						return err
 					}
 					result.Selector = resolvedSelector
-					if frameID != "" {
+					if frameID != "" || snapshotRef {
 						result.URL, result.Title = focus.URL, focus.Title
 					}
 				} else {
-					if err := evaluateJSONValueInContext(ctx, session, contextID, pressExpression(args[0], resolvedSelector), "press", &result); err != nil {
+					if err := evaluate(pressExpression(args[0], resolvedSelector, snapshotRef), "press", &result); err != nil {
 						return err
 					}
 					if result.Error != nil {
@@ -2310,6 +2335,7 @@ func (a *app) newPressCommand() *cobra.Command {
 	addInputTargetIndexFlag(cmd)
 	cmd.Flags().StringVar(&selector, "selector", "", "optional selector to focus before pressing the key")
 	addLocatorActionFlags(cmd, &locatorOpts)
+	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs")
 	cmd.Flags().BoolVar(&trial, "trial", false, "resolve selector/locator and report press target evidence without dispatching keyboard events")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
 	cmd.Flags().StringVar(&waitSelector, "wait-selector", "", "verify by waiting until this CSS selector matches")

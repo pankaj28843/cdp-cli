@@ -1063,6 +1063,19 @@ frame_fill_ref="$("$binary" a11y snapshot --selector '#owned-fill' --frame "$nes
 frame_eval 'document.querySelector("#owned-fill").setSelectionRange(0, 99); true' | jq -e '.result.result.value' >/dev/null
 "$binary" type "$frame_fill_ref" native-snapshot --strategy insert-text --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .type.strategy == "insert-text" and .type.value == "native-snapshot"' >/dev/null
+frame_eval '(() => { const field = document.querySelector("#owned-fill"); field.onkeydown = event => field.dataset.keyEvidence = event.key + ":" + event.isTrusted; return true; })()' | jq -e '.result.result.value' >/dev/null
+for key in ArrowLeft x; do
+  "$binary" press "$key" "$frame_fill_ref" --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json \
+    | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .press.dispatched' >/dev/null
+  expected="x:false"
+  if [[ "$key" == ArrowLeft ]]; then expected="ArrowLeft:true"; fi
+  frame_eval "document.querySelector('#owned-fill').dataset.keyEvidence" | jq -e --arg expected "$expected" '.result.result.value == $expected' >/dev/null
+done
+frame_eval '(() => { const field = document.querySelector("#owned-fill"); const other = document.createElement("input"); document.body.append(other); other.focus(); field.onfocus = () => other.focus(); return true; })()' | jq -e '.result.result.value' >/dev/null
+if "$binary" press ArrowLeft "$frame_fill_ref" --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json >"$state_dir/focus-lost-press.json"; then
+  exit 1
+fi
+jq -e '.code == "input_target_not_focused"' "$state_dir/focus-lost-press.json" >/dev/null
 frame_eval 'document.querySelector("#owned-fill").remove(); true' | jq -e '.result.result.value' >/dev/null
 if "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --timeout 3s --state-dir "$frame_state" --json >"$state_dir/frame-locator-timeout.json"; then
   exit 1

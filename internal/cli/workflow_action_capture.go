@@ -444,7 +444,7 @@ func performActionCaptureAction(ctx context.Context, session *cdp.PageSession, a
 		report["result"], evalErr = result, result.Error
 	case "press":
 		var result pressResult
-		if err := evaluateJSONValue(ctx, session, pressExpression(action.Key, action.Selector), "action-capture press", &result); err != nil {
+		if err := evaluateJSONValue(ctx, session, pressExpression(action.Key, action.Selector, false), "action-capture press", &result); err != nil {
 			return report, err
 		}
 		report["key"] = action.Key

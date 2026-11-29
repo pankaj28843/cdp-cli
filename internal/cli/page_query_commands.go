@@ -2550,7 +2550,7 @@ func insertedTextResultExpression(selector, text, previous, kind string, count i
 })()`, jsStringLiteral(selector), jsStringLiteral(text), jsStringLiteral(previous), jsStringLiteral(kind), count, actionElementsJS(bound))
 }
 
-func pressExpression(key string, selector string) string {
+func pressExpression(key string, selector string, bound bool) string {
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_press__";
   const key = String(%s);
@@ -2560,7 +2560,7 @@ func pressExpression(key string, selector string) string {
   if (selector) {
     let elements;
     try {
-      elements = Array.from(document.querySelectorAll(selector));
+      elements = %s;
     } catch (error) {
       return { url: location.href, title: document.title, selector, key, count: 0, dispatched: false, error: { name: error.name, message: error.message }, marker };
     }
@@ -2591,7 +2591,7 @@ func pressExpression(key string, selector string) string {
   target.dispatchEvent(new KeyboardEvent("keypress", init));
   target.dispatchEvent(new KeyboardEvent("keyup", init));
   return { url: location.href, title: document.title, selector, key: safeKey, count: selector ? count : 0, dispatched: true, marker };
-})()`, jsStringLiteral(key), jsStringLiteral(selector))
+})()`, jsStringLiteral(key), jsStringLiteral(selector), actionElementsJS(bound))
 }
 
 func hoverExpression(selector string, bound bool) string {
