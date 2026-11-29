@@ -72,3 +72,44 @@ func TestDirectReadBudgetSurvivesNewStoreAndShorterInterval(t *testing.T) {
 		t.Fatalf("read after cooldown: %+v, requests = %d", result, len(requests))
 	}
 }
+
+func TestBrowserFallbackSharesDirectReadSlotAndCooldown(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	now := time.Now()
+	c := ReadConfig{
+		Store: store, MinAwaitInterval: 2 * time.Minute,
+		Now: func() time.Time { return now }, browserFallbackSlot: new(time.Time),
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, failure := doChatGPTRequest(c, req); failure == nil || failure.statusCode != http.StatusForbidden {
+		t.Fatalf("direct read = %+v", failure)
+	}
+
+	now = now.Add(time.Second)
+	lock, path, failure := beginReadObservation(ctx, c)
+	if failure != nil {
+		t.Fatalf("browser fallback = %+v", failure)
+	}
+	retryAt := now.Add(15 * time.Minute)
+	failure = finishBrowserReadObservation(c, path, &readFailure{
+		statusCode: http.StatusTooManyRequests, retryAt: retryAt,
+	})
+	lock.Release()
+	if failure.statusCode != http.StatusTooManyRequests {
+		t.Fatalf("browser read failure = %+v", failure)
+	}
+	if _, failure := doChatGPTRequest(c, req); failure == nil || !failure.retryAt.Equal(retryAt) {
+		t.Fatalf("direct read should inherit browser cooldown: %+v", failure)
+	}
+}

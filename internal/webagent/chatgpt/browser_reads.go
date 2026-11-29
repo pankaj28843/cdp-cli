@@ -56,6 +56,11 @@ func listConversationsViaBrowser(
 	query.Set("is_archived", "false")
 	query.Set("is_starred", "false")
 	endpoint := Origin + ConversationListPath + "?" + query.Encode()
+	lock, budgetPath, failure := beginReadObservation(ctx, config)
+	if failure != nil {
+		return readFailureResult(runID, config.BuildCommit, webagent.OperationConversationsList, *failure, data, nil)
+	}
+	defer lock.Release()
 	return runOwned(
 		ctx,
 		*config.BrowserConfig,
@@ -99,6 +104,8 @@ func listConversationsViaBrowser(
 				endpoint,
 				ConversationListPath,
 			)
+			failure = finishBrowserReadObservation(config, budgetPath, failure)
+			lock.Release()
 			if failure != nil {
 				data.StatusCode = failure.statusCode
 				return browserReadFailureResult(
@@ -192,6 +199,12 @@ func conversationViaBrowser(
 			conversation,
 		)
 	}
+	lock, budgetPath, budgetFailure := beginReadObservation(ctx, config)
+	if budgetFailure != nil {
+		return readFailureResult(runID, config.BuildCommit, operation, *budgetFailure, data, conversation)
+	}
+	defer lock.Release()
+	config.browserFallbackSlot = nil
 	statePersistenceFailed := false
 	result := runOwned(
 		ctx,
@@ -250,7 +263,7 @@ func conversationViaBrowser(
 				return incompleteResult()
 			}
 			if failure != nil {
-				if recovered, ok := recoverRenderedDetail(ctx, config, lease, conversationID, data, failure.code, ""); ok {
+				if recovered, ok := recoverBrowserReadFailure(ctx, config, lease, conversationID, data, failure); ok {
 					return renderedDetailSuccess(ctx, lease, runID, config, operation,
 						target, pending, conversation, recovered, true)
 				}
@@ -292,6 +305,13 @@ func conversationViaBrowser(
 				if stop != awaitContinue {
 					break
 				}
+				if attempts > 0 {
+					lock, budgetPath, failure = beginReadObservation(ctx, config)
+					if failure != nil {
+						stop = stopState.observe()
+						break
+					}
+				}
 				attempts++
 				response, fetchFailure := browserFetch(
 					ctx,
@@ -300,6 +320,8 @@ func conversationViaBrowser(
 					endpoint,
 					ConversationDetailRoute,
 				)
+				fetchFailure = finishBrowserReadObservation(config, budgetPath, fetchFailure)
+				lock.Release()
 				fetchStop := stopState.observe()
 				nextData := newConversationDetailData(
 					conversationID,
@@ -405,7 +427,7 @@ func conversationViaBrowser(
 				failure = nil
 			}
 			if failure != nil {
-				if recovered, ok := recoverRenderedDetail(ctx, config, lease, conversationID, data, failure.code, ""); ok {
+				if recovered, ok := recoverBrowserReadFailure(ctx, config, lease, conversationID, data, failure); ok {
 					return renderedDetailSuccess(ctx, lease, runID, config, operation,
 						target, pending, conversation, recovered, false)
 				}
@@ -729,6 +751,22 @@ func browserReadTemplate(
 		CapturedAt:       capturedAt.Format(time.RFC3339Nano),
 		Source:           "headed-browser-session-only",
 	}, false
+}
+
+func recoverBrowserReadFailure(ctx context.Context, config ReadConfig, lease *browserflow.Lease, conversationID string, data ConversationDetailData, failure *readFailure) (ConversationDetailData, bool) {
+	if failure.errClass == "rate_limit" || failure.errClass == "internal" || failure.code == "chatgpt_direct_read_deferred" {
+		return data, false
+	}
+	return recoverRenderedDetail(ctx, config, lease, conversationID, data, failure.code, "")
+}
+
+func finishBrowserReadObservation(config ReadConfig, path string, failure *readFailure) *readFailure {
+	if path != "" && failure != nil && failure.statusCode == http.StatusTooManyRequests {
+		if err := persistDirectReadCooldown(path, nowForRead(config), failure.retryAt); err != nil {
+			return internalReadFailure("ChatGPT read cooldown could not be persisted")
+		}
+	}
+	return failure
 }
 
 func browserFetch(

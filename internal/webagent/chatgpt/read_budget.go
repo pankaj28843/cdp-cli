@@ -70,7 +70,10 @@ func reserveDirectRead(ctx context.Context, config ReadConfig) (*artifacts.Owner
 		if status.NextReadAt != nil {
 			delay = status.NextReadAt.Sub(now)
 		}
-		if err == nil && delay <= 0 {
+		sameReadFallback := config.browserFallbackSlot != nil && status.LastReadAt != nil &&
+			status.LastReadAt.Equal(*config.browserFallbackSlot) &&
+			(status.ThrottleUntil == nil || !status.ThrottleUntil.After(now))
+		if err == nil && (delay <= 0 || sameReadFallback) {
 			err = ctx.Err()
 			if err == nil {
 				last, next := now.UTC(), now.Add(config.MinAwaitInterval).UTC()
@@ -95,6 +98,25 @@ func reserveDirectRead(ctx context.Context, config ReadConfig) (*artifacts.Owner
 			return nil, "", err
 		}
 	}
+}
+
+func beginReadObservation(ctx context.Context, config ReadConfig) (*artifacts.OwnerOnlyFileLock, string, *readFailure) {
+	if config.MinAwaitInterval <= 0 || config.Store == nil {
+		return nil, "", nil
+	}
+	lock, path, err := reserveDirectRead(ctx, config)
+	if err == nil {
+		return lock, path, nil
+	}
+	var busy *directReadBusy
+	if errors.As(err, &busy) {
+		return nil, "", &readFailure{
+			code: "chatgpt_direct_read_deferred", errClass: "timeout",
+			message: "ChatGPT read is deferred by the shared observation budget. Retry at retry_at.",
+			retryAt: busy.next,
+		}
+	}
+	return nil, "", internalReadFailure("ChatGPT read budget is unavailable")
 }
 
 func saveDirectReadStatus(path string, status DirectReadStatus) error {

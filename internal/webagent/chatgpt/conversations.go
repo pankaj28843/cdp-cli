@@ -65,17 +65,18 @@ var (
 )
 
 type ReadConfig struct {
-	Store             *Store
-	BrowserConfig     *BrowserConfig
-	BrowserFallback   func(context.Context) (*BrowserConfig, error)
-	HTTPClient        *http.Client
-	BuildCommit       string
-	Now               func() time.Time
-	Wait              func(context.Context, time.Duration) error
-	AwaitDelays       []time.Duration
-	MinAwaitInterval  time.Duration
-	WaitForReadBudget bool
-	IncludeTurns      bool
+	Store               *Store
+	BrowserConfig       *BrowserConfig
+	BrowserFallback     func(context.Context) (*BrowserConfig, error)
+	HTTPClient          *http.Client
+	BuildCommit         string
+	Now                 func() time.Time
+	Wait                func(context.Context, time.Duration) error
+	AwaitDelays         []time.Duration
+	MinAwaitInterval    time.Duration
+	WaitForReadBudget   bool
+	IncludeTurns        bool
+	browserFallbackSlot *time.Time
 }
 
 type ConversationSummary struct {
@@ -237,6 +238,7 @@ func listConversations(
 		)
 	}
 	if config.BrowserConfig != nil || config.BrowserFallback != nil {
+		config.browserFallbackSlot = new(time.Time)
 		directConfig := config
 		directConfig.BrowserConfig = nil
 		directConfig.BrowserFallback = nil
@@ -406,6 +408,7 @@ func readConversationUntil(
 	if config.BrowserConfig != nil || config.BrowserFallback != nil {
 		renderedProbeAttempts := 0
 		for {
+			config.browserFallbackSlot = new(time.Time)
 			directConfig := config
 			directConfig.BrowserConfig = nil
 			directConfig.BrowserFallback = nil
@@ -2462,22 +2465,18 @@ func doChatGPTRequest(
 			},
 		}
 	}
-	var budgetPath string
-	if config.MinAwaitInterval > 0 && config.Store != nil {
-		lock, path, err := reserveDirectRead(request.Context(), config)
-		if err != nil {
-			var busy *directReadBusy
-			if errors.As(err, &busy) {
-				return nil, &readFailure{
-					code: "chatgpt_direct_read_deferred", errClass: "timeout",
-					message: "ChatGPT direct read is deferred by the shared observation budget; retry at retry_at",
-					retryAt: busy.next,
-				}
-			}
-			return nil, internalReadFailure("ChatGPT direct read budget is unavailable")
+	budgetConfig := config
+	budgetConfig.browserFallbackSlot = nil
+	lock, budgetPath, budgetFailure := beginReadObservation(request.Context(), budgetConfig)
+	if budgetFailure != nil {
+		return nil, budgetFailure
+	}
+	defer lock.Release()
+	if budgetPath != "" && config.browserFallbackSlot != nil {
+		status, err := loadDirectReadStatus(budgetPath)
+		if err == nil && status.LastReadAt != nil {
+			*config.browserFallbackSlot = *status.LastReadAt
 		}
-		defer lock.Release()
-		budgetPath = path
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -2644,6 +2643,9 @@ func mergeDirectBrowserListFallback(
 	direct webagent.Result,
 	browser webagent.Result,
 ) webagent.Result {
+	if browser.Error != nil && browser.Error.Code == "chatgpt_direct_read_deferred" {
+		return recordDirectReadFallback(browser, direct)
+	}
 	if browser.OK {
 		return recordDirectReadFallback(browser, direct)
 	}
@@ -2672,6 +2674,9 @@ func mergeDirectBrowserFallback(
 	direct webagent.Result,
 	browser webagent.Result,
 ) webagent.Result {
+	if browser.Error != nil && browser.Error.Code == "chatgpt_direct_read_deferred" {
+		return recordDirectReadFallback(browser, direct)
+	}
 	data, ok := browser.Data.(ConversationDetailData)
 	if browser.Cleanup.State == webagent.CleanupFailed {
 		if !ok || data.StatusCode == 0 {

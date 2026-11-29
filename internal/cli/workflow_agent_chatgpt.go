@@ -728,8 +728,8 @@ func (a *app) newWorkflowAgentChatGPTConversationsDetailCommand() *cobra.Command
 func (a *app) newWorkflowAgentChatGPTDirectReadStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:     "read-status",
-		Short:   "Inspect the saved ChatGPT direct read schedule locally",
-		Long:    "Report persisted direct read timing from the local state store without contacting ChatGPT or opening Chrome.",
+		Short:   "Inspect the saved ChatGPT conversation read schedule locally",
+		Long:    "Report the shared timing for direct and headed ChatGPT conversation reads from local state.",
 		Example: "  cdp workflow agent chatgpt conversations read-status --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -743,11 +743,11 @@ func (a *app) newWorkflowAgentChatGPTDirectReadStatusCommand() *cobra.Command {
 			}
 			status, err := store.DirectReadStatus()
 			if err != nil {
-				return commandError("chatgpt_read_status_unavailable", "internal", "Saved ChatGPT direct read timing is unavailable", ExitInternal, nil)
+				return commandError("chatgpt_read_status_unavailable", "internal", "Saved ChatGPT conversation read timing is unavailable", ExitInternal, nil)
 			}
-			human := "No direct read schedule has been saved"
+			human := "No conversation read schedule has been saved"
 			if status.NextReadAt != nil {
-				human = "Next direct read slot at " + status.NextReadAt.Format(time.RFC3339Nano)
+				human = "Next conversation read slot at " + status.NextReadAt.Format(time.RFC3339Nano)
 			}
 			return a.render(cmd.Context(), human, status)
 		},
