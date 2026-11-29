@@ -1021,9 +1021,12 @@ frame_world="$("$binary" protocol exec Page.createIsolatedWorld --target "$frame
 frame_eval() {
   "$binary" protocol exec Runtime.evaluate --target "$frame_id" --target-type iframe --params "$(jq -nc --arg expression "$1" --argjson contextId "$frame_world" '{expression:$expression,contextId:$contextId,returnByValue:true}')" --state-dir "$frame_state" --json
 }
-frame_eval '(() => { const button = document.createElement("button"); button.textContent = "Snapshot frame probe"; button.id = "snapshot-frame-probe"; button.onclick = event => button.dataset.trusted = String(event.isTrusted); document.body.prepend(button); return true; })()' | jq -e '.result.result.value' >/dev/null
+frame_eval '(() => { const button = document.createElement("button"); button.textContent = "Snapshot frame probe"; button.id = "snapshot-frame-probe"; button.onclick = event => button.dataset.trusted = String(event.isTrusted); button.onmouseenter = () => button.dataset.hovered = "yes"; document.body.prepend(button); return true; })()' | jq -e '.result.result.value' >/dev/null
 frame_snapshot_ref="$("$binary" a11y snapshot --frame "$nested_frame_id" --target "$frame_parent" --refs --state-dir "$frame_state" --json \
   | jq -er --arg frame "$nested_frame_id" 'select(.ok and .frame_id == $frame) | . as $report | .references | to_entries[] | select($report.lines[(.key | tonumber) - 1] | contains("Snapshot frame probe")) | .value')"
+"$binary" hover "$frame_snapshot_ref" --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .hover.hovered' >/dev/null
+frame_eval 'document.querySelector("#snapshot-frame-probe").dataset.hovered === "yes"' | jq -e '.result.result.value' >/dev/null
 "$binary" click "$frame_snapshot_ref" --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json \
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .click.clicked' >/dev/null
 frame_eval '(() => { const button = document.querySelector("#snapshot-frame-probe"); if (button.dataset.trusted !== "true") return false; button.replaceWith(button.cloneNode(true)); return true; })()' | jq -e '.result.result.value' >/dev/null
@@ -1031,6 +1034,10 @@ if "$binary" click "$frame_snapshot_ref" --snapshot-ref --frame "$nested_frame_i
   exit 1
 fi
 jq -e '.code == "stale_snapshot_reference"' "$state_dir/stale-frame-snapshot.json" >/dev/null
+if "$binary" hover "$frame_snapshot_ref" --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json >"$state_dir/stale-frame-hover.json"; then
+  exit 1
+fi
+jq -e '.code == "stale_snapshot_reference"' "$state_dir/stale-frame-hover.json" >/dev/null
 frame_eval 'document.querySelector("#snapshot-frame-probe").remove(); true' | jq -e '.result.result.value' >/dev/null
 frame_field='(() => { const field = document.createElement("input"); field.id = "owned-fill"; field.setAttribute("aria-label", "Owned field"); field.value = "untouched"; field.oninput = () => field.dataset.filled = "yes"; document.body.prepend(field); return true; })()'
 "$binary" eval "$frame_field" --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.result.value' >/dev/null

@@ -2594,13 +2594,13 @@ func pressExpression(key string, selector string) string {
 })()`, jsStringLiteral(key), jsStringLiteral(selector))
 }
 
-func hoverExpression(selector string) string {
+func hoverExpression(selector string, bound bool) string {
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_hover__";
   const selector = %s;
   let elements;
   try {
-    elements = Array.from(document.querySelectorAll(selector));
+    elements = %s;
   } catch (error) {
     return { url: location.href, title: document.title, selector, count: 0, hovered: false, x: 0, y: 0, error: { name: error.name, message: error.message }, marker };
   }
@@ -2620,7 +2620,7 @@ func hoverExpression(selector string) string {
   element.dispatchEvent(new MouseEvent("mouseenter", eventInit));
   element.dispatchEvent(new MouseEvent("mouseover", eventInit));
   return { url: location.href, title: document.title, selector, count: elements.length, hovered: true, x, y, marker };
-})()`, jsStringLiteral(selector))
+})()`, jsStringLiteral(selector), actionElementsJS(bound))
 }
 
 func dragExpression(selector string, dx, dy int) string {

@@ -1647,12 +1647,7 @@ func (a *app) newFillCommand() *cobra.Command {
 					return err
 				}
 
-				evaluate := func(expression, operation string, out any) error {
-					if snapshotRef {
-						return evaluateSnapshotElement(ctx, session, objectID, expression, frameID != "", out)
-					}
-					return evaluateJSONValueInContext(ctx, session, contextID, expression, operation, out)
-				}
+				evaluate := inputElementEvaluator(ctx, session, contextID, objectID, frameID != "")
 				var actionability actionabilityResult
 				if err := evaluate(actionabilityExpressionForElement(selector, "fill", "", snapshotRef), "actionability", &actionability); err != nil {
 					return err
@@ -2320,12 +2315,13 @@ func (a *app) newHoverCommand() *cobra.Command {
 	var urlContains string
 	var titleContains string
 	var locatorOpts locatorActionOptions
-	var trial bool
+	var trial, snapshotRef bool
 	var force bool
 	cmd := &cobra.Command{
-		Use:   "hover <selector-or-locator>",
-		Short: "Dispatch pointer hover events over the first matching element by CSS selector or strict locator",
-		Args:  cobra.ExactArgs(1),
+		Use:     "hover <selector-or-locator>",
+		Short:   "Dispatch hover events by CSS selector, strict locator, or snapshot reference",
+		Example: "  cdp hover <ref> --snapshot-ref --target <target-id> --json",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 			if err != nil {
@@ -2333,6 +2329,11 @@ func (a *app) newHoverCommand() *cobra.Command {
 			}
 			if err := normalizeLocatorActionOptions(&locatorOpts); err != nil {
 				return err
+			}
+			if snapshotRef {
+				if err := validateSnapshotReferenceOptions(cmd, targetID, false); err != nil {
+					return err
+				}
 			}
 			if frameID != "" && targetID == "" {
 				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp hover --help"})
@@ -2347,11 +2348,29 @@ func (a *app) newHoverCommand() *cobra.Command {
 			defer root.Close(ctx)
 
 			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
-				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "hover")
+				selector := args[0]
+				var locator *locatorFindResult
+				var objectID string
+				var err error
+				if snapshotRef {
+					objectID, _, err = resolveSnapshotElement(ctx, session, target.TargetID, frameID, contextID, selector)
+					if objectID != "" {
+						defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
+					}
+				} else {
+					selector, locator, err = resolveActionSelectorInContext(ctx, session, contextID, selector, locatorOpts, "hover")
+				}
 				if err != nil {
 					return err
 				}
-				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "hover", "")
+
+				evaluate := inputElementEvaluator(ctx, session, contextID, objectID, frameID != "")
+				probe := func() (actionabilityResult, error) {
+					var result actionabilityResult
+					err := evaluate(actionabilityExpressionForElement(selector, "hover", "", snapshotRef), "actionability", &result)
+					return result, err
+				}
+				actionability, err := probe()
 				if err != nil {
 					return err
 				}
@@ -2361,13 +2380,13 @@ func (a *app) newHoverCommand() *cobra.Command {
 				prepareActionability(&actionability, "hover", trial, force)
 				var autoScroll *scrollResult
 				if !trial && shouldAutoScrollBeforePointerAction("hover", actionability) {
-					scrolled, err := autoScrollPointerTargetInContext(ctx, session, contextID, selector)
-					if err != nil {
+					scrolled := scrollResult{Block: "center", Inline: "nearest"}
+					if err := evaluate(scrollExpressionForElement(selector, "center", "nearest", true, snapshotRef), "auto-scroll", &scrolled); err != nil {
 						return err
 					}
 					autoScroll = &scrolled
 					if scrolled.Error == nil && scrolled.After.InViewport {
-						actionability, err = evaluateActionabilityInContext(ctx, session, contextID, selector, "hover", "")
+						actionability, err = probe()
 						if err != nil {
 							return err
 						}
@@ -2407,7 +2426,7 @@ func (a *app) newHoverCommand() *cobra.Command {
 				}
 
 				var result hoverResult
-				if err := evaluateJSONValueInContext(ctx, session, contextID, hoverExpression(selector), "hover", &result); err != nil {
+				if err := evaluate(hoverExpression(selector, snapshotRef), "hover", &result); err != nil {
 					return err
 				}
 				result.Force = force
@@ -2444,6 +2463,7 @@ func (a *app) newHoverCommand() *cobra.Command {
 	cmd.Flags().StringVar(&frameID, "frame", "", "exact descendant frame ID within the exact page --target")
 	addInputTargetIndexFlag(cmd)
 	addLocatorActionFlags(cmd, &locatorOpts)
+	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs")
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without dispatching hover events")
 	cmd.Flags().BoolVar(&force, "force", false, "skip non-essential hover actionability checks and record skipped checks in JSON")
 	return cmd

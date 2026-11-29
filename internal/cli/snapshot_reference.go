@@ -68,6 +68,15 @@ func resolveSnapshotElement(ctx context.Context, session *cdp.PageSession, targe
 	return resolved.Object.ID, node, nil
 }
 
+func inputElementEvaluator(ctx context.Context, session *cdp.PageSession, contextID int, objectID string, inFrame bool) func(string, string, any) error {
+	return func(expression, operation string, out any) error {
+		if objectID != "" {
+			return evaluateSnapshotElement(ctx, session, objectID, expression, inFrame, out)
+		}
+		return evaluateJSONValueInContext(ctx, session, contextID, expression, operation, out)
+	}
+}
+
 func actionElementsJS(bound bool) string {
 	if bound {
 		return "[this]"
