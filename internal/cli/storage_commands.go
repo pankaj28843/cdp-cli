@@ -228,7 +228,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 		Use:     "snapshot",
 		Aliases: []string{"export"},
 		Short:   "Capture storage with snapshot or redacted export",
-		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json\n  cdp storage export --format playwright --target PAGE_ID --redact none --out private/state.json --json",
+		Example: "  cdp storage snapshot --target PAGE_ID --indexeddb-database app --indexeddb-store settings --out snapshot.local.json --json\n  cdp storage export --format playwright --target PAGE_ID --redact none --out private/state.json --json\n  cdp storage export --format playwright --browser-context CONTEXT_ID --redact none --out private/state.json --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			includeSet, err := parseStorageInclude(include)
@@ -279,8 +279,11 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 				return commandError("usage", "usage", "--webauthn requires --format playwright and --browser-context.", ExitUsage, []string{"cdp storage export --help"})
 			}
 			if contextID != "" {
-				if targetID != "" || urlContains != "" || titleContains != "" || cmd.Flags().Changed("target-index") || database != "" || len(origins) == 0 {
-					return commandError("usage", "usage", "Context export requires --origin and accepts --indexeddb for all databases. Omit page selectors and --indexeddb-database.", ExitUsage, []string{"cdp storage export --help"})
+				if format != "playwright" {
+					return commandError("usage", "usage", "--browser-context requires --format playwright.", ExitUsage, []string{"cdp storage export --help"})
+				}
+				if targetID != "" || urlContains != "" || titleContains != "" || cmd.Flags().Changed("target-index") || database != "" {
+					return commandError("usage", "usage", "Context export accepts --origin and --indexeddb for all databases. Omit page selectors and --indexeddb-database.", ExitUsage, []string{"cdp storage export --help"})
 				}
 				return a.exportPlaywrightContext(ctx, contextID, origins, outPath, indexedDBLimit, allDatabases, opfs, webAuthn)
 			}
@@ -383,7 +386,7 @@ func (a *app) newStorageSnapshotCommand() *cobra.Command {
 	cmd.Flags().StringVar(&outPath, "out", "", "path for the JSON storage artifact (required for Playwright)")
 	cmd.Flags().StringVar(&format, "format", "cdp", "storage artifact format: cdp or playwright")
 	cmd.Flags().StringVar(&contextID, "browser-context", "", "export an isolated browser context")
-	cmd.Flags().StringArrayVar(&origins, "origin", nil, "origin to include in context export; repeat for each origin")
+	cmd.Flags().StringArrayVar(&origins, "origin", nil, "explicit origin for context export, repeatable (default: top-level origins observed by the daemon)")
 	cmd.Flags().BoolVar(&allDatabases, "indexeddb", false, "include all databases for the selected origin in Playwright export")
 	cmd.Flags().BoolVar(&webAuthn, "webauthn", false, "include restored virtual WebAuthn credentials in a private Playwright context export")
 	cmd.Flags().BoolVar(&opfs, "opfs", false, "include the origin private filesystem in Playwright export (up to 500 entries and 8 MiB of file bytes)")

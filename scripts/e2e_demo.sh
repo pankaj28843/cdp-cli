@@ -2199,7 +2199,12 @@ context_second_origin="${app_url/127.0.0.1/localhost}"
 context_second_page=$("${context_cdp[@]}" open "$context_second_origin" --browser-context "$isolated_context" | jq -er '.page.id')
 "${context_cdp[@]}" wait eval 'document.querySelector("main")?.dataset.ready === "true"' --target "$context_second_page" --timeout 10s >/dev/null
 "${context_cdp[@]}" storage set localStorage contextSecondProbe second --target "$context_second_page" | jq -e '.ok' >/dev/null
+"${context_cdp[@]}" protocol exec Page.navigate --target "$context_second_page" --params "$(jq -nc --arg url "${app_url/http:/https:}" '{url:$url}')" \
+  | jq -e '.ok and (.result.errorText | startswith("net::ERR_"))' >/dev/null
 "${context_cdp[@]}" page close --target "$context_second_page" | jq -e '.target_gone' >/dev/null
+"${context_cdp[@]}" storage export --format playwright --browser-context "$isolated_context" --redact none --out "$state_dir/observed-origins.json" \
+  | jq -e '.ok and .storage.origin_count == 2' >/dev/null
+jq -e 'any(.origins[].localStorage[]; .name == "isolatedContextProbe" and .value == "owned") and any(.origins[].localStorage[]; .name == "contextSecondProbe" and .value == "second")' "$state_dir/observed-origins.json" >/dev/null
 "${context_cdp[@]}" eval 'document.cookie = "context-probe=isolated"; true' --target "$isolated_page" | jq -e '.result.value == true' >/dev/null
 "${context_cdp[@]}" eval 'document.cookie = "context-probe=default"; true' --target "$collector_target_id" | jq -e '.result.value == true' >/dev/null
 "${context_cdp[@]}" eval 'new Promise((resolve, reject) => {

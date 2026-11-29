@@ -29,6 +29,7 @@ const RuntimeSocketFileName = "daemon.sock"
 const RuntimeLogFileName = "daemon.log"
 
 const (
+	RPCMethodContextOrigins        = "Daemon.contextOrigins"
 	RPCMethodDrainEvents           = "Daemon.drainEvents"
 	RPCMethodReadEvent             = "Daemon.readEvent"
 	RPCMethodDrainSessionEvents    = "Daemon.drainSessionEvents"
@@ -214,6 +215,7 @@ func IsInvocationLeaseNotFound(err error) bool {
 }
 
 type holdOptions struct {
+	contextOrigins        *contextOrigins
 	webAuthn              *webAuthnContexts
 	checkDesktop          func(context.Context) availability.Result
 	fetchProtocolFallback func(context.Context) (cdp.Protocol, error)
@@ -1345,6 +1347,10 @@ func holdConnection(ctx context.Context, stateDir, socketPath string, client *cd
 
 	cycleCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	opts.contextOrigins = &contextOrigins{
+		lifetime: cycleCtx, client: client,
+		origins: make(map[string]map[string]struct{}), pages: make(map[string]string),
+	}
 	var marker *windowMarkerController
 	if browserMode == "headless" && runtime.ManagedBrowser != nil && os.Getenv("CDP_DAEMON_VIRTUAL_WEBAUTHN") == "1" {
 		opts.webAuthn = &webAuthnContexts{lifetime: cycleCtx, endpoint: client.Endpoint()}
@@ -1599,6 +1605,19 @@ func handleRPC(ctx context.Context, conn net.Conn, client runtimeRPCClient, opts
 		}
 		writeRPCResult(responseCtx, conn, marker.Status())
 		return
+	case RPCMethodContextOrigins:
+		var params struct{ BrowserContextID string }
+		if opts.contextOrigins == nil || json.Unmarshal(req.Params, &params) != nil {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponse("context_origins_unavailable", "capability", "Origin history is unavailable. Pass --origin explicitly."))
+			return
+		}
+		origins, err := opts.contextOrigins.list(params.BrowserContextID)
+		if err != nil {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponseForError("context_origins_unavailable", "capability", err))
+			return
+		}
+		writeRPCResult(responseCtx, conn, origins)
+		return
 	case RPCMethodDrainEvents:
 		writeRPCResult(responseCtx, conn, client.DrainEvents())
 		return
@@ -1683,10 +1702,23 @@ func handleRPC(ctx context.Context, conn net.Conn, client runtimeRPCClient, opts
 		_ = writeRPCResponse(responseCtx, conn, rpcErrorResponseForError("rpc_call_failed", "connection", err))
 		return
 	}
-	if opts.webAuthn != nil && req.Method == "Target.disposeBrowserContext" {
+	if opts.contextOrigins != nil && req.SessionID == "" && req.Method == "Target.createBrowserContext" {
+		var created struct{ BrowserContextID string }
+		if json.Unmarshal(result, &created) == nil && created.BrowserContextID != "" {
+			// Raw context creation remains usable on Chrome versions that do
+			// not support logical browser observer sessions.
+			_ = opts.contextOrigins.track(callCtx, created.BrowserContextID)
+		}
+	}
+	if req.SessionID == "" && req.Method == "Target.disposeBrowserContext" {
 		var disposed struct{ BrowserContextID string }
 		if json.Unmarshal(req.Params, &disposed) == nil {
-			opts.webAuthn.release(disposed.BrowserContextID)
+			if opts.webAuthn != nil {
+				opts.webAuthn.release(disposed.BrowserContextID)
+			}
+			if opts.contextOrigins != nil {
+				opts.contextOrigins.release(disposed.BrowserContextID)
+			}
 		}
 	}
 	if ownerID != "" && req.Method == "Target.createTarget" {

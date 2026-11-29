@@ -169,6 +169,11 @@ func (a *app) exportPlaywrightContext(ctx context.Context, contextID string, ori
 	var cookies []map[string]any
 	var credentials json.RawMessage
 	err := a.withStorageContextPage(ctx, contextID, func(client browserEventClient, session *cdp.PageSession) error {
+		if len(origins) == 0 {
+			if err := client.Call(ctx, daemon.RPCMethodContextOrigins, map[string]string{"browserContextId": contextID}, &selected); err != nil {
+				return commandError("context_origins_unavailable", "capability", "Observed origin history is unavailable for this context. Pass --origin explicitly.", ExitCheckFailed, []string{"cdp storage export --help"})
+			}
+		}
 		var result struct {
 			Cookies []map[string]any
 		}

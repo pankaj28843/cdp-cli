@@ -124,7 +124,7 @@ func (c *Client) Endpoint() string {
 	return c.endpoint
 }
 
-// SubscribeEvent registers one handler for a CDP method and returns an
+// SubscribeEvent registers one handler for a CDP method (or "*" for all methods) and returns an
 // idempotent unsubscribe function. Handlers run on the read-loop goroutine and
 // must return quickly; a handler that needs I/O should start its own bounded
 // goroutine.
@@ -322,9 +322,12 @@ func (c *Client) readLoop(ctx context.Context) {
 
 func (c *Client) dispatchEvent(event Event) bool {
 	c.handlerMu.Lock()
-	registered := c.handlers[event.Method]
-	handlers := make([]EventHandler, 0, len(registered))
+	registered, all := c.handlers[event.Method], c.handlers["*"]
+	handlers := make([]EventHandler, 0, len(registered)+len(all))
 	for _, handler := range registered {
+		handlers = append(handlers, handler)
+	}
+	for _, handler := range all {
 		handlers = append(handlers, handler)
 	}
 	c.handlerMu.Unlock()

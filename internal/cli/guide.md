@@ -566,12 +566,14 @@ Daemon disconnect disposes the context and releases the in-memory registry.
 To preserve the current credential counters in a private context export, add
 `--webauthn` to the Playwright export command below.
 
-Export the cookies in an isolated context and storage for explicitly selected
-origins with `storage export --format playwright --browser-context CONTEXT_ID
---origin https://example.com --origin https://second.example --redact none
---out state.json`. Add `--indexeddb` or `--opfs` to include those backends
-for each selected origin. The export can read origins whose tabs have closed
-and writes a private file.
+Export the cookies and storage in an isolated context with
+`storage export --format playwright --browser-context CONTEXT_ID --redact none
+--out state.json`. For contexts created through the current daemon connection,
+export includes top-level HTTP(S) origins the daemon observed, including
+observations from closed tabs. Pass a repeatable `--origin https://example.com`
+to select an exact set or include an origin outside the daemon's observation.
+Add `--indexeddb` or `--opfs` to include those backends for each selected origin.
+The export writes a private file.
 
 Use the page ID from `open` in subsequent commands. Disposing the context
 closes its pages and clears its isolated state.
