@@ -1645,6 +1645,21 @@ write_non_json='new Promise((resolve, reject) => {
   | jq -e '.ok and .result.value == true' >/dev/null
 "$binary" storage indexeddb dump cdp-demo-db settings --state-dir "$state_dir/cdp-state" --url-contains "$app_url" --json \
   | jq -e '.ok and .storage.json_lossless == false and ([.storage.records[] | select(has("value") | not) | .key] == ["bigint", "cyclic", "non-json"]) and any(.storage.records[]; .key == "agent" and has("value") and .value == null)' >/dev/null
+# Preserve a hole, an explicit undefined entry, and a self-reference in one array.
+"$binary" eval 'new Promise((resolve, reject) => {
+  const open = indexedDB.open("cdp-demo-db");
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const db = open.result;
+    const tx = db.transaction("settings", "readwrite");
+    tx.oncomplete = () => { db.close(); resolve(true); };
+    tx.onabort = () => { db.close(); reject(tx.error); };
+    const array = new Array(4);
+    array[1] = undefined;
+    array.self = array;
+    tx.objectStore("settings").put(array, "sparse");
+  };
+})' --await-promise --target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json | jq -e '.result.value == true' >/dev/null
 structured_scope=(--target "$collector_target_id" --state-dir "$state_dir/cdp-state" --json)
 structured_dump=(storage indexeddb dump cdp-demo-db settings --structured "${structured_scope[@]}")
 "$binary" "${structured_dump[@]}" | jq -e '.storage.encoding == "structured-v1" and .storage.structured_lossless and (.storage.json_lossless | not)' >/dev/null
@@ -1655,6 +1670,20 @@ structured_restore=(storage import --only indexeddb --from "$state_dir/structure
 "$binary" "${structured_dump[@]}" | jq -e '.storage.count == 0' >/dev/null
 "$binary" "${structured_restore[@]}" --apply | jq -e '.indexeddb.applied > 0' >/dev/null
 "$binary" "${structured_dump[@]}" | jq -e --slurpfile original "$state_dir/structured.local.json" '.storage.structured_lossless and .storage.records == $original[0].snapshot.indexeddb_dump.records' >/dev/null
+"$binary" eval 'new Promise((resolve, reject) => {
+  const open = indexedDB.open("cdp-demo-db");
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const db = open.result;
+    const request = db.transaction("settings").objectStore("settings").get("sparse");
+    request.onerror = () => { db.close(); reject(request.error); };
+    request.onsuccess = () => {
+      const value = request.result;
+      db.close();
+      resolve(value.length === 4 && !(0 in value) && (1 in value) && value[1] === undefined && !(3 in value) && value.self === value);
+    };
+  };
+})' --await-promise "${structured_scope[@]}" | jq -e '.result.value == true' >/dev/null
 jq '.snapshot.indexeddb_dump.records[-1].value = {"unknown":true}' "$state_dir/structured.local.json" >"$state_dir/structured-invalid.local.json"
 if "$binary" "${structured_restore[@]}" --from "$state_dir/structured-invalid.local.json" --apply >"$state_dir/structured-invalid.json"; then
   exit 1

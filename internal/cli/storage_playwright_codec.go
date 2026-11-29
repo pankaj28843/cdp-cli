@@ -18,7 +18,7 @@ const playwrightIndexedDBEncode = `
     for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return btoa(binary);
   };
-  const encode = (root) => {
+  const encode = (root, native = false) => {
     const refs = new Map();
     const specialObjects = new Set();
     const visit = (value) => {
@@ -64,6 +64,9 @@ const playwrightIndexedDBEncode = `
         if (keys.length === value.length && keys.every((key, i) => key === String(i))) {
           return {a: value.map(visit), id};
         }
+        if (native && !Object.hasOwn(value, "__proto__")) {
+          return {sparse: {length: value.length, entries: Object.entries(value).map(([k, v]) => ({k, v: visit(v)}))}, id};
+        }
       } else if (Object.getPrototypeOf(value) === Object.prototype && !Object.hasOwn(value, "__proto__")) {
         return {o: Object.entries(value).map(([k, item]) => ({k, v: visit(item)})), id};
       }
@@ -75,7 +78,7 @@ const playwrightIndexedDBEncode = `
 
 const playwrightIndexedDBDecode = `
   const fromBase64 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer;
-  const decodePlaywrightValue = (root) => {
+  const decodePlaywrightValue = (root, native = false) => {
     const refs = new Map();
     const visit = (item) => {
       if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") return item;
@@ -83,6 +86,19 @@ const playwrightIndexedDBDecode = `
       const tags = Object.keys(item);
       const tag = tags.find(key => key !== "id");
       const data = item[tag];
+      if (native && tag === "sparse" && tags.length === 2 && Number.isSafeInteger(item.id) && !refs.has(item.id)) {
+        if (!Number.isInteger(data?.length) || data.length < 0 || data.length > 0xffffffff || !Array.isArray(data.entries)) {
+          throw new Error("invalid encoded array");
+        }
+        const result = new Array(data.length);
+        refs.set(item.id, result);
+        for (const {k, v} of data.entries) {
+          if (typeof k !== "string" || k === "__proto__" || Object.hasOwn(result, k)) throw new Error("invalid encoded array property");
+          Object.defineProperty(result, k, {value: visit(v), enumerable: true, writable: true, configurable: true});
+        }
+        if (result.length !== data.length) throw new Error("encoded array index exceeds length");
+        return result;
+      }
       if (["a", "o", "m", "s"].includes(tag) && tags.length === 2 && Array.isArray(data)
           && Number.isSafeInteger(item.id) && !refs.has(item.id)) {
         const result = {a: () => [], o: () => ({}), m: () => new Map(), s: () => new Set()}[tag]();

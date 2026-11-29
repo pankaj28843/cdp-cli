@@ -804,7 +804,7 @@ func indexedDBDumpExpression(database, store string, opts indexedDBDumpOptions) 
     const capture = (row, field, value) => {
       if (encoding) {
         try {
-          row[field] = encode(value);
+          row[field] = encode(value, true);
         } catch {
           lossless = false;
         }

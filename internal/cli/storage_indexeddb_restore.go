@@ -161,7 +161,7 @@ func indexedDBRestoreExpression(dump indexedDBOperationResult, apply, replace bo
 	}
 	codec, decode := "", "item => item"
 	if dump.Encoding == indexedDBStructuredEncoding {
-		codec, decode = playwrightIndexedDBTypes+playwrightIndexedDBDecode, "decodePlaywrightValue"
+		codec, decode = playwrightIndexedDBTypes+playwrightIndexedDBDecode, "item => decodePlaywrightValue(item, true)"
 	}
 	return fmt.Sprintf(`(async () => {
   if (location.origin !== %s) return {failure: "origin"};
