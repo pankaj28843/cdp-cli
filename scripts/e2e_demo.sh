@@ -608,6 +608,8 @@ fill_snapshot_ref="$("$binary" a11y snapshot --selector '#locator-named-input' -
   | jq -er '.references["1"]')"
 "$binary" fill "$fill_snapshot_ref" synthetic-fill --snapshot-ref --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok and .fill.filled and .fill.value == "synthetic-fill"' >/dev/null
+"$binary" type "$fill_snapshot_ref" --snapshot-ref --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json -- -typed \
+  | jq -e '.ok and .type.strategy == "dom" and .type.value == "synthetic-fill-typed"' >/dev/null
 "$binary" eval '(() => { const input = document.querySelector("#locator-named-input"); const replacement = input.cloneNode(); replacement.value = ""; input.replaceWith(replacement); })()' --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json >/dev/null
 if "$binary" fill "$fill_snapshot_ref" stale-fill --snapshot-ref --target "$snapshot_target" --state-dir "$state_dir/cdp-state" --json >"$state_dir/stale-fill.json"; then
   exit 1
@@ -1058,6 +1060,9 @@ frame_fill_ref="$("$binary" a11y snapshot --selector '#owned-fill' --frame "$nes
   | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .fill.previous == "nested-only" and .fill.value == "nested-snapshot"' >/dev/null
 "$binary" form get '#owned-fill' --target "$frame_parent" --state-dir "$frame_state" --json \
   | jq -e '.control.value == "untouched"' >/dev/null
+frame_eval 'document.querySelector("#owned-fill").setSelectionRange(0, 99); true' | jq -e '.result.result.value' >/dev/null
+"$binary" type "$frame_fill_ref" native-snapshot --strategy insert-text --snapshot-ref --frame "$nested_frame_id" --target "$frame_parent" --state-dir "$frame_state" --json \
+  | jq -e --arg frame "$nested_frame_id" '.ok and .frame_id == $frame and .type.strategy == "insert-text" and .type.value == "native-snapshot"' >/dev/null
 frame_eval 'document.querySelector("#owned-fill").remove(); true' | jq -e '.result.result.value' >/dev/null
 if "$binary" wait locator 'Owned field' --by label --strict --target "$frame_parent" --frame "$nested_frame_id" --timeout 3s --state-dir "$frame_state" --json >"$state_dir/frame-locator-timeout.json"; then
   exit 1

@@ -2469,7 +2469,7 @@ func fillExpression(selector, value string, bound bool) string {
 })()`, jsStringLiteral(selector), jsStringLiteral(value), actionElementsJS(bound))
 }
 
-func typeExpression(selector, text, strategy string) string {
+func typeExpression(selector, text, strategy string, bound bool) string {
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_type__";
   const selector = %s;
@@ -2477,7 +2477,7 @@ func typeExpression(selector, text, strategy string) string {
   const strategy = %s;
   let elements;
   try {
-    elements = Array.from(document.querySelectorAll(selector));
+    elements = %s;
   } catch (error) {
     return { url: location.href, title: document.title, selector, count: 0, typed: "", previous: "", value: "", kind: "", strategy, typing: false, error: { name: error.name, message: error.message }, marker };
   }
@@ -2524,10 +2524,10 @@ func typeExpression(selector, text, strategy string) string {
     const value = ("value" in element) ? String(element.value ?? "") : String(element.innerText || element.textContent || "");
     return { url: location.href, title: document.title, selector, count: 0, typed: "", previous, value, kind, strategy: chosen, typing: false, error: { name: error.name, message: error.message }, marker };
   }
-})()`, jsStringLiteral(selector), jsStringLiteral(text), jsStringLiteral(strategy))
+})()`, jsStringLiteral(selector), jsStringLiteral(text), jsStringLiteral(strategy), actionElementsJS(bound))
 }
 
-func insertedTextResultExpression(selector, text, previous, kind string, count int) string {
+func insertedTextResultExpression(selector, text, previous, kind string, count int, bound bool) string {
 	return fmt.Sprintf(`(() => {
   const marker = "__cdp_cli_insert_text_result__";
   const selector = %s;
@@ -2537,7 +2537,7 @@ func insertedTextResultExpression(selector, text, previous, kind string, count i
   const count = %d;
   let elements;
   try {
-    elements = Array.from(document.querySelectorAll(selector));
+    elements = %s;
   } catch (error) {
     return { url: location.href, title: document.title, selector, count: 0, typed: "", previous, value: "", kind, strategy: "insert-text", typing: false, error: { name: error.name, message: error.message }, marker };
   }
@@ -2547,7 +2547,7 @@ func insertedTextResultExpression(selector, text, previous, kind string, count i
   }
   const value = ("value" in element) ? String(element.value ?? "") : String(element.innerText || element.textContent || "");
   return { url: location.href, title: document.title, selector, count, typed: text, previous, value, kind, strategy: "insert-text", typing: true, marker };
-})()`, jsStringLiteral(selector), jsStringLiteral(text), jsStringLiteral(previous), jsStringLiteral(kind), count)
+})()`, jsStringLiteral(selector), jsStringLiteral(text), jsStringLiteral(previous), jsStringLiteral(kind), count, actionElementsJS(bound))
 }
 
 func pressExpression(key string, selector string) string {

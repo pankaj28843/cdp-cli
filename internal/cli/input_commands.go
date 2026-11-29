@@ -1631,18 +1631,10 @@ func (a *app) newFillCommand() *cobra.Command {
 			defer root.Close(ctx)
 
 			fill := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
-				selector := args[0]
-				var locator *locatorFindResult
-				var objectID string
-				var err error
 				if snapshotRef {
-					objectID, _, err = resolveSnapshotElement(ctx, session, target.TargetID, frameID, contextID, selector)
-					if objectID != "" {
-						defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
-					}
-				} else {
-					selector, locator, err = resolveActionSelectorInContext(ctx, session, contextID, selector, locatorOpts, "fill")
+					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
 				}
+				selector, locator, objectID, err := resolveInputElement(ctx, session, contextID, target.TargetID, frameID, args[0], locatorOpts, "fill", snapshotRef)
 				if err != nil {
 					return err
 				}
@@ -1770,7 +1762,7 @@ func (a *app) newTypeCommand() *cobra.Command {
 	var strategy string
 	var locatorOpts locatorActionOptions
 	var selection locatorPositionFlags
-	var trial bool
+	var trial, snapshotRef bool
 	var force bool
 	var waitText string
 	var waitSelector string
@@ -1778,9 +1770,10 @@ func (a *app) newTypeCommand() *cobra.Command {
 	var waitURLContains string
 	var poll time.Duration
 	cmd := &cobra.Command{
-		Use:   "type <selector-or-locator> <text>",
-		Short: "Type text into the first matching editable element by CSS selector or strict locator",
-		Args:  cobra.ExactArgs(2),
+		Use:     "type <selector-or-locator> <text>",
+		Short:   "Type text into an editable element by CSS selector, strict locator, or snapshot reference",
+		Example: "  cdp type <ref> hello --snapshot-ref --target <target-id> --json",
+		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			targetIndex, err := inputTargetIndex(cmd, targetID, urlContains, titleContains)
 			if err != nil {
@@ -1795,6 +1788,11 @@ func (a *app) newTypeCommand() *cobra.Command {
 			}
 			if err := selection.normalize(cmd, &locatorOpts); err != nil {
 				return err
+			}
+			if snapshotRef {
+				if err := validateSnapshotReferenceOptions(cmd, targetID, selection.first); err != nil {
+					return err
+				}
 			}
 			if frameID != "" && targetID == "" {
 				return commandError("usage", "usage", "--frame requires an exact page --target", ExitUsage, []string{"cdp type --help"})
@@ -1832,13 +1830,16 @@ func (a *app) newTypeCommand() *cobra.Command {
 			defer root.Close(ctx)
 
 			typeInFrame := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
-				selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, args[0], locatorOpts, "type")
+				if snapshotRef {
+					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
+				}
+				selector, locator, objectID, err := resolveInputElement(ctx, session, contextID, target.TargetID, frameID, args[0], locatorOpts, "type", snapshotRef)
 				if err != nil {
 					return err
 				}
-
-				actionability, err := evaluateActionabilityInContext(ctx, session, contextID, selector, "type", "")
-				if err != nil {
+				evaluate := inputElementEvaluator(ctx, session, contextID, objectID, frameID != "")
+				var actionability actionabilityResult
+				if err := evaluate(actionabilityExpressionForElement(selector, "type", "", snapshotRef), "actionability", &actionability); err != nil {
 					return err
 				}
 				if actionability.Error != nil {
@@ -1873,7 +1874,7 @@ func (a *app) newTypeCommand() *cobra.Command {
 						return err
 					}
 				}
-				result, err := performTextInputInContext(ctx, root, session, contextID, selector, args[1], strategy, checkFrame)
+				result, err := performTextInputInContext(ctx, root, session, contextID, selector, args[1], strategy, objectID, checkFrame)
 				if err != nil {
 					return err
 				}
@@ -1944,6 +1945,7 @@ func (a *app) newTypeCommand() *cobra.Command {
 	cmd.Flags().StringVar(&strategy, "strategy", "auto", "text input strategy: auto, dom, or insert-text")
 	addLocatorActionFlags(cmd, &locatorOpts)
 	selection.bind(cmd)
+	cmd.Flags().BoolVar(&snapshotRef, "snapshot-ref", false, "use a reference from a11y snapshot --refs")
 	cmd.Flags().BoolVar(&trial, "trial", false, "run locator resolution and actionability checks without typing text")
 	cmd.Flags().BoolVar(&force, "force", false, "skip non-essential type actionability checks and record skipped checks in JSON")
 	cmd.Flags().StringVar(&waitText, "wait-text", "", "verify by waiting until visible page text contains this string")
@@ -2004,12 +2006,14 @@ func (a *app) newInsertTextCommand() *cobra.Command {
 }
 
 func performTextInput(ctx context.Context, session *cdp.PageSession, selector, text, strategy string) (typeResult, error) {
-	return performTextInputInContext(ctx, session, session, 0, selector, text, strategy, nil)
+	return performTextInputInContext(ctx, session, session, 0, selector, text, strategy, "", nil)
 }
 
-func performTextInputInContext(ctx context.Context, root, session *cdp.PageSession, contextID int, selector, text, strategy string, checkFrame func() error) (typeResult, error) {
+func performTextInputInContext(ctx context.Context, root, session *cdp.PageSession, contextID int, selector, text, strategy, objectID string, checkFrame func() error) (typeResult, error) {
+	bound := objectID != ""
+	evaluate := inputElementEvaluator(ctx, session, contextID, objectID, contextID != 0)
 	var result typeResult
-	if err := evaluateJSONValueInContext(ctx, session, contextID, typeExpression(selector, text, strategy), "type", &result); err != nil {
+	if err := evaluate(typeExpression(selector, text, strategy, bound), "type", &result); err != nil {
 		return typeResult{}, err
 	}
 	if result.Error != nil || !result.Typing || result.Strategy != "insert-text" {
@@ -2019,20 +2023,25 @@ func performTextInputInContext(ctx context.Context, root, session *cdp.PageSessi
 		if err := checkFrame(); err != nil {
 			return typeResult{}, err
 		}
+	}
+	if contextID != 0 || bound {
 		var focused bool
 		expression := fmt.Sprintf("document.hasFocus() && document.activeElement === document.querySelector(%s)", jsStringLiteral(selector))
-		if err := evaluateJSONValueInContext(ctx, session, contextID, expression, "verify text input focus", &focused); err != nil {
+		if bound {
+			expression = snapshotElementFocusedJS
+		}
+		if err := evaluate(expression, "verify text input focus", &focused); err != nil {
 			return typeResult{}, err
 		}
 		if !focused {
-			return typeResult{}, commandError("actionability_failed", "check_failed", "the frame element lost focus before text insertion", ExitCheckFailed, nil)
+			return typeResult{}, commandError("actionability_failed", "check_failed", "the target element lost focus before text insertion", ExitCheckFailed, nil)
 		}
 	}
 	params, _ := json.Marshal(map[string]any{"text": text})
 	if _, err := root.Exec(ctx, "Input.insertText", params); err != nil {
 		return typeResult{}, commandError("connection_failed", "connection", fmt.Sprintf("insert text target %s: %v", root.TargetID, err), ExitConnection, []string{"cdp protocol exec Input.insertText --params '{\"text\":\"hello\"}' --json"})
 	}
-	if err := evaluateJSONValueInContext(ctx, session, contextID, insertedTextResultExpression(selector, text, result.Previous, result.Kind, result.Count), "insert-text", &result); err != nil {
+	if err := evaluate(insertedTextResultExpression(selector, text, result.Previous, result.Kind, result.Count, bound), "insert-text", &result); err != nil {
 		return typeResult{}, err
 	}
 	return result, nil
@@ -2348,18 +2357,10 @@ func (a *app) newHoverCommand() *cobra.Command {
 			defer root.Close(ctx)
 
 			run := func(session *cdp.PageSession, contextID int, boundaries []frameBoundary) error {
-				selector := args[0]
-				var locator *locatorFindResult
-				var objectID string
-				var err error
 				if snapshotRef {
-					objectID, _, err = resolveSnapshotElement(ctx, session, target.TargetID, frameID, contextID, selector)
-					if objectID != "" {
-						defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
-					}
-				} else {
-					selector, locator, err = resolveActionSelectorInContext(ctx, session, contextID, selector, locatorOpts, "hover")
+					defer execSessionJSON(ctx, session, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": snapshotObjectGroup}, nil)
 				}
+				selector, locator, objectID, err := resolveInputElement(ctx, session, contextID, target.TargetID, frameID, args[0], locatorOpts, "hover", snapshotRef)
 				if err != nil {
 					return err
 				}

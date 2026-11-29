@@ -68,6 +68,17 @@ func resolveSnapshotElement(ctx context.Context, session *cdp.PageSession, targe
 	return resolved.Object.ID, node, nil
 }
 
+const snapshotElementFocusedJS = "document.hasFocus() && this.getRootNode().activeElement === this"
+
+func resolveInputElement(ctx context.Context, session *cdp.PageSession, contextID int, targetID, frameID, query string, opts locatorActionOptions, action string, snapshotRef bool) (string, *locatorFindResult, string, error) {
+	if snapshotRef {
+		objectID, _, err := resolveSnapshotElement(ctx, session, targetID, frameID, contextID, query)
+		return query, nil, objectID, err
+	}
+	selector, locator, err := resolveActionSelectorInContext(ctx, session, contextID, query, opts, action)
+	return selector, locator, "", err
+}
+
 func inputElementEvaluator(ctx context.Context, session *cdp.PageSession, contextID int, objectID string, inFrame bool) func(string, string, any) error {
 	return func(expression, operation string, out any) error {
 		if objectID != "" {
