@@ -1192,20 +1192,9 @@ func Ask(
 			)
 			data.Metadata["rendered_prompt_identity_proved"] =
 				renderedPromptMatched
-			textAnswerReady := !isImageTool(data.Tool) &&
-				renderedTextAnswerReady(rendered, prompt)
-			imageAnswerReady := isImageTool(data.Tool) &&
-				rendered.GeneratedImageReady
-			renderedTerminal := rendered.RouteMatches &&
-				rendered.ConversationID == conversationID &&
-				rendered.UserMessageCount == 1 &&
-				renderedPromptMatched &&
-				!rendered.Streaming &&
-				(textAnswerReady || imageAnswerReady) &&
-				(rendered.TerminalControl || imageAnswerReady)
-			if renderedTerminal {
+			if renderedStable >= 2 {
 				data.Text = strings.TrimSpace(rendered.Text)
-				if imageAnswerReady && !textAnswerReady {
+				if isImageTool(data.Tool) {
 					// The rendered turn can contain only UI controls such as
 					// "Edit". The image attachment is the answer; do not expose
 					// that control label as answer text.
@@ -1249,7 +1238,7 @@ func Ask(
 				data.Tool,
 				rendered,
 				renderedPromptMatched,
-				textAnswerReady,
+				!isImageTool(data.Tool) && renderedTextAnswerReady(rendered, prompt),
 			) {
 				_ = lease.MarkIncomplete(context.Background())
 				data.CompletionState = "incomplete"
@@ -2459,13 +2448,17 @@ func waitRenderedAnswer(
 	deadline time.Time,
 	poll time.Duration,
 ) (renderedObservation, int, int) {
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	var observation renderedObservation
 	lastResult := ""
 	stable := 0
 	attempts := 0
 	imagePendingReads := 0
 	imageRecoveryAttempted := false
-	for time.Now().Before(deadline) {
+	imageTool := isImageTool(tool)
+	promptFingerprint := fingerprintPrompt(prompt)
+	for ctx.Err() == nil {
 		attempts++
 		current := renderedObservation{}
 		if err := observeRendered(ctx, session, &current); err == nil {
@@ -2498,19 +2491,19 @@ func waitRenderedAnswer(
 			text := strings.TrimSpace(observation.Text)
 			promptMatched := renderedPromptMatches(
 				observation,
-				fingerprintPrompt(prompt),
+				promptFingerprint,
 			)
 			valid := observation.RouteMatches &&
 				observation.ConversationID == conversationID &&
 				observation.UserMessageCount == 1 &&
 				promptMatched &&
 				!observation.Streaming &&
-				((!isImageTool(tool) &&
+				((!imageTool && observation.TerminalControl &&
 					renderedTextAnswerReady(observation, prompt)) ||
-					(isImageTool(tool) && observation.GeneratedImageReady))
+					(imageTool && observation.GeneratedImageReady))
 			if valid {
 				resultKey := text
-				if isImageTool(tool) && observation.GeneratedImageReady {
+				if imageTool {
 					resultKey = fmt.Sprintf(
 						"image:%d",
 						observation.GeneratedImageCount,
@@ -2522,23 +2515,20 @@ func waitRenderedAnswer(
 					lastResult = resultKey
 					stable = 1
 				}
-				if observation.TerminalControl ||
-					(isImageTool(tool) && stable >= 2) {
+				if stable >= 2 {
 					return observation, stable, attempts
 				}
 			} else {
 				lastResult = ""
 				stable = 0
 			}
+		} else {
+			lastResult = ""
+			stable = 0
 		}
 		if !waitForObservation(ctx, poll, time.Until(deadline)) {
 			break
 		}
-	}
-	current := renderedObservation{}
-	if err := observeRendered(ctx, session, &current); err == nil {
-		current.ImageRecoveryAttempted = imageRecoveryAttempted
-		observation = current
 	}
 	return observation, stable, attempts
 }

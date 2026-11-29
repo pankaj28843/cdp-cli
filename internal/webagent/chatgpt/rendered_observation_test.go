@@ -143,11 +143,11 @@ func TestWaitRenderedAnswerShortCompletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := &selectionActivationClient{evaluation: value}
-			_, stable, _ := waitRenderedAnswer(context.Background(),
+			_, stable, attempts := waitRenderedAnswer(context.Background(),
 				newSelectionActivationSession(t, client), "synthetic-conversation",
 				prompt, "", time.Now().Add(30*time.Millisecond), time.Millisecond)
-			if got := stable > 0; got != test.want {
-				t.Fatalf("terminal stable reads = %d, want completion %t", stable, test.want)
+			if got := stable >= 2; got != test.want {
+				t.Fatalf("terminal stable reads = %d across %d attempts, want completion %t", stable, attempts, test.want)
 			}
 		})
 	}
