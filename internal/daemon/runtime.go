@@ -216,6 +216,7 @@ func IsInvocationLeaseNotFound(err error) bool {
 }
 
 type holdOptions struct {
+	trace                 *performanceTrace
 	contextOrigins        *contextOrigins
 	webAuthn              *webAuthnContexts
 	checkDesktop          func(context.Context) availability.Result
@@ -1348,6 +1349,7 @@ func holdConnection(ctx context.Context, stateDir, socketPath string, client *cd
 
 	cycleCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	opts.trace = &performanceTrace{}
 	opts.contextOrigins = &contextOrigins{
 		lifetime: cycleCtx, client: client,
 		origins: make(map[string]map[string]struct{}), pages: make(map[string]observedPage),
@@ -1661,6 +1663,25 @@ func handleRPC(ctx context.Context, conn net.Conn, client runtimeRPCClient, opts
 			return
 		}
 		writeRPCResult(responseCtx, conn, event)
+		return
+	case RPCMethodStartPerformanceTrace, RPCMethodStopPerformanceTrace, RPCMethodReleasePerformanceTrace:
+		var result any
+		var err error
+		switch req.Method {
+		case RPCMethodStartPerformanceTrace:
+			var id string
+			id, err = opts.trace.start(callCtx, client, req.Params)
+			result = map[string]string{"trace_id": id}
+		case RPCMethodStopPerformanceTrace:
+			err = opts.trace.stop(callCtx, client, req.SessionID)
+		case RPCMethodReleasePerformanceTrace:
+			opts.trace.release(client, req.SessionID)
+		}
+		if err != nil {
+			_ = writeRPCResponse(responseCtx, conn, rpcErrorResponseForError("performance_trace_failed", "lifecycle", err))
+			return
+		}
+		writeRPCResult(responseCtx, conn, result)
 		return
 	case RPCMethodFetchProtocol:
 		protocolURL, err := protocolURLFromEndpoint(client.Endpoint())

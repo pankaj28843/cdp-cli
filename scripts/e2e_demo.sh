@@ -222,6 +222,23 @@ fi
   | jq -e '.checks[] | select(.name == "browser_debug_endpoint" and .status == "pass")' >/dev/null
 "$binary" daemon start --browser-url "$browser_url" --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.ok == true and .daemon.state == "running"' >/dev/null
+trace_id="$("$binary" perf trace start --state-dir "$state_dir/cdp-state" --json | jq -er '.trace_id')"
+if "$binary" perf trace stop wrong-id --out "$state_dir/wrong-trace.json" --state-dir "$state_dir/cdp-state" --json >/dev/null 2>&1; then
+  echo "wrong trace ID was accepted" >&2
+  exit 1
+fi
+"$binary" perf trace stop "$trace_id" --out "$state_dir/perf-trace.json" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e --arg id "$trace_id" '.ok and .trace_id == $id and .trace.artifact.bytes > 0' >/dev/null
+jq -e '.traceEvents | length > 0' "$state_dir/perf-trace.json" >/dev/null
+expired_id="$("$binary" perf trace start --expires-in 1s --state-dir "$state_dir/cdp-state" --json | jq -er '.trace_id')"
+sleep 1.1
+new_trace_id="$("$binary" perf trace start --state-dir "$state_dir/cdp-state" --json | jq -er '.trace_id')"
+if "$binary" perf trace stop "$expired_id" --out "$state_dir/expired-trace.json" --state-dir "$state_dir/cdp-state" --json >/dev/null 2>&1; then
+  echo "expired trace ID was accepted" >&2
+  exit 1
+fi
+"$binary" perf trace stop "$new_trace_id" --out "$state_dir/new-trace.json" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok' >/dev/null
 preflight_readiness_output="$("$binary" browser preflight --open-readiness --open-url "$app_url?preflight-readiness=1" --state-dir "$state_dir/cdp-state" --json)"
 jq -e '.ok == true and .readiness.ok == true and .readiness.cleanup.attempted == true and .readiness.cleanup.closed == true and .readiness.cleanup.target_gone == true and (.readiness.cleanup.target_id | length > 0)' <<<"$preflight_readiness_output" >/dev/null
 set +e

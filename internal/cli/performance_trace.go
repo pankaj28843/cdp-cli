@@ -36,7 +36,11 @@ type traceEvent struct {
 }
 
 func startPerformanceTrace(ctx context.Context, client browserEventClient, sessionID string) error {
-	params := map[string]any{
+	return client.CallSession(ctx, sessionID, "Tracing.start", performanceTraceParams(), nil)
+}
+
+func performanceTraceParams() map[string]any {
+	return map[string]any{
 		"transferMode": "ReturnAsStream",
 		"traceConfig": map[string]any{
 			"recordMode": "recordContinuously",
@@ -48,7 +52,6 @@ func startPerformanceTrace(ctx context.Context, client browserEventClient, sessi
 			},
 		},
 	}
-	return client.CallSession(ctx, sessionID, "Tracing.start", params, nil)
 }
 
 func stopPerformanceTraceBestEffort(client browserEventClient, sessionID string) {
@@ -58,15 +61,19 @@ func stopPerformanceTraceBestEffort(client browserEventClient, sessionID string)
 }
 
 func finishPerformanceTrace(ctx context.Context, client browserEventClient, sessionID, outPath, redact string, maxBytes int) (performanceTraceResult, error) {
+	if err := client.CallSession(ctx, sessionID, "Tracing.end", map[string]any{}, nil); err != nil {
+		return performanceTraceResult{}, fmt.Errorf("end performance trace: %w", err)
+	}
+	handle, err := waitForTraceStream(ctx, client.ReadEvent, sessionID)
+	if err != nil {
+		return performanceTraceResult{}, err
+	}
+	return writePerformanceTrace(ctx, client, sessionID, handle, outPath, redact, maxBytes)
+}
+
+func writePerformanceTrace(ctx context.Context, client cdp.CommandClient, sessionID, handle, outPath, redact string, maxBytes int) (performanceTraceResult, error) {
 	redactor := artifacts.NewRedactor(redact)
 	result := performanceTraceResult{Safety: redactor.Metadata(strings.TrimSpace(outPath) != "", "performance traces can contain URLs, script names, and page data; keep unredacted traces local")}
-	if err := client.CallSession(ctx, sessionID, "Tracing.end", map[string]any{}, nil); err != nil {
-		return result, fmt.Errorf("end performance trace: %w", err)
-	}
-	handle, err := waitForTraceStream(ctx, client, sessionID)
-	if err != nil {
-		return result, err
-	}
 	var raw bytes.Buffer
 	stream, err := cdp.ReadIOStream(ctx, client, sessionID, handle, maxBytes, &raw)
 	result.Stream = stream
@@ -112,9 +119,9 @@ func finishPerformanceTrace(ctx context.Context, client browserEventClient, sess
 	return result, nil
 }
 
-func waitForTraceStream(ctx context.Context, client browserEventClient, sessionID string) (string, error) {
+func waitForTraceStream(ctx context.Context, readEvent func(context.Context) (cdp.Event, error), sessionID string) (string, error) {
 	for {
-		event, err := client.ReadEvent(ctx)
+		event, err := readEvent(ctx)
 		if err != nil {
 			return "", fmt.Errorf("wait for Tracing.tracingComplete: %w", err)
 		}

@@ -23,7 +23,7 @@ import (
 
 func (a *app) newPerfCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "perf", Short: "Collect lightweight performance diagnostics"}
-	cmd.AddCommand(a.newPerfSummaryCommand())
+	cmd.AddCommand(a.newPerfSummaryCommand(), a.newPerfTraceCommand())
 	return cmd
 }
 
