@@ -216,6 +216,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsCommand() *cobra.Command {
 	cmd.AddCommand(a.newWorkflowAgentChatGPTConversationsContinueCommand())
 	cmd.AddCommand(a.newWorkflowAgentChatGPTConversationsDetailCommand())
 	cmd.AddCommand(a.newWorkflowAgentChatGPTConversationsAwaitCommand())
+	cmd.AddCommand(a.newWorkflowAgentChatGPTDirectReadStatusCommand())
 	cmd.AddCommand(a.newWorkflowAgentChatGPTConversationsDeleteCommand())
 	cmd.AddCommand(a.newWorkflowAgentChatGPTConversationsDownloadArtifactCommand())
 	cmd.AddCommand(a.newWorkflowAgentChatGPTConversationsDownloadAttachmentsCommand())
@@ -722,6 +723,35 @@ func (a *app) newWorkflowAgentChatGPTConversationsDetailCommand() *cobra.Command
 	}
 	cmd.Flags().BoolVar(&turns, "turns", false, "include active-branch user and assistant text when the stored conversation is available")
 	return cmd
+}
+
+func (a *app) newWorkflowAgentChatGPTDirectReadStatusCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:     "read-status",
+		Short:   "Inspect the saved ChatGPT direct read schedule locally",
+		Long:    "Report persisted direct read timing from the local state store without contacting ChatGPT or opening Chrome.",
+		Example: "  cdp workflow agent chatgpt conversations read-status --json",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			state, err := a.stateStore()
+			if err != nil {
+				return err
+			}
+			store, err := chatgpt.NewStore(state.Dir)
+			if err != nil {
+				return err
+			}
+			status, err := store.DirectReadStatus()
+			if err != nil {
+				return commandError("chatgpt_read_status_unavailable", "internal", "Saved ChatGPT direct read timing is unavailable", ExitInternal, nil)
+			}
+			human := "No direct read schedule has been saved"
+			if status.NextReadAt != nil {
+				human = "Next direct read slot at " + status.NextReadAt.Format(time.RFC3339Nano)
+			}
+			return a.render(cmd.Context(), human, status)
+		},
+	}
 }
 
 func (a *app) newWorkflowAgentChatGPTConversationsAwaitCommand() *cobra.Command {

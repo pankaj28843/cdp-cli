@@ -41,6 +41,13 @@ func TestDirectReadBudgetSurvivesNewStoreAndShorterInterval(t *testing.T) {
 	if initial == nil || initial.code != "chatgpt_rate_limited" || !initial.retryAt.Equal(now.Add(15*time.Minute)) {
 		t.Fatalf("unexpected initial response: %+v", initial)
 	}
+	status, err := second.DirectReadStatus()
+	if err != nil || status.LastReadAt == nil || !status.LastReadAt.Equal(now) ||
+		status.NextReadAt == nil || !status.NextReadAt.Equal(initial.retryAt) ||
+		status.ThrottleUntil == nil || !status.ThrottleUntil.Equal(initial.retryAt) ||
+		status.IntervalMS != 120000 || len(requests) != 1 {
+		t.Fatalf("local status: %+v, error = %v, requests = %d", status, err, len(requests))
+	}
 	config.Store = second
 	config.MinAwaitInterval = 20 * time.Second
 	now = now.Add(2 * time.Minute)

@@ -2516,11 +2516,7 @@ func doChatGPTRequest(
 			failure.retryAt, failure.retryAuthoritative = retryAt, true
 		}
 		if budgetPath != "" {
-			next := nowForRead(config).Add(config.MinAwaitInterval)
-			if failure.retryAt.After(next) {
-				next = failure.retryAt
-			}
-			if err := persistDirectReadTime(budgetPath, next); err != nil {
+			if err := persistDirectReadCooldown(budgetPath, responseObservedAt, failure.retryAt); err != nil {
 				_ = response.Body.Close()
 				return nil, internalReadFailure("ChatGPT direct read cooldown could not be saved")
 			}

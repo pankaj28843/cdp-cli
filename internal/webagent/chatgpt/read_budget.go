@@ -2,6 +2,7 @@ package chatgpt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,28 +15,70 @@ type directReadBusy struct{ next time.Time }
 
 func (e *directReadBusy) Error() string { return "ChatGPT direct read interval is active" }
 
+const DirectReadStatusSchemaVersion = "chatgpt-direct-read-status/v1"
+
+type DirectReadStatus struct {
+	SchemaVersion string     `json:"schema_version"`
+	LastReadAt    *time.Time `json:"last_read_at,omitempty"`
+	NextReadAt    *time.Time `json:"next_read_at,omitempty"`
+	IntervalMS    int64      `json:"interval_ms,omitempty"`
+	ThrottleUntil *time.Time `json:"throttle_until,omitempty"`
+}
+
+func (s *Store) directReadBudgetPath() string {
+	return filepath.Join(filepath.Dir(s.templatePath), "next-direct-read")
+}
+
+func (s *Store) DirectReadStatus() (DirectReadStatus, error) {
+	return loadDirectReadStatus(s.directReadBudgetPath())
+}
+
+func loadDirectReadStatus(path string) (DirectReadStatus, error) {
+	status := DirectReadStatus{SchemaVersion: DirectReadStatusSchemaVersion}
+	data, err := artifacts.ReadOwnerOnlyFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return status, nil
+	}
+	if err != nil {
+		return status, err
+	}
+	if legacy, err := time.Parse(time.RFC3339Nano, string(data)); err == nil {
+		status.NextReadAt = &legacy
+		return status, nil
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		return status, err
+	}
+	if status.SchemaVersion != DirectReadStatusSchemaVersion || status.NextReadAt == nil || status.LastReadAt == nil || status.IntervalMS <= 0 {
+		return status, errors.New("invalid ChatGPT direct read state")
+	}
+	return status, nil
+}
+
 // reserveDirectRead holds the lock through response headers so another reader
 // cannot reserve a slot before a provider cooldown has been persisted.
 func reserveDirectRead(ctx context.Context, config ReadConfig) (*artifacts.OwnerOnlyFileLock, string, error) {
-	path := filepath.Join(filepath.Dir(config.Store.templatePath), "next-direct-read")
+	path := config.Store.directReadBudgetPath()
 	for {
 		lock, err := artifacts.AcquireOwnerOnlyFileLock(ctx, path+".lock")
 		if err != nil {
 			return nil, "", err
 		}
 		now := nowForRead(config)
-		data, err := artifacts.ReadOwnerOnlyFile(path)
-		var next time.Time
-		if err == nil {
-			next, err = time.Parse(time.RFC3339Nano, string(data))
-		} else if errors.Is(err, os.ErrNotExist) {
-			err = nil
+		status, err := loadDirectReadStatus(path)
+		var delay time.Duration
+		if status.NextReadAt != nil {
+			delay = status.NextReadAt.Sub(now)
 		}
-		delay := next.Sub(now)
 		if err == nil && delay <= 0 {
 			err = ctx.Err()
 			if err == nil {
-				err = persistDirectReadTime(path, now.Add(config.MinAwaitInterval))
+				last, next := now.UTC(), now.Add(config.MinAwaitInterval).UTC()
+				err = saveDirectReadStatus(path, DirectReadStatus{
+					SchemaVersion: DirectReadStatusSchemaVersion,
+					LastReadAt:    &last, NextReadAt: &next,
+					IntervalMS: config.MinAwaitInterval.Milliseconds(),
+				})
 			}
 			if err == nil {
 				return lock, path, nil
@@ -46,7 +89,7 @@ func reserveDirectRead(ctx context.Context, config ReadConfig) (*artifacts.Owner
 			return nil, "", err
 		}
 		if !config.WaitForReadBudget {
-			return nil, "", &directReadBusy{next: next}
+			return nil, "", &directReadBusy{next: *status.NextReadAt}
 		}
 		if err := waitReadDelay(ctx, config, delay); err != nil {
 			return nil, "", err
@@ -54,6 +97,30 @@ func reserveDirectRead(ctx context.Context, config ReadConfig) (*artifacts.Owner
 	}
 }
 
-func persistDirectReadTime(path string, next time.Time) error {
-	return artifacts.WriteOwnerOnlyFileAtomic(path, []byte(next.UTC().Format(time.RFC3339Nano)))
+func saveDirectReadStatus(path string, status DirectReadStatus) error {
+	data, err := json.Marshal(status)
+	if err != nil {
+		return err
+	}
+	return artifacts.WriteOwnerOnlyFileAtomic(path, data)
+}
+
+func persistDirectReadCooldown(path string, observedAt, retryAt time.Time) error {
+	status, err := loadDirectReadStatus(path)
+	if err != nil {
+		return err
+	}
+	if status.NextReadAt == nil || status.LastReadAt == nil {
+		return errors.New("ChatGPT direct read reservation is missing")
+	}
+	until := retryAt.UTC()
+	status.ThrottleUntil = &until
+	next := observedAt.Add(time.Duration(status.IntervalMS) * time.Millisecond).UTC()
+	if until.After(next) {
+		next = until
+	}
+	if next.After(*status.NextReadAt) {
+		status.NextReadAt = &next
+	}
+	return saveDirectReadStatus(path, status)
 }

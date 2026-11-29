@@ -88,6 +88,17 @@ func schemaCatalog() map[string]schemaInfo {
 				{Name: "receipt_path", Type: "string", Required: true, Description: "Path to the new owner-only receipt usable by ask --clear-owned-restored-draft-from."},
 			},
 		},
+		"chatgpt-direct-read-status": {
+			Name:        "chatgpt-direct-read-status",
+			Description: "Local timing for the shared ChatGPT direct conversation read budget.",
+			Fields: []schemaField{
+				{Name: "schema_version", Type: "string", Required: true, Description: "Currently chatgpt-direct-read-status/v1."},
+				{Name: "last_read_at", Type: "string", Description: "UTC time the last direct read slot was reserved."},
+				{Name: "next_read_at", Type: "string", Description: "Earliest UTC time another direct read slot can be reserved."},
+				{Name: "interval_ms", Type: "integer", Description: "Configured interval in milliseconds for the last reservation."},
+				{Name: "throttle_until", Type: "string", Description: "UTC retry time reported or estimated after a provider throttle on the last reservation."},
+			},
+		},
 		"chatgpt-conversation-detail": {
 			Name:        "chatgpt-conversation-detail",
 			Description: "ChatGPT conversation detail data inside the webagent-operation envelope.",
