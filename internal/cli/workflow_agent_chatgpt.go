@@ -725,15 +725,18 @@ func (a *app) newWorkflowAgentChatGPTConversationsDetailCommand() *cobra.Command
 }
 
 func (a *app) newWorkflowAgentChatGPTConversationsAwaitCommand() *cobra.Command {
-	var wait time.Duration
+	var wait, interval time.Duration
 	cmd := &cobra.Command{
 		Use:   "await CONVERSATION_ID",
 		Short: "Wait for one exact ChatGPT conversation to become terminal",
 		Long: "Poll the exact hydrated conversation detail through direct stable HTTP first. " +
 			"An eligible auth/transport failure may lazily self-heal one headed read target; this never resubmits the conversation.",
-		Example: "  cdp workflow agent chatgpt conversations await CONVERSATION_ID --wait 40m --timeout 40m30s --json",
+		Example: "  cdp workflow agent chatgpt conversations await CONVERSATION_ID --wait 40m --min-read-interval 30s --timeout 40m30s --json",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if interval < 20*time.Second {
+				return commandError("usage", "usage", "--min-read-interval must be at least 20s", ExitUsage, nil)
+			}
 			ctx, cancel := a.commandContextWithDefault(cmd, wait+30*time.Second)
 			defer cancel()
 			config, unavailable := a.chatgptReadConfig(
@@ -747,6 +750,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsAwaitCommand() *cobra.Command 
 					*unavailable,
 				)
 			}
+			config.MinAwaitInterval = interval
 			result := chatgpt.AwaitConversation(ctx, config, args[0], wait)
 			return a.renderWebAgentResult(
 				ctx,
@@ -756,6 +760,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsAwaitCommand() *cobra.Command 
 		},
 	}
 	cmd.Flags().DurationVar(&wait, "wait", 3*time.Minute, "maximum exact-detail wait")
+	cmd.Flags().DurationVar(&interval, "min-read-interval", 2*time.Minute, "minimum delay between repeated detail reads in this await; longer provider cooldowns take precedence")
 	return cmd
 }
 

@@ -2106,6 +2106,11 @@ func TestAwaitRetriesRateLimitWithinDeadline(t *testing.T) {
 			wantWait:   time.Second,
 		},
 		{
+			name:       "single HTTP date controls retry",
+			retryAfter: []string{"Mon, 27 Jul 2026 12:00:01 GMT"},
+			wantWait:   time.Second,
+		},
+		{
 			name:        "non-fitting provider delay stops without early retry",
 			retryAfter:  []string{"30"},
 			wantLimited: true,
@@ -3520,6 +3525,44 @@ func TestConversationTurnsFollowVisibleActiveBranch(t *testing.T) {
 		got, _ = parseConversationDetailPayload(data, payload, 200)
 		if got.Turns != nil {
 			t.Fatalf("invalid parent %q produced turns", parent)
+		}
+	}
+}
+
+func TestConversationAwaitIntervalAndRetryAfter(t *testing.T) {
+	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
+	config := ReadConfig{Now: func() time.Time { return now }, MinAwaitInterval: 20 * time.Second}
+	for _, tc := range []struct {
+		name, header  string
+		want          time.Duration
+		authoritative bool
+	}{
+		{name: "fallback cooldown", want: 15 * time.Minute},
+		{name: "seconds", header: "45", want: 45 * time.Second, authoritative: true},
+		{name: "invalid", header: "invalid", want: 15 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at, authoritative := retryAtFromHeader(tc.header, now)
+			if at.Sub(now) != tc.want || authoritative != tc.authoritative {
+				t.Fatalf("retry after %v, authoritative %t", at.Sub(now), authoritative)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		retry time.Duration
+		want  time.Duration
+	}{
+		{want: 20 * time.Second},
+		{retry: time.Second, want: 20 * time.Second},
+		{retry: time.Minute, want: time.Minute},
+	} {
+		var failure *readFailure
+		if tc.retry > 0 {
+			failure = &readFailure{errClass: "rate_limit", retryAt: now.Add(tc.retry)}
+		}
+		got, bounded, ok := nextConversationAwaitDelay(config, failure, defaultAwaitDelays, 1, now.Add(2*time.Minute))
+		if got != tc.want || bounded || !ok {
+			t.Fatalf("delay %v, bounded %t, ok %t, want %v", got, bounded, ok, tc.want)
 		}
 	}
 }

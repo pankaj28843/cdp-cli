@@ -337,6 +337,8 @@ done
 agent_help="$("$binary" workflow agent --help)"
 grep -q 'agents.google.exclusive_ai_mode' <<<"$agent_help"
 grep -q -- '--google-ai auto|mode|off' <<<"$agent_help"
+await_help="$("$binary" workflow agent chatgpt conversations await --help)"
+rg -q -- '--min-read-interval duration.*\(default 2m0s\)' <<<"$await_help"
 chatgpt_attachment_help="$("$binary" workflow agent chatgpt conversations download-attachments --help)"
 chatgpt_quota_help="$("$binary" workflow agent chatgpt quota --help)"
 grep -q 'direct authenticated GET' <<<"$chatgpt_quota_help"

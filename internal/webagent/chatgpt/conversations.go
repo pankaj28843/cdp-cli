@@ -65,15 +65,16 @@ var (
 )
 
 type ReadConfig struct {
-	Store           *Store
-	BrowserConfig   *BrowserConfig
-	BrowserFallback func(context.Context) (*BrowserConfig, error)
-	HTTPClient      *http.Client
-	BuildCommit     string
-	Now             func() time.Time
-	Wait            func(context.Context, time.Duration) error
-	AwaitDelays     []time.Duration
-	IncludeTurns    bool
+	Store            *Store
+	BrowserConfig    *BrowserConfig
+	BrowserFallback  func(context.Context) (*BrowserConfig, error)
+	HTTPClient       *http.Client
+	BuildCommit      string
+	Now              func() time.Time
+	Wait             func(context.Context, time.Duration) error
+	AwaitDelays      []time.Duration
+	MinAwaitInterval time.Duration
+	IncludeTurns     bool
 }
 
 type ConversationSummary struct {
@@ -712,7 +713,7 @@ func resolveBrowserFallback(
 func nextAwaitDelay(
 	delays []time.Duration,
 	attempt int,
-	remaining time.Duration,
+	remaining, minimum time.Duration,
 ) (time.Duration, bool, bool) {
 	if len(delays) == 0 || attempt < 1 || remaining <= 0 {
 		return 0, false, false
@@ -721,7 +722,7 @@ func nextAwaitDelay(
 	if index >= len(delays) {
 		index = len(delays) - 1
 	}
-	delay := delays[index]
+	delay := max(delays[index], minimum)
 	if delay <= 0 {
 		return 0, false, false
 	}
@@ -747,13 +748,16 @@ func nextConversationAwaitDelay(
 			if !failure.retryAt.Before(deadline) {
 				return 0, false, false
 			}
-			return failure.retryAt.Sub(now), false, true
+			delay := max(failure.retryAt.Sub(now), config.MinAwaitInterval)
+			remaining := deadline.Sub(now)
+			return min(delay, remaining), delay >= remaining, true
 		}
 	}
 	return nextAwaitDelay(
 		delays,
 		attempt,
 		deadline.Sub(now),
+		config.MinAwaitInterval,
 	)
 }
 
@@ -2469,7 +2473,7 @@ func doChatGPTRequest(
 		return response, nil
 	}
 	responseObservedAt := nowForRead(config)
-	retryAfter := strings.Join(response.Header.Values("Retry-After"), ", ")
+	retryAfter := response.Header.Values("Retry-After")
 	_, bodyErr := readBoundedBody(response.Body)
 	_ = response.Body.Close()
 	if errors.Is(bodyErr, errResponseBodyReadIncomplete) {
@@ -2494,10 +2498,14 @@ func doChatGPTRequest(
 		failure.code = "chatgpt_rate_limited"
 		failure.errClass = "rate_limit"
 		failure.message = "ChatGPT candidate HTTP read was rate limited"
-		failure.retryAt, failure.retryAuthoritative = retryAtFromHeader(
-			retryAfter,
-			responseObservedAt,
-		)
+		retryValue := ""
+		if len(retryAfter) == 1 {
+			retryValue = strings.TrimSpace(retryAfter[0])
+		}
+		failure.retryAt, failure.retryAuthoritative = retryAtFromHeader(retryValue, responseObservedAt)
+		if retryAt, err := http.ParseTime(retryValue); err == nil && !retryAt.Before(responseObservedAt) {
+			failure.retryAt, failure.retryAuthoritative = retryAt, true
+		}
 	}
 	return nil, failure
 }
@@ -2790,16 +2798,13 @@ func nowForRead(config ReadConfig) time.Time {
 
 func retryAtFromHeader(value string, now time.Time) (time.Time, bool) {
 	value = strings.TrimSpace(value)
-	if value == "" {
-		return now.Add(5 * time.Minute), false
-	}
-	if value[0] >= '0' && value[0] <= '9' {
+	if value != "" && value[0] >= '0' && value[0] <= '9' {
 		if seconds, err := strconv.ParseInt(value, 10, 64); err == nil &&
 			seconds <= int64(time.Duration(1<<63-1)/time.Second) {
 			return now.Add(time.Duration(seconds) * time.Second), true
 		}
 	}
-	return now.Add(5 * time.Minute), false
+	return now.Add(15 * time.Minute), false
 }
 
 func internalReadFailure(message string) *readFailure {
