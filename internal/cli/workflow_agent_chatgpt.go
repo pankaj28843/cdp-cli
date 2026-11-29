@@ -751,6 +751,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsAwaitCommand() *cobra.Command 
 				)
 			}
 			config.MinAwaitInterval = interval
+			config.WaitForReadBudget = true
 			result := chatgpt.AwaitConversation(ctx, config, args[0], wait)
 			return a.renderWebAgentResult(
 				ctx,
@@ -760,7 +761,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsAwaitCommand() *cobra.Command 
 		},
 	}
 	cmd.Flags().DurationVar(&wait, "wait", 3*time.Minute, "maximum exact-detail wait")
-	cmd.Flags().DurationVar(&interval, "min-read-interval", 2*time.Minute, "minimum delay between repeated detail reads in this await; longer provider cooldowns take precedence")
+	cmd.Flags().DurationVar(&interval, "min-read-interval", 2*time.Minute, "minimum observation interval for direct reads and repeated await checks; longer cooldowns take precedence")
 	return cmd
 }
 
@@ -1289,8 +1290,9 @@ func (a *app) chatgptReadConfig(
 		return chatgpt.ReadConfig{}, &result
 	}
 	return chatgpt.ReadConfig{
-		Store:       store,
-		BuildCommit: a.build.Commit,
+		Store:            store,
+		BuildCommit:      a.build.Commit,
+		MinAwaitInterval: 2 * time.Minute,
 		BrowserFallback: func(
 			fallbackCtx context.Context,
 		) (*chatgpt.BrowserConfig, error) {

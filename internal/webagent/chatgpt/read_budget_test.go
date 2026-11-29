@@ -1,0 +1,67 @@
+package chatgpt
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestDirectReadBudgetSurvivesNewStoreAndShorterInterval(t *testing.T) {
+	root := t.TempDir()
+	first, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	requests := make(chan struct{}, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests <- struct{}{}
+		w.Header().Set("Retry-After", "900")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	config := ReadConfig{Store: first, MinAwaitInterval: 2 * time.Minute, Now: func() time.Time { return now }}
+	read := func(ctx context.Context) *readFailure {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, failure := doChatGPTRequest(config, request)
+		return failure
+	}
+	ctx := context.Background()
+	initial := read(ctx)
+	if initial == nil || initial.code != "chatgpt_rate_limited" || !initial.retryAt.Equal(now.Add(15*time.Minute)) {
+		t.Fatalf("unexpected initial response: %+v", initial)
+	}
+	config.Store = second
+	config.MinAwaitInterval = 20 * time.Second
+	now = now.Add(2 * time.Minute)
+	blocked := read(ctx)
+	if blocked == nil || blocked.code != "chatgpt_direct_read_deferred" || !blocked.retryAt.Equal(initial.retryAt) {
+		t.Fatalf("unexpected deferred response: %+v", blocked)
+	}
+	config.WaitForReadBudget = true
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if read(canceled) == nil || len(requests) != 1 {
+		t.Fatal("a deferred or canceled reader reached the provider")
+	}
+	config.Wait = func(_ context.Context, delay time.Duration) error {
+		if delay != 13*time.Minute {
+			t.Fatalf("shared cooldown wait = %v", delay)
+		}
+		now = now.Add(delay)
+		return nil
+	}
+	if result := read(ctx); result == nil || result.code != "chatgpt_rate_limited" || len(requests) != 2 {
+		t.Fatalf("read after cooldown: %+v, requests = %d", result, len(requests))
+	}
+}

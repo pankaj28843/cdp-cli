@@ -65,16 +65,17 @@ var (
 )
 
 type ReadConfig struct {
-	Store            *Store
-	BrowserConfig    *BrowserConfig
-	BrowserFallback  func(context.Context) (*BrowserConfig, error)
-	HTTPClient       *http.Client
-	BuildCommit      string
-	Now              func() time.Time
-	Wait             func(context.Context, time.Duration) error
-	AwaitDelays      []time.Duration
-	MinAwaitInterval time.Duration
-	IncludeTurns     bool
+	Store             *Store
+	BrowserConfig     *BrowserConfig
+	BrowserFallback   func(context.Context) (*BrowserConfig, error)
+	HTTPClient        *http.Client
+	BuildCommit       string
+	Now               func() time.Time
+	Wait              func(context.Context, time.Duration) error
+	AwaitDelays       []time.Duration
+	MinAwaitInterval  time.Duration
+	WaitForReadBudget bool
+	IncludeTurns      bool
 }
 
 type ConversationSummary struct {
@@ -2461,6 +2462,23 @@ func doChatGPTRequest(
 			},
 		}
 	}
+	var budgetPath string
+	if config.MinAwaitInterval > 0 && config.Store != nil {
+		lock, path, err := reserveDirectRead(request.Context(), config)
+		if err != nil {
+			var busy *directReadBusy
+			if errors.As(err, &busy) {
+				return nil, &readFailure{
+					code: "chatgpt_direct_read_deferred", errClass: "timeout",
+					message: "ChatGPT direct read is deferred by the shared observation budget; retry at retry_at",
+					retryAt: busy.next,
+				}
+			}
+			return nil, internalReadFailure("ChatGPT direct read budget is unavailable")
+		}
+		defer lock.Release()
+		budgetPath = path
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, &readFailure{
@@ -2474,15 +2492,6 @@ func doChatGPTRequest(
 	}
 	responseObservedAt := nowForRead(config)
 	retryAfter := response.Header.Values("Retry-After")
-	_, bodyErr := readBoundedBody(response.Body)
-	_ = response.Body.Close()
-	if errors.Is(bodyErr, errResponseBodyReadIncomplete) {
-		return nil, &readFailure{
-			code:     "chatgpt_http_unavailable",
-			errClass: "connection",
-			message:  "ChatGPT candidate HTTP response body could not be read completely",
-		}
-	}
 	failure := &readFailure{
 		code:       "chatgpt_http_failed",
 		errClass:   "provider",
@@ -2505,6 +2514,27 @@ func doChatGPTRequest(
 		failure.retryAt, failure.retryAuthoritative = retryAtFromHeader(retryValue, responseObservedAt)
 		if retryAt, err := http.ParseTime(retryValue); err == nil && !retryAt.Before(responseObservedAt) {
 			failure.retryAt, failure.retryAuthoritative = retryAt, true
+		}
+		if budgetPath != "" {
+			next := nowForRead(config).Add(config.MinAwaitInterval)
+			if failure.retryAt.After(next) {
+				next = failure.retryAt
+			}
+			if err := persistDirectReadTime(budgetPath, next); err != nil {
+				_ = response.Body.Close()
+				return nil, internalReadFailure("ChatGPT direct read cooldown could not be saved")
+			}
+		}
+		_ = response.Body.Close()
+		return nil, failure
+	}
+	_, bodyErr := readBoundedBody(response.Body)
+	_ = response.Body.Close()
+	if errors.Is(bodyErr, errResponseBodyReadIncomplete) {
+		return nil, &readFailure{
+			code:     "chatgpt_http_unavailable",
+			errClass: "connection",
+			message:  "ChatGPT candidate HTTP response body could not be read completely",
 		}
 	}
 	return nil, failure
