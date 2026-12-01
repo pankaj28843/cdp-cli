@@ -24,6 +24,7 @@ func testConfig() Config {
 		LocalBaseURL:         "http://example.test:9000/v1",
 		LocalRealtimeBaseURL: "ws://example.test:9001/v1",
 		LocalAPIKey:          "local-key",
+		OpenAIAPIKey:         "synthetic-openai-key",
 		MaxAudioBytes:        512 << 20,
 		AuthRefreshInterval:  10 * time.Minute,
 		AuthRefreshOffset:    4 * time.Minute,
@@ -32,6 +33,26 @@ func testConfig() Config {
 		Path:                 "/opt/homebrew/bin:/usr/bin:/bin",
 	}
 	return config
+}
+
+func TestOpenAIAPIKeyLivesOnlyInOwnerEnvironment(t *testing.T) {
+	paths, err := PathsForHome("/synthetic-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts, err := Render(PlatformLinux, testConfig(), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(artifacts[0].Data), "synthetic-openai-key") {
+		t.Fatal("API key leaked into service unit")
+	}
+	if !strings.Contains(string(artifacts[1].Data), "CDP_TRANSCRIPTION_OPENAI_API_KEY") || !strings.Contains(string(artifacts[1].Data), "synthetic-openai-key") {
+		t.Fatal("owner environment omitted API credential")
+	}
+	if artifacts[1].Mode != 0o600 {
+		t.Fatal("API environment is not owner-only")
+	}
 }
 
 func TestRenderLaunchAgentIsOwnerScopedAndRestartable(t *testing.T) {

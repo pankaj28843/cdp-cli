@@ -56,6 +56,7 @@ type Config struct {
 	LocalBaseURL               string
 	LocalRealtimeBaseURL       string
 	LocalAPIKey                string
+	OpenAIAPIKey               string
 	MaxAudioBytes              int64
 	AuthRefreshMode            transcriptionapi.AuthRefreshMode
 	ExternalAuthRefreshCommand string
@@ -190,6 +191,7 @@ func (c Config) Environment() map[string]string {
 		"CDP_TRANSCRIPTION_LOCAL_BASE_URL":                c.LocalBaseURL,
 		"CDP_TRANSCRIPTION_LOCAL_REALTIME_BASE_URL":       c.LocalRealtimeBaseURL,
 		"CDP_TRANSCRIPTION_LOCAL_API_KEY":                 c.LocalAPIKey,
+		"CDP_TRANSCRIPTION_OPENAI_API_KEY":                c.OpenAIAPIKey,
 		"CDP_TRANSCRIPTION_MAX_AUDIO_BYTES":               strconv.FormatInt(c.MaxAudioBytes, 10),
 		"CDP_TRANSCRIPTION_AUTH_REFRESH_MODE":             string(authRefreshMode),
 		"CDP_TRANSCRIPTION_EXTERNAL_AUTH_REFRESH_COMMAND": c.ExternalAuthRefreshCommand,
