@@ -235,7 +235,7 @@ func (a *app) newTranscriptionServeCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&address, "address", envDefault("CDP_TRANSCRIPTION_ADDRESS", transcriptionapi.DefaultListenAddress), "primary listen address; defaults to [::]:28765 (dual-stack wildcard where IPv6 is enabled)")
 	cmd.Flags().StringVar(&httpAddress, "http-address", envDefault("CDP_TRANSCRIPTION_HTTP_ADDRESS", transcriptionapi.DefaultHTTPListenAddress), "cleartext companion listen address; defaults to [::]:28766 (dual-stack wildcard where IPv6 is enabled)")
-	cmd.Flags().StringVar(&defaultProvider, "default-provider", envDefault("CDP_TRANSCRIPTION_PROVIDER", string(transcriptionapi.ProviderLocal)), "default provider: local, bing-web, chatgpt-web, claude-web, gemini-web, or microsoft-365-web")
+	cmd.Flags().StringVar(&defaultProvider, "default-provider", envDefault("CDP_TRANSCRIPTION_PROVIDER", string(transcriptionapi.ProviderLocal)), "default provider: local, openai-api, bing-web, chatgpt-web, claude-web, gemini-web, or microsoft-365-web")
 	cmd.Flags().StringSliceVar(&allowedProviders, "providers", envStringSlice("CDP_TRANSCRIPTION_PROVIDERS"), "provider allowlist; repeat or comma-separate (default: all configured providers)")
 	cmd.Flags().StringVar(&localBaseURL, "local-base-url", os.Getenv("CDP_TRANSCRIPTION_LOCAL_BASE_URL"), "local OpenAI-compatible provider base URL, usually ending in /v1")
 	cmd.Flags().StringVar(&localRealtimeBaseURL, "local-realtime-base-url", os.Getenv("CDP_TRANSCRIPTION_LOCAL_REALTIME_BASE_URL"), "optional separate local realtime provider base URL, usually ending in /v1")
@@ -292,7 +292,14 @@ func (a *app) transcriptionRegistry(ctx context.Context, localBaseURL, localReal
 	if err != nil {
 		return nil, err
 	}
-	providers := make([]transcriptionapi.Provider, 0, 6)
+	providers := make([]transcriptionapi.Provider, 0, 7)
+	if apiKey := transcriptionOpenAIAPIKey(); apiKey != "" {
+		provider, err := transcriptionapi.NewOpenAIAPIProvider(apiKey)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, provider)
+	}
 	if strings.TrimSpace(localBaseURL) != "" {
 		localProvider, err := transcriptionapi.NewOpenAIHTTPProvider(
 			transcriptionapi.ProviderLocal,
@@ -336,6 +343,15 @@ func (a *app) transcriptionRegistry(ctx context.Context, localBaseURL, localReal
 		return nil, err
 	}
 	return transcriptionapi.NewRegistryWithPolicy(policy, providers...), nil
+}
+
+// Read the credential only in the service process. Dedicated service state may
+// override the ordinary SDK environment without changing other API clients.
+func transcriptionOpenAIAPIKey() string {
+	if value := strings.TrimSpace(os.Getenv("CDP_TRANSCRIPTION_OPENAI_API_KEY")); value != "" {
+		return value
+	}
+	return strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
 }
 
 // headedProviderRepairMayUseOwnedTarget keeps transcription independent of
