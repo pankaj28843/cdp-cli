@@ -28,6 +28,7 @@ type ProviderID string
 
 const (
 	ProviderLocal   ProviderID = "local"
+	ProviderOpenAI  ProviderID = "openai-api"
 	ProviderBing    ProviderID = "bing-web"
 	ProviderChatGPT ProviderID = "chatgpt-web"
 	ProviderClaude  ProviderID = "claude-web"

@@ -67,6 +67,7 @@
                 "properties": {
                   "file": { "type": "string", "format": "binary", "description": "mp3, mp4, mpeg, mpga, m4a, wav, or webm" },
                   "model": { "type": "string", "example": "whisper-1" },
+                  "provider": { "type": "string", "description": "Configured provider ID, including local, openai-api, bing-web, chatgpt-web, claude-web, gemini-web, or microsoft-365-web. The paid openai-api provider requires model=gpt-transcribe for completed files." },
                   "duration_ms": { "type": "integer", "minimum": 0, "description": "Optional VoxInput extension used by browser-backed adapters when duration is known at capture time." },
                   "language": { "type": "string", "example": "en" },
                   "prompt": { "type": "string" },
@@ -124,7 +125,7 @@
     "/v1/realtime": {
       "get": {
         "summary": "Open an OpenAI-shaped realtime transcription WebSocket",
-        "description": "Use the WebSocket upgrade with intent=transcription or the OpenAI-compatible model query. Send session.update, input_audio_buffer.append with base64 24 kHz mono signed 16-bit PCM, then input_audio_buffer.commit.",
+        "description": "Use the WebSocket upgrade with intent=transcription or the OpenAI-compatible model query. Send session.update, input_audio_buffer.append with base64 24 kHz mono signed 16-bit PCM, then input_audio_buffer.commit. For paid OpenAI realtime transcription select session.provider=openai-api and session.model=gpt-live-transcribe. It emits delta events while audio arrives; manual commit ends the recording and returns one authoritative completed event. The service owns the upstream API credential and protocol.",
         "parameters": [{ "name": "intent", "in": "query", "required": false, "schema": { "type": "string", "enum": ["transcription"] } }, { "name": "model", "in": "query", "required": false, "schema": { "type": "string", "default": "whisper-1" } }],
         "x-websocket": {
           "client_events": ["session.update", "input_audio_buffer.append", "input_audio_buffer.commit"],
