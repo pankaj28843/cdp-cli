@@ -104,12 +104,15 @@ done
 
 assert_provider() {
   local provider="$1"
-  local payload response status
+  local payload response status model=whisper-1
+  if [[ "$provider" == openai-api ]]; then
+    model=gpt-transcribe
+  fi
   payload="$(curl --noproxy '*' --connect-timeout 8 --max-time 720 \
     --show-error --silent --write-out $'\n%{http_code}' \
     -H "X-Request-ID: public-live-$provider-$$" \
     -F "file=@$fixture;type=audio/webm" \
-    -F 'model=whisper-1' \
+    -F "model=$model" \
     -F 'response_format=text' \
     -F "provider=$provider" \
     "$service_url/v1/audio/transcriptions")"
