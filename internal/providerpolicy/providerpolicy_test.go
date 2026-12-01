@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func TestOpenAIAPIPolicyIsIndependentOfChatGPTWeb(t *testing.T) {
+	policy, err := New([]string{"openai-api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !policy.IsDisabled("openai-api") || !policy.IsEnabled("chatgpt-web") {
+		t.Fatal("paid API and browser policies were coupled")
+	}
+}
+
 func TestNormalizeCanonicalizesAliasesAndSorts(t *testing.T) {
 	got, err := Normalize([]string{" Microsoft-365-web ", "CHATGPT"})
 	if err != nil {
@@ -56,8 +66,8 @@ func TestPolicyDecisionsAreDefaultEnabledAndExplicitlyDisabled(t *testing.T) {
 
 func TestDescriptorsAreCanonicalAndDeterministicallySorted(t *testing.T) {
 	descriptors := Descriptors()
-	if len(descriptors) != 9 {
-		t.Fatalf("descriptor count = %d, want 9", len(descriptors))
+	if len(descriptors) != 10 {
+		t.Fatalf("descriptor count = %d, want 10", len(descriptors))
 	}
 	for index := 1; index < len(descriptors); index++ {
 		if descriptors[index-1].ID >= descriptors[index].ID {
@@ -85,6 +95,7 @@ func TestOnlyStandaloneTranscriptionProvidersHaveTranscriptionIDs(t *testing.T) 
 		ProviderClaude:  "claude-web",
 		ProviderGemini:  "gemini-web",
 		ProviderM365:    "microsoft-365-web",
+		ProviderOpenAI:  "openai-api",
 	}
 	for _, descriptor := range Descriptors() {
 		if descriptor.TranscriptionID == "" {

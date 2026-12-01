@@ -18,6 +18,7 @@ const (
 	ProviderGemini      ProviderID = "gemini"
 	ProviderGrok        ProviderID = "grok"
 	ProviderM365        ProviderID = "m365"
+	ProviderOpenAI      ProviderID = "openai"
 	ProviderPerplexity  ProviderID = "perplexity"
 	ProviderTripadvisor ProviderID = "tripadvisor"
 )
@@ -44,6 +45,7 @@ var descriptors = []Descriptor{
 	{ID: ProviderChatGPT, DisplayName: "ChatGPT", Aliases: []string{"chatgpt", "chatgpt-web"}, TranscriptionID: "chatgpt-web"},
 	{ID: ProviderClaude, DisplayName: "Claude", Aliases: []string{"claude", "claude-web"}, TranscriptionID: "claude-web"},
 	{ID: ProviderGemini, DisplayName: "Gemini", Aliases: []string{"gemini", "gemini-web"}, TranscriptionID: "gemini-web"},
+	{ID: ProviderOpenAI, DisplayName: "OpenAI API", Aliases: []string{"openai", "openai-api"}, TranscriptionID: "openai-api", TranscriptionOnly: true},
 	{ID: ProviderGrok, DisplayName: "Grok", Aliases: []string{"grok", "grok-web"}},
 	{ID: ProviderM365, DisplayName: "Microsoft 365 Copilot", Aliases: []string{
 		"m365", "microsoft365", "microsoft-365", "microsoft365-web", "microsoft-365-web", "copilot",
