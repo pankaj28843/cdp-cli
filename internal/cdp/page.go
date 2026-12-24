@@ -84,6 +84,15 @@ func CreateTargetWithClient(ctx context.Context, client CommandClient, rawURL st
 }
 
 func CreateTargetInContext(ctx context.Context, client CommandClient, rawURL, browserContextID string) (string, error) {
+	return CreatePage(ctx, client, rawURL, PageOptions{BrowserContextID: browserContextID})
+}
+
+type PageOptions struct {
+	BrowserContextID string
+	Background       bool
+}
+
+func CreatePage(ctx context.Context, client CommandClient, rawURL string, opts PageOptions) (string, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return "", fmt.Errorf("url is required")
@@ -92,8 +101,11 @@ func CreateTargetInContext(ctx context.Context, client CommandClient, rawURL, br
 		TargetID string `json:"targetId"`
 	}
 	params := map[string]any{"url": rawURL}
-	if browserContextID != "" {
-		params["browserContextId"] = browserContextID
+	if opts.Background {
+		params["background"] = true
+	}
+	if opts.BrowserContextID != "" {
+		params["browserContextId"] = opts.BrowserContextID
 	}
 	if err := client.Call(ctx, "Target.createTarget", params, &result); err != nil {
 		return "", err

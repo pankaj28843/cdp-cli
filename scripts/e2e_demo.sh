@@ -455,9 +455,13 @@ if [[ -e "$future_interaction_ready_file" ]]; then
 fi
 reuse_open_output="$("$binary" open "$app_url?cdp_reused=1" --reuse --url-contains "$app_url" --budget-summary --state-dir "$state_dir/cdp-state" --json)"
 jq -e '.ok == true and .action == "reused" and .reused == true and .created == false and .reuse.matched == true and .tab_budget.policy == "reuse_url_contains" and .tab_budget.cleanup_status == "skipped_reused_tab" and .tab_budget.managed_tab_created == false and (.tab_budget.before.tab_count >= 1) and (.tab_budget.after.tab_count == .tab_budget.before.tab_count)' <<<"$reuse_open_output" >/dev/null
-task_open_output="$("$binary" open "$app_url?cdp_task_owned=1" --run-id demo-run --task-id demo-child --root-task-id demo-root --parent-task-id demo-root --state-dir "$state_dir/cdp-state" --json)"
-jq -e '.ok == true and .run_id == "demo-run" and .task_id == "demo-child" and .root_task_id == "demo-root" and .parent_task_id == "demo-root" and .created_by == "cdp" and (.target_task_ids[.page.id] == "demo-child")' <<<"$task_open_output" >/dev/null
+task_open_output="$("$binary" open "$app_url?cdp_task_owned=1" --background --created-by demo-background --run-id demo-run --task-id demo-child --root-task-id demo-root --parent-task-id demo-root --state-dir "$state_dir/cdp-state" --json)"
+jq -e '.ok == true and .run_id == "demo-run" and .task_id == "demo-child" and .root_task_id == "demo-root" and .parent_task_id == "demo-root" and .created_by == "demo-background" and (.target_task_ids[.page.id] == "demo-child")' <<<"$task_open_output" >/dev/null
 task_target_id="$(jq -r '.page.id' <<<"$task_open_output")"
+"$binary" pages --created-by demo-background --state-dir "$state_dir/cdp-state" --json \
+  | jq -e --arg id "$task_target_id" '.ok and [.pages[].id] == [$id]' >/dev/null
+printf 'document.visibilityState' | "$binary" eval --stdin --isolated --target "$task_target_id" --state-dir "$state_dir/cdp-state" --json \
+  | jq -e '.ok and .result.value == "hidden"' >/dev/null
 "$binary" page cleanup --root-task-id demo-root --idle-for 0s --close --force --state-dir "$state_dir/cdp-state" --json \
   | jq -e --arg id "$task_target_id" '.ok == true and .cleanup.task_scope == true and .cleanup.root_task_id == "demo-root" and .cleanup.closed_count == 1 and (.cleanup.target_task_ids[$id] == "demo-child") and (.closed[] | select(.target.targetId == $id and .task_id == "demo-child"))' >/dev/null
 "$binary" pages --state-dir "$state_dir/cdp-state" --json \
@@ -956,7 +960,13 @@ sleep 4
   | jq -e '.press.dispatched == true' >/dev/null
 "$binary" eval '(() => { const editor = document.querySelector("#native-key-editor"); return [editor.value, editor.selectionStart, editor.selectionEnd, window.nativeKeyEvents]; })()' --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.result.value == ["alpha beta", 5, 5, [["keydown", "ArrowRight", true], ["keyup", "ArrowRight", true]]]' >/dev/null
-"$binary" press Control+Shift+End --selector "#native-key-editor" --state-dir "$state_dir/cdp-state" --json \
+# On macOS, Control+Shift+End emits events without extending the selection.
+# Select the final word of this single-line fixture using its native shortcut.
+extend_selection=Control+Shift+End
+if [[ "$(uname -s)" == Darwin ]]; then
+  extend_selection=Alt+Shift+ArrowRight
+fi
+"$binary" press "$extend_selection" --selector "#native-key-editor" --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.press.dispatched == true' >/dev/null
 "$binary" eval '(() => { const editor = document.querySelector("#native-key-editor"); const selection = [editor.value, editor.selectionStart, editor.selectionEnd]; editor.remove(); return selection; })()' --state-dir "$state_dir/cdp-state" --json \
   | jq -e '.result.value == ["alpha beta", 5, 10]' >/dev/null
@@ -1245,6 +1255,9 @@ if [[ -z "$wrong_frame_popup" ]]; then
 fi
 frame_eval "document.querySelector('#owned-click').onclick = () => window.open($frame_popup_literal); true" \
   | jq -e '.result.result.value == true' >/dev/null
+# The deliberately mismatched popup can make the fixture tab inactive.
+# Keep it open for the attribution check but return input to the opener.
+"$binary" page activate --target "$frame_parent" --state-dir "$frame_state" --json | jq -e '.ok' >/dev/null
 owned_frame_popup="$("$binary" click '#owned-click' --target "$frame_parent" --frame "$nested_frame_id" --wait-popup-url 'frame-popup=exact' --state-dir "$frame_state" --json \
   | jq -er --arg frame "$nested_frame_id" --arg wrong "$wrong_frame_popup" 'select(.ok and .click.verified and .popup.target.opener_frame_id == $frame and .popup.target.id != $wrong) | .popup.target.id')"
 for popup_target in "$wrong_frame_popup" "$owned_frame_popup"; do

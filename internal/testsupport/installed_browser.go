@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,20 @@ type InstalledBrowser struct {
 func NewInstalledBrowser(t testing.TB, binary string) *InstalledBrowser {
 	t.Helper()
 	dir := t.TempDir()
+	// macOS limits Unix socket paths to 103 bytes. The per-user temporary
+	// directory plus the Go test name can exceed that before Chrome starts.
+	if runtime.GOOS == "darwin" && len(filepath.Join(dir, "state", "headless", "daemon.sock")) > 103 {
+		short, err := os.MkdirTemp("/tmp", "cdp-installed-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(short); err != nil {
+				t.Error(err)
+			}
+		})
+		dir = short
+	}
 	configPath := filepath.Join(dir, "config.json")
 	if err := os.WriteFile(configPath, []byte(`{"browser":{"resource_budget":{"min_free_memory_mb":1,"min_free_disk_mb":1,"max_load_per_cpu":999999}}}`), 0600); err != nil {
 		t.Fatal(err)

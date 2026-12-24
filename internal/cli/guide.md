@@ -84,6 +84,9 @@ Top-level `open` uses the same selector when navigating an existing page. Use
 `--reuse` to reuse that exact page. An indexed `open` never silently falls
 back to another page or creates a new tab when the explicit page is missing:
 
+    cdp open https://example.com --background --created-by example-task --json
+    cdp pages --created-by example-task --limit 0 --json
+    printf 'document.title' | cdp eval --stdin --isolated --target <id> --json
     cdp open https://example.com --new-tab=false --target-index 2 --json
     cdp open https://example.com --reuse --target-index 2 --budget-summary --json
 

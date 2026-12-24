@@ -1154,6 +1154,10 @@ done
 "$binary" a11y snapshot --help | grep -- '--refs' >/dev/null
 "$binary" a11y snapshot --help | grep -- '--frame <frame-id> --refs' >/dev/null
 "$binary" schema a11y-snapshot --json | jq -e '.schema.fields | any(.name == "frame_id" and .type == "string")' >/dev/null
+"$binary" pages --help | grep -- '--created-by' >/dev/null
+"$binary" open --help | grep -- '--background' >/dev/null
+"$binary" eval --help | grep -- '--stdin' >/dev/null
+"$binary" eval --help | grep -- '--isolated' >/dev/null
 "$binary" open --help | grep -- '--browser-context' >/dev/null
 "$binary" schema click --json | jq -e '[.schema.fields[].name] | index("frame_id") and index("parent_target_id")' >/dev/null
 "$binary" describe --command click --json | jq -e 'any(.commands.examples[]; contains("--frame") and contains("--wait-popup")) and any(.commands.examples[]; contains("--frame") and contains("--wait-download")) and any(.commands.examples[]; contains("--frame") and contains("--wait-file-chooser")) and any(.commands.examples[]; contains("--frame") and contains("--wait-dialog-action"))' >/dev/null

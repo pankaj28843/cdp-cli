@@ -73,7 +73,7 @@ func (a *app) newPagesCommand() *cobra.Command {
 	var urlContains string
 	var titleContains string
 	var includeURL string
-	var excludeURL string
+	var excludeURL, createdBy string
 	var retryOpts commandRetryOptions
 	cmd := &cobra.Command{
 		Use:   "pages",
@@ -94,6 +94,28 @@ func (a *app) newPagesCommand() *cobra.Command {
 				defer closeClient(attemptCtx)
 				budget := cdp.BrowserBudgetForTargets(attemptCtx, client, targets, a.browserResourceBudgetOptions())
 				pages := pageRows(targets)
+				if cmd.Flags().Changed("created-by") {
+					if strings.TrimSpace(createdBy) == "" {
+						return commandRetryResult{}, commandError("usage", "usage", "--created-by needs a nonempty creator", ExitUsage, nil)
+					}
+					store, err := a.stateStore()
+					if err != nil {
+						return commandRetryResult{}, err
+					}
+					records, warnings, err := loadPageCleanupRecords(attemptCtx, store.Dir)
+					if err != nil || len(warnings) > 0 {
+						return commandRetryResult{}, commandError("page_record_failed", "internal", "cannot verify page ownership", ExitInternal, nil)
+					}
+					mode, conn := a.browserModeName(), a.connectionStateName(attemptCtx)
+					owned := pages[:0]
+					for _, row := range pages {
+						id, _ := row["id"].(string)
+						if records[pageCleanupKey(mode, conn, id)].CreatedBy == createdBy {
+							owned = append(owned, row)
+						}
+					}
+					pages = owned
+				}
 				pages = filterRowsContains(pages, "url", firstNonEmpty(urlContains, includeURL))
 				pages = filterRowsContains(pages, "title", titleContains)
 				pages = filterRowsExcludes(pages, "url", excludeURL)
@@ -113,6 +135,7 @@ func (a *app) newPagesCommand() *cobra.Command {
 	cmd.Flags().IntVar(&limit, "limit", 50, "maximum number of pages to return; use 0 for no limit")
 	cmd.Flags().StringVar(&urlContains, "url-contains", "", "only return pages whose URL contains this text")
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "only return pages whose title contains this text")
+	cmd.Flags().StringVar(&createdBy, "created-by", "", "only pages recorded with this exact creator on the active connection")
 	cmd.Flags().StringVar(&includeURL, "include-url", "", "only return pages whose URL contains this text")
 	cmd.Flags().StringVar(&excludeURL, "exclude-url", "", "exclude pages whose URL contains this text")
 	addCommandRetryFlags(cmd, &retryOpts)
@@ -2023,11 +2046,11 @@ func (a *app) selectedPageTarget(ctx context.Context, client cdp.CommandClient) 
 }
 
 func (a *app) createPageTarget(ctx context.Context, client cdp.CommandClient, rawURL string) (string, error) {
-	return a.createPageTargetWithOwnership(ctx, client, rawURL, "", targetOwnershipMetadata{CreatedBy: "cdp"})
+	return a.createPageTargetWithOwnership(ctx, client, rawURL, cdp.PageOptions{}, targetOwnershipMetadata{CreatedBy: "cdp"})
 }
 
 func (a *app) createWorkflowPageTarget(ctx context.Context, client cdp.CommandClient, rawURL, workflow string) (string, error) {
-	return a.createPageTargetWithOwnership(ctx, client, rawURL, "", targetOwnershipMetadata{CreatedBy: "cdp", Workflow: workflow})
+	return a.createPageTargetWithOwnership(ctx, client, rawURL, cdp.PageOptions{}, targetOwnershipMetadata{CreatedBy: "cdp", Workflow: workflow})
 }
 
 func (a *app) createWorkflowPageTargetWithKeepOpen(ctx context.Context, client cdp.CommandClient, rawURL, workflow string, keepOpen bool, recordWarnings ...*[]string) (string, error) {
@@ -2035,7 +2058,7 @@ func (a *app) createWorkflowPageTargetWithKeepOpen(ctx context.Context, client c
 	if len(recordWarnings) > 0 {
 		ownership.recordWarnings = recordWarnings[0]
 	}
-	targetID, err := a.createPageTargetWithOwnership(ctx, client, rawURL, "", ownership)
+	targetID, err := a.createPageTargetWithOwnership(ctx, client, rawURL, cdp.PageOptions{}, ownership)
 	if err != nil || !keepOpen {
 		return targetID, err
 	}
@@ -2089,11 +2112,11 @@ func (a *app) keepOpenPromotionFailure(client cdp.CommandClient, targetID, rawUR
 	)
 }
 
-func (a *app) createPageTargetWithOwnership(ctx context.Context, client cdp.CommandClient, rawURL, browserContextID string, ownership targetOwnershipMetadata) (string, error) {
+func (a *app) createPageTargetWithOwnership(ctx context.Context, client cdp.CommandClient, rawURL string, opts cdp.PageOptions, ownership targetOwnershipMetadata) (string, error) {
 	if _, err := a.enforceBrowserBudgetForNewPage(ctx, client); err != nil {
 		return "", err
 	}
-	targetID, err := cdp.CreateTargetInContext(ctx, client, rawURL, browserContextID)
+	targetID, err := cdp.CreatePage(ctx, client, rawURL, opts)
 	if err != nil {
 		return "", commandError(
 			"connection_failed",

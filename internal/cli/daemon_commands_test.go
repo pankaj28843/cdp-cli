@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pankaj28843/cdp-cli/internal/availability"
 	"github.com/pankaj28843/cdp-cli/internal/browser"
 	"github.com/pankaj28843/cdp-cli/internal/cli"
 	"github.com/pankaj28843/cdp-cli/internal/daemon"
@@ -1572,17 +1573,19 @@ func TestDaemonKeepaliveRepairsHeadedFromStaleApprovedEndpointWithoutActiveProbe
 		_ = cli.Execute(context.Background(), []string{"--browser-mode", "headed", "daemon", "stop", "--state-dir", stateDir, "--json"}, &stopOut, &stopErr, cli.BuildInfo{})
 	})
 
+	desktop := availability.CheckDesktop(context.Background())
 	var out, errOut bytes.Buffer
 	code := cli.Execute(context.Background(), []string{"--browser-mode", "headed", "daemon", "keepalive", "--auto-connect", "--user-data-dir", userDataDir, "--repair", "--probe", "passive", "--state-dir", stateDir, "--json"}, &out, &errOut, cli.BuildInfo{})
 	if code != cli.ExitOK {
 		t.Fatalf("daemon keepalive exit code = %d, want %d; stderr=%s stdout=%s", code, cli.ExitOK, errOut.String(), out.String())
 	}
 	var got struct {
-		OK           bool   `json:"ok"`
-		BrowserMode  string `json:"browser_mode"`
-		State        string `json:"state"`
-		Action       string `json:"action"`
-		RepairSource string `json:"repair_source"`
+		OK           bool                `json:"ok"`
+		BrowserMode  string              `json:"browser_mode"`
+		State        string              `json:"state"`
+		Action       string              `json:"action"`
+		Environment  availability.Result `json:"environment"`
+		RepairSource string              `json:"repair_source"`
 		Probe        struct {
 			Mode   string `json:"mode"`
 			Result string `json:"result"`
@@ -1599,6 +1602,12 @@ func TestDaemonKeepaliveRepairsHeadedFromStaleApprovedEndpointWithoutActiveProbe
 	}
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("daemon keepalive output is invalid JSON: %v\n%s", err, out.String())
+	}
+	if !desktop.Allowed {
+		if !got.OK || got.State != "environment_unavailable" || got.Action != "skipped" || got.Environment.Reason != desktop.Reason || got.Daemon.State != "" {
+			t.Fatalf("expected deferred repair on unavailable desktop, got %+v", got)
+		}
+		return
 	}
 	if !got.OK || got.BrowserMode != "headed" || got.State != "repaired" || got.Action != "repaired" || got.RepairSource != "stale_runtime_endpoint" {
 		t.Fatalf("daemon keepalive = %+v, want repaired from stale runtime endpoint", got)
@@ -1625,10 +1634,18 @@ func TestDaemonKeepalivePassiveDoesNotKillHealthyRuntimeForReconnectMismatch(t *
 	}
 	t.Setenv("CDP_DAEMON_USER_DATA_DIR", userDataDir)
 
+	// A locked desktop forbids auto-connect, even with a synthetic endpoint.
+	// Exercise the same reconnect invariant on the explicit test server there.
+	mode := "auto_connect"
+	connection := []string{"--auto-connect", "--user-data-dir", userDataDir}
+	if !availability.CheckDesktop(context.Background()).Allowed {
+		mode = "browser_url"
+		connection = []string{"--browser-url", server.URL}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- daemon.Hold(ctx, stateDir, fakeWebSocketEndpoint(t, server.URL), "auto_connect", 0)
+		errCh <- daemon.Hold(ctx, stateDir, fakeWebSocketEndpoint(t, server.URL), mode, 0)
 	}()
 	waitForDaemonRuntimeForMode(t, ctx, stateDir, "headed")
 	t.Cleanup(func() {
@@ -1652,7 +1669,8 @@ func TestDaemonKeepalivePassiveDoesNotKillHealthyRuntimeForReconnectMismatch(t *
 	}
 
 	var out, errOut bytes.Buffer
-	code := cli.Execute(context.Background(), []string{"--browser-mode", "headed", "daemon", "keepalive", "--auto-connect", "--user-data-dir", userDataDir, "--repair", "--probe", "passive", "--reconnect", "30s", "--state-dir", stateDir, "--json"}, &out, &errOut, cli.BuildInfo{})
+	args := append([]string{"--browser-mode", "headed", "daemon", "keepalive", "--repair", "--probe", "passive", "--state-dir", stateDir, "--reconnect", "30s", "--json"}, connection...)
+	code := cli.Execute(context.Background(), args, &out, &errOut, cli.BuildInfo{})
 	if code != cli.ExitOK {
 		t.Fatalf("daemon keepalive exit code = %d, want %d; stdout=%s stderr=%s", code, cli.ExitOK, out.String(), errOut.String())
 	}

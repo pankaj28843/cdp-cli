@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pankaj28843/cdp-cli/internal/availability"
 	"github.com/pankaj28843/cdp-cli/internal/cdp"
 	"github.com/pankaj28843/cdp-cli/internal/cli"
 	"github.com/pankaj28843/cdp-cli/internal/daemon"
@@ -664,7 +665,14 @@ func TestPagesUsesRunningDaemonByDefaultJSON(t *testing.T) {
 
 	stateDir := shortCLIStateDir(t)
 	var addOut, addErr bytes.Buffer
-	code := cli.Execute(context.Background(), []string{"connection", "add", "default", "--auto-connect", "--state-dir", stateDir, "--json"}, &addOut, &addErr, cli.BuildInfo{})
+	mode := "auto_connect"
+	connection := []string{"--auto-connect"}
+	if !availability.CheckDesktop(context.Background()).Allowed {
+		mode = "browser_url"
+		connection = []string{"--browser-url", server.URL}
+	}
+	args := append([]string{"connection", "add", "default", "--state-dir", stateDir, "--json"}, connection...)
+	code := cli.Execute(context.Background(), args, &addOut, &addErr, cli.BuildInfo{})
 	if code != cli.ExitOK {
 		t.Fatalf("connection add exit code = %d, want %d; stderr=%s", code, cli.ExitOK, addErr.String())
 	}
@@ -673,7 +681,7 @@ func TestPagesUsesRunningDaemonByDefaultJSON(t *testing.T) {
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- daemon.Hold(ctx, stateDir, fakeWebSocketEndpoint(t, server.URL), "auto_connect", 30*time.Second)
+		errCh <- daemon.Hold(ctx, stateDir, fakeWebSocketEndpoint(t, server.URL), mode, 30*time.Second)
 	}()
 	waitForDaemonRuntime(t, ctx, stateDir)
 	defer func() {

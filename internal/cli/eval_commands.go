@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -12,14 +14,19 @@ func (a *app) newEvalCommand() *cobra.Command {
 	var urlContains string
 	var titleContains string
 	var targetIndex int
-	var awaitPromise bool
+	var awaitPromise, stdin, isolated bool
 	var retryOpts commandRetryOptions
 	cmd := &cobra.Command{
-		Use:   "eval <expression>",
-		Short: "Evaluate JavaScript in a page target",
-		Args:  cobra.ExactArgs(1),
+		Use:     "eval [expression]",
+		Example: "  cdp eval 'document.title' --json\n  printf 'document.title' | cdp eval --stdin --isolated --target <id> --json",
+		Short:   "Evaluate JavaScript in a page target",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validatePageTargetIndexSelector(cmd, targetID, urlContains, titleContains, targetIndex); err != nil {
+				return err
+			}
+			expression, err := evalInput(args, stdin, cmd.InOrStdin())
+			if err != nil {
 				return err
 			}
 			ctx, cancel := a.browserCommandContext(cmd)
@@ -35,7 +42,21 @@ func (a *app) newEvalCommand() *cobra.Command {
 				}
 				defer session.Close(attemptCtx)
 
-				result, err := session.Evaluate(attemptCtx, args[0], awaitPromise)
+				contextID := 0
+				if isolated {
+					var frames frameTreeResponse
+					if err := execSessionJSON(attemptCtx, session, "Page.getFrameTree", map[string]any{}, &frames); err != nil {
+						return commandRetryResult{Target: &target}, targetStageError(attemptCtx, target.TargetID, "frame_tree", "evaluate", err, nil)
+					}
+					if frames.FrameTree == nil || frames.FrameTree.Frame == nil || frames.FrameTree.Frame.ID == "" {
+						return commandRetryResult{Target: &target}, targetNotFound("missing main frame")
+					}
+					contextID, err = createIsolatedWorld(attemptCtx, session, frames.FrameTree.Frame.ID)
+					if err != nil {
+						return commandRetryResult{Target: &target}, targetStageError(attemptCtx, target.TargetID, "execution_context", "evaluate", err, nil)
+					}
+				}
+				result, err := session.EvaluateInContext(attemptCtx, expression, awaitPromise, contextID)
 				if err != nil {
 					return commandRetryResult{Target: &target}, targetStageError(attemptCtx, target.TargetID, "execution_context", "evaluate", err,
 						[]string{"cdp eval 'document.title' --timeout 15s --json", "cdp pages --json"})
@@ -79,6 +100,23 @@ func (a *app) newEvalCommand() *cobra.Command {
 	cmd.Flags().StringVar(&titleContains, "title-contains", "", "use the unique page whose title contains this text")
 	cmd.Flags().IntVar(&targetIndex, "target-index", 0, "select a 1-based page target index")
 	cmd.Flags().BoolVar(&awaitPromise, "await-promise", true, "wait for promise results before returning")
+	cmd.Flags().BoolVar(&stdin, "stdin", false, "read one expression from stdin (up to 1 MiB) instead of argv")
+	cmd.Flags().BoolVar(&isolated, "isolated", false, "evaluate in an isolated main-frame world sharing the page DOM")
 	addCommandRetryFlags(cmd, &retryOpts)
 	return cmd
+}
+
+func evalInput(args []string, stdin bool, reader io.Reader) (string, error) {
+	if !stdin && len(args) == 1 {
+		return args[0], nil
+	}
+	if !stdin || len(args) != 0 {
+		return "", commandError("usage", "usage", "provide one expression or --stdin", ExitUsage, []string{"cdp eval --help"})
+	}
+	const maxBytes = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil || len(data) > maxBytes || strings.TrimSpace(string(data)) == "" {
+		return "", commandError("invalid_expression", "usage", "expected a nonempty expression up to 1 MiB on stdin", ExitUsage, nil)
+	}
+	return string(data), nil
 }
