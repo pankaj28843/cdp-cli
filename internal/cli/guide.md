@@ -75,9 +75,14 @@ turn. This probe reports only a count of decoded image previews:
 
 Once the exact conversation, matching user turn and terminal generated image
 are established, use the original-image export. An image-only result can carry
-empty text. A deferred direct read can still be recovered through the headed
-viewer. The viewer export currently requires one user turn, one assistant turn
-and one terminal generated image.
+empty text. `ok: true` with `state: incomplete` after acknowledgement preserves
+the existing conversation for recovery. It does not certify a completed image.
+The ask samples its already open tab at the configured observation interval.
+Ordinary provider-read pacing leaves these passive samples available to each
+job, and an active provider cooldown still stops observation. A deferred direct
+read can still be recovered through the headed viewer once the exact image is
+terminal. The viewer export requires one user turn, one assistant turn and one
+terminal generated image.
 
     cdp --browser-mode headed workflow agent chatgpt conversations download-attachments CONVERSATION_ID --native-image --output-dir "$PRIVATE_DIR/original" --json >"$PRIVATE_DIR/image.json"
 

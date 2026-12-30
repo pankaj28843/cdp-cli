@@ -281,6 +281,7 @@ func TestAskHydratedAttachmentOnlyCompletionRequiresTerminalEnvelope(
 				prompt,
 				conversationID,
 				payload,
+				"",
 			)
 			data, ok := result.Data.(AskData)
 			if !ok {
@@ -305,6 +306,24 @@ func TestAskHydratedAttachmentOnlyCompletionRequiresTerminalEnvelope(
 				t.Fatalf("Ask result validation: %v", err)
 			}
 		})
+	}
+}
+
+func TestAskUnconfirmedImageKeepsAcknowledgementWithoutLateDetailFetch(t *testing.T) {
+	const prompt = "Synthetic image request."
+	const conversationID = "synthetic-conversation"
+	result := runHydratedAskTest(t, prompt, conversationID, "", ToolCreateImage)
+	if err := result.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	data := result.Data.(AskData)
+	if !result.OK || result.State != webagent.StateIncomplete || data.CompletionState != "incomplete" ||
+		data.ReadMode != "headed_browser_rendered" || data.DetailReadAttempts != 0 || result.Conversation == nil ||
+		result.Conversation.ID != conversationID || result.Action == nil || result.Action.RawInputCount != 1 ||
+		result.Action.RetrySafe || result.Cleanup.State != webagent.CleanupPending ||
+		data.Metadata["rendered_streaming"] != true || data.Metadata["rendered_generated_image_ready"] != true ||
+		len(result.NextCommands) != 1 || result.NextCommands[0] != conversationAwaitCommand(conversationID) {
+		t.Fatalf("acknowledged image recovery = %+v, data = %+v", result, data)
 	}
 }
 
@@ -555,6 +574,7 @@ func runHydratedAskTest(
 	prompt string,
 	conversationID string,
 	payload string,
+	tool string,
 ) webagent.Result {
 	t.Helper()
 	stateDir := t.TempDir()
@@ -565,7 +585,8 @@ func runHydratedAskTest(
 		browser *testsupport.Browser,
 	) (any, error) {
 		switch {
-		case strings.Contains(expression, `const kind = "editor"`):
+		case strings.Contains(expression, `const kind = "editor"`),
+			strings.Contains(expression, `const kind = "editor-tool"`):
 			return map[string]any{
 				"ok": true, "count": 1, "activated": true,
 			}, nil
@@ -596,6 +617,8 @@ func runHydratedAskTest(
 				"thinking_options":   thinkingOptions,
 				"model_menu_open":    false,
 			}, nil
+		case strings.Contains(expression, "menu_open: Boolean(menu)"):
+			return map[string]any{"selected": toolDisplayLabel(tool)}, nil
 		case strings.Contains(expression, "send_ready:"):
 			promptMatches := browser.InsertedText == "" ||
 				browser.InsertedText == prompt
@@ -614,6 +637,7 @@ func runHydratedAskTest(
 				"chat_selected":             true,
 				"intelligence_count":        1,
 				"selected_intelligence":     "High",
+				"selected_tool":             toolDisplayLabel(tool),
 				"send_count":                boolInt(sendReady),
 				"send_ready":                sendReady,
 				"send_x":                    20,
@@ -634,12 +658,16 @@ func runHydratedAskTest(
 				"conversation_id":          conversationID,
 				"text":                     "",
 				"prompt_candidates":        []string{prompt},
-				"is_streaming":             false,
+				"is_streaming":             tool != "",
+				"generated_image_ready":    tool != "",
 				"terminal_control_present": true,
 				"assistant_count":          1,
 				"user_message_count":       1,
 			}, nil
 		case strings.Contains(expression, "const response = await fetch"):
+			if tool != "" {
+				t.Fatal("full image wait made a late hydrated-detail request")
+			}
 			return map[string]any{
 				"ok": true, "status_code": 200, "body": payload,
 			}, nil
@@ -663,6 +691,7 @@ func runHydratedAskTest(
 			BuildCommit: "test-commit",
 		},
 		Store:           store,
+		Tool:            tool,
 		Timeout:         25 * time.Millisecond,
 		ComposerTimeout: time.Second,
 		PollInterval:    time.Millisecond,

@@ -221,6 +221,13 @@ func TestWaitRenderedAnswerStopsBeforeNextScheduledRead(t *testing.T) {
 }
 
 func TestWaitRenderedAnswerPublishesThrottleToSharedBudget(t *testing.T) {
+	for _, tool := range []string{"", ToolCreateImage} {
+		t.Run(tool, func(t *testing.T) { testRenderedAnswerPublishesThrottleToSharedBudget(t, tool) })
+	}
+}
+
+func testRenderedAnswerPublishesThrottleToSharedBudget(t *testing.T, tool string) {
+	t.Helper()
 	store, err := NewStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +236,7 @@ func TestWaitRenderedAnswerPublishesThrottleToSharedBudget(t *testing.T) {
 	budget := ReadConfig{Store: store, MinAwaitInterval: 20 * time.Second, Now: func() time.Time { return now }}
 	client := &selectionActivationClient{evaluation: json.RawMessage(`{"rate_limited":true}`)}
 	observation, stable, attempts := waitRenderedAnswer(context.Background(),
-		newSelectionActivationSession(t, client), "synthetic-conversation", "pending", "",
+		newSelectionActivationSession(t, client), "synthetic-conversation", "pending", tool,
 		now.Add(time.Second), time.Millisecond, budget)
 	if stable != 0 || attempts != 1 || observation.budgetFailure == nil || observation.budgetFailure.code != "chatgpt_rate_limited" {
 		t.Fatalf("throttle result = %+v, stable = %d, attempts = %d", observation, stable, attempts)
@@ -237,5 +244,66 @@ func TestWaitRenderedAnswerPublishesThrottleToSharedBudget(t *testing.T) {
 	_, _, failure := beginReadObservation(context.Background(), budget)
 	if failure == nil || !failure.retryAt.Equal(now.Add(15*time.Minute)) {
 		t.Fatalf("shared cooldown = %+v", failure)
+	}
+	if tool == ToolCreateImage {
+		observation, stable, attempts = waitRenderedAnswer(context.Background(),
+			newSelectionActivationSession(t, client), "synthetic-conversation", "pending", tool,
+			now.Add(time.Second), time.Millisecond, budget)
+		if attempts != 0 || stable != 0 || observation.budgetFailure == nil ||
+			observation.budgetFailure.code != "chatgpt_rate_limited" || !observation.budgetFailure.retryAt.Equal(failure.retryAt) {
+			t.Fatalf("passive observer did not honor provider cooldown: %+v, stable = %d, attempts = %d", observation, stable, attempts)
+		}
+	}
+}
+
+func TestWaitRenderedImagePreservesAnotherJobsDirectReadSlot(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	budget := ReadConfig{Store: store, MinAwaitInterval: 20 * time.Second, Now: func() time.Time { return now }}
+	lock, _, failure := beginReadObservation(context.Background(), budget)
+	if failure != nil {
+		t.Fatalf("reserve synthetic provider read: %+v", failure)
+	}
+	lock.Release()
+	for _, tc := range []struct {
+		name     string
+		ready    bool
+		width    int
+		stable   int
+		minReads int
+	}{
+		{name: "terminal preview", ready: true, width: 160, stable: 2, minReads: 2},
+		{name: "placeholder cannot navigate during another read interval", minReads: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const prompt = "Synthetic exact prompt"
+			value, err := json.Marshal(renderedObservation{
+				RouteMatches: true, ConversationID: "synthetic-conversation", PromptCandidates: []string{prompt},
+				UserMessageCount: 1, AssistantCount: 1, GeneratedImageReady: tc.ready,
+				GeneratedImageCount: 1, GeneratedImageWidth: tc.width, GeneratedImageHeight: tc.width,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &selectionActivationClient{evaluation: value}
+			observation, stable, attempts := waitRenderedAnswer(context.Background(), newSelectionActivationSession(t, client),
+				"synthetic-conversation", prompt, ToolCreateImage, time.Now().Add(50*time.Millisecond), time.Millisecond, budget)
+			if observation.budgetFailure != nil || observation.ImageRecoveryAttempted || stable != tc.stable || attempts < tc.minReads {
+				t.Fatalf("passive observation = %+v, stable = %d, attempts = %d", observation, stable, attempts)
+			}
+			for _, call := range client.calls {
+				if call.method == "Page.navigate" {
+					t.Fatal("placeholder navigated while a shared provider interval was active")
+				}
+			}
+			status, err := store.DirectReadStatus()
+			if err != nil || status.LastReadAt == nil || !status.LastReadAt.Equal(now) ||
+				status.NextReadAt == nil || !status.NextReadAt.Equal(now.Add(budget.MinAwaitInterval)) {
+				t.Fatalf("passive read updated shared provider status: %+v, error = %v", status, err)
+			}
+		})
 	}
 }

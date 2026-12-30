@@ -26,10 +26,17 @@ func TestRenderedUserRootExcludesOnlyNativeToolAndOutsideControls(t *testing.T) 
 	}
 	const prompt = "Danish æøå: Create image is literal prose.\n\nKeep Show more as actual prompt wording."
 	for _, tc := range []struct {
-		name               string
-		ambiguous, changed bool
-		want               bool
-	}{{"native chip and outside controls", false, false, true}, {"changed prompt", false, true, false}, {"ambiguous content roots", true, false, false}} {
+		name                     string
+		ambiguous, changed       bool
+		oneParagraph, recognized bool
+		want                     bool
+	}{
+		{name: "native chip and outside controls", recognized: true, want: true},
+		{name: "changed prompt", changed: true, recognized: true},
+		{name: "ambiguous content roots", ambiguous: true, recognized: true},
+		{name: "native chip and separating space in one paragraph", oneParagraph: true, recognized: true, want: true},
+		{name: "ordinary span with a matching label is literal prompt text", oneParagraph: true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := fmt.Sprintf(`
 class Element {
@@ -40,13 +47,15 @@ class Element {
  querySelectorAll(s){return this.roots&&s==='[data-markdown-text-tone="user-message"]'?this.roots:[];}
 }
 global.HTMLElement=Element;global.Node={TEXT_NODE:3,DOCUMENT_POSITION_FOLLOWING:4};
-const text=s=>({nodeType:3,nodeValue:s});const pill=new Element('SPAN',[], 'Create image');pill.pill=true;
+const text=s=>({nodeType:3,nodeValue:s});const pill=new Element('SPAN',[text('Create image')], 'Create image');pill.pill=%t;
 const actual=%q;const parts=actual.split('\n\n');
 const first=new Element('P',[pill,text(' '+parts[0])]);const blank=new Element('P',[new Element('BR')]);blank.dataset.emptyParagraph='true';
-const last=new Element('P',[text(parts[1]+(%t?' altered':''))]);const root=new Element('DIV',[first,blank,last]);root.pillNode=pill;
+const last=new Element('P',[text(parts[1]+(%t?' altered':''))]);
+const root=new Element('DIV',%t?[new Element('P',[pill,text(' '+actual)])]:[first,blank,last]);
+if(pill.pill)root.pillNode=pill;
 const user=new Element('DIV',[], %t?actual:'Create image\n '+actual+'\n\n…\nShow more');user.roots=%t?[root,root]:[root];
 global.document={querySelectorAll(s){return s==='[data-user-message-bubble]'?[user]:[];}};global.location={origin:'https://chatgpt.com',pathname:'/c/example-id'};
-console.log(JSON.stringify(%s));`, prompt, tc.changed, tc.ambiguous, tc.ambiguous, params.Expression)
+console.log(JSON.stringify(%s));`, tc.recognized, prompt, tc.changed, tc.oneParagraph, tc.ambiguous, tc.ambiguous, params.Expression)
 			out, err := exec.Command(node, "-e", fixture).CombinedOutput()
 			if err != nil {
 				t.Fatalf("production observer: %v %s", err, out)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -1201,10 +1200,14 @@ func Ask(
 			)
 			data.Metadata["rendered_prompt_identity_proved"] =
 				renderedPromptMatched
+			data.Metadata["rendered_streaming"] = rendered.Streaming
 			if failure := rendered.budgetFailure; failure != nil {
 				_ = lease.MarkIncomplete(context.Background())
 				data.CompletionState = "incomplete"
 				data.ReadMode = browserReadMode
+				if isImageTool(data.Tool) {
+					data.ReadMode = "headed_browser_rendered"
+				}
 				data.Metadata["rendered_read_error"] = failure.code
 				if !failure.retryAt.IsZero() {
 					data.Metadata["retry_at"] = failure.retryAt.UTC().Format(time.RFC3339Nano)
@@ -1255,18 +1258,17 @@ func Ask(
 					},
 				)
 			}
-			if imageGenerationPending(
-				data.Tool,
-				rendered,
-				renderedPromptMatched,
-				!isImageTool(data.Tool) && renderedTextAnswerReady(rendered, prompt),
-			) {
+			if isImageTool(data.Tool) {
+				// Image observation runs for the full deadline. Preserve the
+				// acknowledgement and leave any further provider reads to recovery.
 				_ = lease.MarkIncomplete(context.Background())
 				data.CompletionState = "incomplete"
-				data.ReadMode = browserReadMode
-				data.Metadata["answer_source"] =
-					"same_target_rendered_generated_image_pending"
-				data.Metadata["generated_image_pending"] = true
+				data.ReadMode = "headed_browser_rendered"
+				data.Metadata["answer_source"] = "same_target_rendered_generated_image_unconfirmed"
+				if rendered.ConversationID == conversationID && imageGenerationPending(data.Tool, rendered, renderedPromptMatched, false) {
+					data.Metadata["answer_source"] = "same_target_rendered_generated_image_pending"
+					data.Metadata["generated_image_pending"] = true
+				}
 				return finishAsk(
 					ctx, lease,
 					runID, config, webagent.StateIncomplete,
@@ -1306,6 +1308,8 @@ func Ask(
 			if detailFailure != nil {
 				if readFailureBlocksBrowserRecovery(detailFailure) {
 					_ = lease.MarkIncomplete(context.Background())
+					data.CompletionState = "incomplete"
+					data.ReadMode = browserReadMode
 					return askFailure(runID, config, webagent.StageAcknowledged,
 						target, pending, action, conversation, detailFailure.code, detailFailure.errClass,
 						detailFailure.message, formatRetryAt(detailFailure.retryAt), data,
@@ -2507,7 +2511,8 @@ func waitRenderedAnswer(
 ) (renderedObservation, int, int) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	budget.WaitForReadBudget = true
+	renderedBudget := budget
+	renderedBudget.WaitForReadBudget = true
 	var observation renderedObservation
 	lastResult := ""
 	stable := 0
@@ -2517,7 +2522,7 @@ func waitRenderedAnswer(
 	imageTool := isImageTool(tool)
 	promptFingerprint := fingerprintPrompt(prompt)
 	for ctx.Err() == nil && time.Now().Before(deadline) {
-		lock, path, failure := beginReadObservation(ctx, budget)
+		lock, path, failure := beginAskRenderedObservation(ctx, renderedBudget, imageTool)
 		if failure != nil {
 			observation.budgetFailure = failure
 			return observation, 0, attempts
@@ -2526,52 +2531,47 @@ func waitRenderedAnswer(
 		current := renderedObservation{}
 		err := observeRendered(ctx, session, &current)
 		if err == nil && current.RateLimited {
-			now := nowForRead(budget)
-			retryAt, _ := retryAtFromHeader("", now)
-			current.budgetFailure = finishBrowserReadObservation(budget, path, &readFailure{
-				code: "chatgpt_rate_limited", errClass: "rate_limit",
-				statusCode: http.StatusTooManyRequests, retryAt: retryAt,
-			})
+			retryAt, _ := retryAtFromHeader("", nowForRead(budget))
+			failure := renderedRateLimit(retryAt)
+			if imageTool {
+				current.budgetFailure = persistImageObservationCooldown(ctx, budget, failure)
+			} else {
+				current.budgetFailure = finishBrowserReadObservation(budget, path, failure)
+			}
 			lock.Release()
 			return current, 0, attempts
 		}
 		lock.Release()
 		if err == nil {
-			if imagePlaceholderNeedsRecovery(tool, current) {
+			sameRequest := current.RouteMatches && current.ConversationID == conversationID &&
+				current.UserMessageCount == 1 && renderedPromptMatches(current, promptFingerprint)
+			if sameRequest && imagePlaceholderNeedsRecovery(tool, current) {
 				imagePendingReads++
 			} else {
 				imagePendingReads = 0
 			}
 			if imagePendingReads >= 2 && !imageRecoveryAttempted {
-				imageRecoveryAttempted = true
-				if err := recoverImageNavigation(
-					ctx,
-					session,
-					conversationID,
-				); err == nil {
-					lastResult = ""
-					stable = 0
-					if !waitForObservation(
-						ctx,
-						poll,
-						time.Until(deadline),
-					) {
-						break
+				// Navigation can send provider requests, unlike DOM observation.
+				// Use one admitted shared slot or keep observing the current page.
+				recoveryLock, _, blocked := beginReadObservation(ctx, budget)
+				if blocked == nil {
+					imageRecoveryAttempted = true
+					err := recoverImageNavigation(ctx, session, conversationID)
+					recoveryLock.Release()
+					if err == nil {
+						lastResult = ""
+						stable = 0
+						if !waitForObservation(ctx, poll, time.Until(deadline)) {
+							break
+						}
+						continue
 					}
-					continue
 				}
 			}
 			current.ImageRecoveryAttempted = imageRecoveryAttempted
 			observation = current
 			text := strings.TrimSpace(observation.Text)
-			promptMatched := renderedPromptMatches(
-				observation,
-				promptFingerprint,
-			)
-			valid := observation.RouteMatches &&
-				observation.ConversationID == conversationID &&
-				observation.UserMessageCount == 1 &&
-				promptMatched &&
+			valid := sameRequest &&
 				!observation.Streaming &&
 				((!imageTool && observation.TerminalControl &&
 					renderedTextAnswerReady(observation, prompt)) ||
@@ -2631,7 +2631,8 @@ func imagePlaceholderNeedsRecovery(
 		observation.RouteMatches &&
 		!observation.Streaming &&
 		observation.GeneratedImageCount > 0 &&
-		!observation.GeneratedImageReady
+		!observation.GeneratedImageReady &&
+		(observation.GeneratedImageWidth <= 0 || observation.GeneratedImageHeight <= 0)
 }
 
 func imageGenerationPending(

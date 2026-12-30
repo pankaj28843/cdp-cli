@@ -89,6 +89,26 @@ func TestChatGPTTerminalImageOffersOriginalExportBeforeAnyClosure(t *testing.T) 
 	}
 }
 
+func TestChatGPTIncompleteImageOnlyOffersReadRecovery(t *testing.T) {
+	const await = "cdp workflow agent chatgpt conversations await synthetic-id --json"
+	for _, rateLimited := range []bool{false, true} {
+		data := chatgpt.AskData{Tool: chatgpt.ToolCreateImage, CompletionState: "incomplete", Metadata: map[string]any{}}
+		if rateLimited {
+			data.Metadata["rendered_read_error"] = "chatgpt_rate_limited"
+		}
+		result := webagent.NewMetadataResult(webagent.ProviderChatGPT, webagent.OperationAsk, data, "test-build", []string{await})
+		result.State = webagent.StateIncomplete
+		result.Conversation = &webagent.ConversationRef{ID: "synthetic-id"}
+		human := chatgptOperatorRecovery(&result, "chatgpt ask: incomplete")
+		commands := strings.Join(result.NextCommands, " ")
+		if !strings.Contains(human, "do not resend") || result.NextCommands[0] != await ||
+			!strings.Contains(commands, "job-status RUN_ID") || strings.Contains(commands, "page close") ||
+			strings.Contains(commands, "--native-image") == rateLimited {
+			t.Fatalf("rate limited = %t, human = %q, next_commands = %v", rateLimited, human, result.NextCommands)
+		}
+	}
+}
+
 func TestChatGPTResearchExportCommandIsDiscoverable(t *testing.T) {
 	root := (&app{out: &bytes.Buffer{}, err: &bytes.Buffer{}}).newRoot()
 	command, _, err := root.Find([]string{

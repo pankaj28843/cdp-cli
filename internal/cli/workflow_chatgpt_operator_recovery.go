@@ -18,9 +18,19 @@ func chatgptOperatorRecovery(result *webagent.Result, human string) string {
 	var commands []string
 	if result.Error == nil {
 		data, ok := result.Data.(chatgpt.AskData)
-		if ok && result.OK && result.State == webagent.StateTerminal && data.OutputKind == "image" && result.Conversation != nil && result.Conversation.ID != "" {
-			guidance = "The generated image is the answer. For one terminal image, use conversation.id in the native export command, verify the original, then follow the guide for exact-tab cleanup."
-			commands = []string{nativeImage, guide}
+		if ok && result.OK && result.Conversation != nil && result.Conversation.ID != "" {
+			switch {
+			case result.State == webagent.StateTerminal && data.OutputKind == "image":
+				guidance = "The generated image is the answer. For one terminal image, use conversation.id in the native export command, verify the original, then follow the guide for exact-tab cleanup."
+				commands = []string{nativeImage, guide}
+			case result.State == webagent.StateIncomplete && (data.Tool == chatgpt.ToolCreateImage || data.Tool == chatgpt.ToolVisualize):
+				guidance = "ChatGPT acknowledged the request. Preserve the exact tab and do not resend."
+				commands = []string{jobStatus, guide}
+				if _, readBlocked := data.Metadata["rendered_read_error"]; !readBlocked {
+					guidance += " If you verify one terminal generated image on the matching turn, use conversation.id to export the original through the headed viewer."
+					commands = []string{nativeImage, jobStatus, guide}
+				}
+			}
 		}
 	} else {
 		switch result.Error.Code {

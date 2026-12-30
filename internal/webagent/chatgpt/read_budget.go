@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -119,6 +120,59 @@ func beginReadObservation(ctx context.Context, config ReadConfig) (*artifacts.Ow
 	return nil, "", internalReadFailure("ChatGPT read budget is unavailable")
 }
 
+// Observing an already open image turn does not make a provider request. Its
+// cadence is local to the job, but a known provider cooldown still applies.
+func beginAskRenderedObservation(ctx context.Context, config ReadConfig, passiveImage bool) (*artifacts.OwnerOnlyFileLock, string, *readFailure) {
+	if !passiveImage {
+		return beginReadObservation(ctx, config)
+	}
+	if config.Store == nil || config.MinAwaitInterval <= 0 {
+		return nil, "", nil
+	}
+	status, err := config.Store.DirectReadStatus()
+	if err != nil {
+		return nil, "", internalReadFailure("ChatGPT read budget is unavailable")
+	}
+	if status.ThrottleUntil != nil && status.ThrottleUntil.After(nowForRead(config)) {
+		return nil, "", renderedRateLimit(*status.ThrottleUntil)
+	}
+	return nil, "", nil
+}
+
+func renderedRateLimit(retryAt time.Time) *readFailure {
+	return &readFailure{
+		code: "chatgpt_rate_limited", errClass: "rate_limit",
+		message:    "ChatGPT rendered observation is rate limited",
+		statusCode: http.StatusTooManyRequests, retryAt: retryAt,
+	}
+}
+
+func persistImageObservationCooldown(ctx context.Context, config ReadConfig, failure *readFailure) *readFailure {
+	if config.Store == nil || config.MinAwaitInterval <= 0 {
+		return failure
+	}
+	path := config.Store.directReadBudgetPath()
+	err := artifacts.WithOwnerOnlyFileLock(ctx, path+".lock", func() error {
+		status, err := loadDirectReadStatus(path)
+		if err != nil {
+			return err
+		}
+		now := nowForRead(config).UTC()
+		if status.LastReadAt == nil {
+			status.LastReadAt = &now
+			status.IntervalMS = config.MinAwaitInterval.Milliseconds()
+		}
+		if status.ThrottleUntil != nil && status.ThrottleUntil.After(failure.retryAt) {
+			failure.retryAt = *status.ThrottleUntil
+		}
+		return saveDirectReadCooldown(path, status, now, failure.retryAt)
+	})
+	if err != nil {
+		return internalReadFailure("ChatGPT read cooldown could not be persisted")
+	}
+	return failure
+}
+
 func saveDirectReadStatus(path string, status DirectReadStatus) error {
 	data, err := json.Marshal(status)
 	if err != nil {
@@ -135,13 +189,20 @@ func persistDirectReadCooldown(path string, observedAt, retryAt time.Time) error
 	if status.NextReadAt == nil || status.LastReadAt == nil {
 		return errors.New("ChatGPT direct read reservation is missing")
 	}
+	return saveDirectReadCooldown(path, status, observedAt, retryAt)
+}
+
+func saveDirectReadCooldown(path string, status DirectReadStatus, observedAt, retryAt time.Time) error {
 	until := retryAt.UTC()
+	if status.ThrottleUntil != nil && status.ThrottleUntil.After(until) {
+		until = *status.ThrottleUntil
+	}
 	status.ThrottleUntil = &until
 	next := observedAt.Add(time.Duration(status.IntervalMS) * time.Millisecond).UTC()
 	if until.After(next) {
 		next = until
 	}
-	if next.After(*status.NextReadAt) {
+	if status.NextReadAt == nil || next.After(*status.NextReadAt) {
 		status.NextReadAt = &next
 	}
 	return saveDirectReadStatus(path, status)
