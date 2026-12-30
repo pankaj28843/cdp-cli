@@ -232,7 +232,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsDownloadAttachmentsCommand() *
 		Short: "Export every attachment from one terminal ChatGPT answer",
 		Long: "Read one exact hydrated terminal answer, resolve only admitted ChatGPT attachment sources, and export bounded original provider bytes plus a deterministic owner-only manifest. " +
 			"Existing paths are never overwritten; independent item failures produce an explicit partial batch. " +
-			"If the canonical answer is incomplete or the browser-context read fails, try native recovery for one proven terminal generated image. Use --native-image to go directly to the viewer.",
+			"For one proven terminal generated image, use --native-image to go directly to the signed-in headed viewer, including when canonical reads are deferred.",
 		Example: "  cdp workflow agent chatgpt conversations download-attachments CONVERSATION_ID --output-dir ./designs --json\n" +
 			"  cdp workflow agent chatgpt conversations download-attachments CONVERSATION_ID --native-image --output-dir ./original --json",
 		Args: cobra.ExactArgs(1),
@@ -269,7 +269,7 @@ func (a *app) newWorkflowAgentChatGPTConversationsDownloadAttachmentsCommand() *
 			}
 			if !nativeImage && result.Error != nil {
 				switch result.Error.Code {
-				case "chatgpt_attachment_conversation_incomplete", "chatgpt_browser_fetch_failed":
+				case "chatgpt_attachment_conversation_incomplete", "chatgpt_browser_fetch_failed", "chatgpt_direct_read_deferred":
 					const hint = "If this exact conversation has one terminal generated image, use --native-image with a fresh output directory to recover the original from the viewer."
 					result.Error.Message += " " + hint
 					human += "\n" + hint
@@ -971,8 +971,9 @@ func (a *app) newWorkflowAgentChatGPTAskCommand() *cobra.Command {
 		Use:   "ask [PROMPT]",
 		Short: "Submit one exact visible ChatGPT request",
 		Long: "Open one fresh headed tab, apply the configured or explicit thinking/model policy, optionally select one verified tool, submit the exact prompt with one Send, " +
-			"advance one provider Answer-now gate when it appears, read the assistant response or generated image, preserve the observed conversation ID, and close only that tab. " +
-			"Use --conversation ID to continue an existing conversation with the same explicit tool and single-Send safeguards. Allow up to four minutes for composer hydration within a ten-minute default request budget; --timeout overrides the request budget.",
+			"advance one provider Answer-now gate when it appears, and read the assistant response or generated image. " +
+			"Use --conversation ID to continue an existing conversation with the same explicit tool and single-Send safeguards. Allow up to four minutes for composer hydration within a ten-minute default request budget; --timeout overrides the request budget.\n\n" +
+			"For manual recovery in the signed-in headed browser, see the ChatGPT section of cdp guide. Inspect the exact job with job-status RUN_ID and list headed pages as shown in the guide. Preserve prepared or uncertain work and never resend an unknown submission. For a terminal image, use conversations download-attachments --native-image before any owner-authorized closure.",
 		Example: "  printf '%s' 'I keep waking with the taste of salt in my mouth, and every morning there is one more wet footprint on the attic stairs. Write the opening scene of an original gothic story.' | cdp workflow agent chatgpt ask --stdin --thinking Medium --model 'GPT-5.6 Sol' --json\n" +
 			"  cdp workflow agent chatgpt ask 'Review both layouts against the contract.' --file mobile.png --file desktop.png --file contract.md --model current --thinking 'Extra High' --minimum-thinking 'Extra High' --json\n" +
 			"  cdp workflow agent chatgpt ask 'Start a new review.' --clear-owned-restored-draft-from prior-result.json --json\n" +

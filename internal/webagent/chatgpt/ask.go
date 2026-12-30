@@ -738,7 +738,7 @@ func Ask(
 					_ = lease.MarkIncomplete(context.Background())
 					if !attachFailure.RetrySafe {
 						data.Metadata["send_dispatch"] =
-							"not_performed"
+							string(webagent.DispatchNotPerformed)
 						data.Metadata["send_raw_input_count"] = 0
 						data.Metadata["attachment_retry_safe"] =
 							false
@@ -782,10 +782,10 @@ func Ask(
 				data.CompletionState = "submission_ack_unknown"
 				data.Metadata["preparation_submission_uncertain"] = true
 				data.Metadata["matching_submitted_prompt"] = boundary.MatchingPrompt
+				data.Metadata["send_dispatch"] = string(webagent.DispatchNotPerformed)
+				data.Metadata["send_raw_input_count"] = 0
 				result := askFailureWithoutActionRetry(runID, config, webagent.StageAttached, target, pending,
 					"chatgpt_preparation_submission_unknown", "completion", boundary.Error(), "", data, cleanupCommands(runID, pending))
-				result.Action = notPerformed
-				result.Action.RetrySafe = false
 				if boundary.ConversationID != "" {
 					result.NextCommands = append(continuationTerminalCommands(boundary.ConversationID, data.Tool), result.NextCommands...)
 					result.Conversation = &webagent.ConversationRef{ID: boundary.ConversationID, URL: "https://chatgpt.com/c/" + boundary.ConversationID}
@@ -2275,17 +2275,42 @@ func observeRendered(
 	  const turn = assistantTurn || assistant && assistant.closest(
 	    'section[data-turn="assistant"],[data-turn="assistant"]'
 	  );
-	  const generatedImages = assistantTurn ? unique(Array.from(
+	  let generatedImages = assistantTurn ? unique(Array.from(
 	    assistantTurn.querySelectorAll('img[alt^="Generated image"]')
 	  ).filter(visible)) : [];
+	  let previewState = null;
+	  // The preview can be a sibling of the assistant marker. Keep the image
+	  // inside the response body of the same virtualized user/assistant turn.
+	  if (generatedImages.length === 0 && assistantTurn && userTurn) {
+	    const row = assistantTurn.closest('[data-virtualized-turn]');
+	    if (row && row === userTurn.closest('[data-virtualized-turn]') &&
+	        row.querySelectorAll('[data-conversation-role="assistant"]').length === 1 &&
+	        row.querySelectorAll('[data-user-message-bubble]').length === 1) {
+	      const states = row.querySelectorAll('[data-talvt-turn-state]');
+	      const transcripts = row.querySelectorAll('[data-turn-transcript]');
+	      const bodies = row.querySelectorAll('[data-response-body]');
+	      if (states.length === 1 && transcripts.length === 1 && bodies.length === 1 &&
+	          states[0].contains(userTurn) && states[0].contains(transcripts[0]) &&
+	          transcripts[0].contains(bodies[0])) {
+	        previewState = states[0];
+	        generatedImages = Array.from(bodies[0].querySelectorAll(
+	          '[data-image-preview-tile][data-web-image-tile] button[data-testid="generated-image-preview"] img[alt^="Generated image"]'
+	        )).filter(visible);
+	      }
+	    }
+	  }
 	  const readyImage = generatedImages.find(image =>
-	    image.complete && image.naturalWidth > 0
+	    image.complete && image.naturalWidth > 0 && image.naturalHeight > 0
 	  );
 	  const imageOnlyMessage = assistantTurn && assistantTurn.querySelector('[data-chatgpt-search-message-ids]');
   const imageOnlyState = imageOnlyMessage && assistantTurn.closest('[data-talvt-turn-state]');
-  const generatedImageReady = Boolean(readyImage) && (!imageOnlyMessage ||
-    Boolean(imageOnlyState && imageOnlyState.getAttribute('data-talvt-turn-state') === 'complete'));
-	  const streamingState = turn ? Array.from(turn.querySelectorAll(
+	  const imageState = previewState || imageOnlyState;
+	  const imageStateRequired = Boolean(previewState || imageOnlyMessage);
+	  const generatedImageReady = Boolean(readyImage &&
+	    (!previewState || generatedImages.length === 1) &&
+	    (!imageStateRequired || imageState && imageState.getAttribute('data-talvt-turn-state') === 'complete'));
+	  const streamingScope = previewState || turn;
+	  const streamingState = streamingScope ? Array.from(streamingScope.querySelectorAll(
 	    '[data-is-streaming="true"],[aria-busy="true"]'
 	  )).some(visible) : false;
 	  const streamingControl = Array.from(document.querySelectorAll(

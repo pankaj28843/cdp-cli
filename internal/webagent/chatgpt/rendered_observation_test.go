@@ -106,6 +106,62 @@ assert.equal(headingOnly.assistant_count, 1, 'an opaque role heading retains lat
 assert.equal(headingOnly.text, '', 'a role heading alone is not an answer');
 assert.equal(headingOnly.generated_image_ready, false, 'a role heading cannot borrow an image');
 assert.equal(headingOnly.terminal_control_present, false, 'a role heading is not terminal');
+
+// The current preview is outside the assistant marker and inside the same
+// virtualized transcript row as its user bubble.
+const row = new HTMLElement();
+const state = new HTMLElement();
+const transcript = new HTMLElement();
+const responseBody = new HTMLElement();
+const image = new HTMLElement();
+image.complete = true;
+image.naturalWidth = 972;
+image.naturalHeight = 1618;
+let turnState = 'complete';
+let useOtherRow = false;
+let ambiguousResponse = false;
+let ambiguousImage = false;
+let busy = false;
+state.getAttribute = name => name === 'data-talvt-turn-state' ? turnState : null;
+state.contains = target => target === prompt || target === transcript;
+state.querySelectorAll = selector => selector.includes('aria-busy') && busy ? [responseBody] : [];
+transcript.contains = target => target === responseBody;
+responseBody.querySelectorAll = selector => selector === '[data-image-preview-tile][data-web-image-tile] button[data-testid="generated-image-preview"] img[alt^="Generated image"]' ? (ambiguousImage ? [image, new HTMLElement()] : [image]) : [];
+row.querySelectorAll = selector => ({
+ '[data-conversation-role="assistant"]': [heading],
+ '[data-user-message-bubble]': [prompt],
+ '[data-talvt-turn-state]': [state],
+ '[data-turn-transcript]': [transcript],
+ '[data-response-body]': ambiguousResponse ? [responseBody, new HTMLElement()] : [responseBody],
+}[selector] || []);
+heading.closest = selector => selector === '[data-virtualized-turn]' ? row : null;
+prompt.closest = selector => selector === '[data-virtualized-turn]' && !useOtherRow ? row : null;
+const preview = observe();
+assert.equal(preview.assistant_count, 1);
+assert.equal(preview.user_message_count, 1);
+assert.deepEqual(preview.prompt_candidates, ['Exact synthetic prompt.']);
+assert.equal(preview.generated_image_count, 1);
+assert.equal(preview.generated_image_ready, true);
+assert.equal(preview.generated_image_width, 972);
+assert.equal(preview.generated_image_height, 1618);
+assert.equal(preview.is_streaming, false);
+busy = true;
+assert.equal(observe().is_streaming, true, 'an active sibling body must keep the turn pending');
+busy = false;
+turnState = 'pending';
+assert.equal(observe().generated_image_ready, false, 'a decoded preview can be pending');
+turnState = 'complete';
+image.naturalHeight = 0;
+assert.equal(observe().generated_image_ready, false, 'a zero-height preview is not decoded');
+image.naturalHeight = 1618;
+useOtherRow = true;
+assert.equal(observe().generated_image_ready, false, 'an image in another turn cannot answer this user bubble');
+useOtherRow = false;
+ambiguousResponse = true;
+assert.equal(observe().generated_image_ready, false, 'multiple response bodies cannot prove one assistant image');
+ambiguousResponse = false;
+ambiguousImage = true;
+assert.equal(observe().generated_image_ready, false, 'multiple previews cannot prove one assistant image');
 `
 	command := exec.Command(node)
 	command.Stdin = strings.NewReader(script)

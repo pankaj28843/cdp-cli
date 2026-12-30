@@ -450,10 +450,11 @@ func ContinueConversation(
 				data.CompletionState = "submission_ack_unknown"
 				data.Metadata["preparation_submission_uncertain"] = true
 				data.Metadata["matching_submitted_prompt"] = boundary.MatchingPrompt
-				result := continueFailure(runID, config, webagent.StageAttached, target, pending, notPerformed, conversation,
+				data.Metadata["send_dispatch"] = string(webagent.DispatchNotPerformed)
+				data.Metadata["send_raw_input_count"] = 0
+				result := continueFailure(runID, config, webagent.StageAttached, target, pending, nil, conversation,
 					"chatgpt_preparation_submission_unknown", "completion", boundary.Error(), "", data, cleanupCommands(runID, pending))
 				result.Error.RetrySafe = false
-				result.Action.RetrySafe = false
 				result.NextCommands = append(continuationTerminalCommands(conversationID, data.Tool), result.NextCommands...)
 				return result
 			}

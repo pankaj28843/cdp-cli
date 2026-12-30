@@ -35,6 +35,66 @@ If the owned Chrome launcher exits before CDP readiness, startup fails
 immediately with its exit code and a small escaped stderr prefix instead of
 waiting out the readiness timeout; retries remain bounded.
 
+## Recover a ChatGPT ask in the headed browser
+
+Use the same signed-in headed browser, connection, and state directory as the
+ask. Keep the original receipt and any page lists or extracts in an owner-only
+directory outside the repository. Set `umask 077` before saving them. Resume
+inspection on the exact target using the full ID from the journal or receipt.
+
+    cdp workflow agent chatgpt job-status RUN_ID --json
+    cdp --browser-mode headed pages --url-contains https://chatgpt.com/ --limit 0 --json
+
+If target acquisition failed at `planned` with `not_submitted`, `retry_safe`
+is true, and the receipt and journal show no target or Send, check that the
+existing headed connection is reachable. With no earlier unresolved attempt,
+one authorized request can begin in a new owned tab:
+
+    cdp --browser-mode headed open https://chatgpt.com/ --created-by chatgpt-recovery --run-id MANUAL_RUN_ID --json
+
+Save `.page.id` and use it for all following operations. Observe the live
+composer and the signed-in `Chat` surface before using input. Require an empty
+composer with no turns or attachments. Preserve a restored or unknown draft.
+Select the requested model, thinking setting, and tool using the visible
+controls. Check the exact prompt and each attachment after preparation and
+before one authorized Send. `cdp eval --target` can check DOM state, and
+`cdp click --target FULL_TARGET_ID --trial SELECTOR` can check a control before
+dispatch. Keep any private prompt input or readback out of shared logs.
+
+For `chatgpt_attachment_observation_incomplete` or an uncertain preparation or
+Send, keep the journaled tab open. A count of zero workflow Send inputs leaves
+the upload or draft state unresolved. Read the exact tab without editing the
+composer, reattaching files, clicking Retry, or sending again. Compare the
+rendered user turn with the original request privately. Wait on the known
+conversation or observe whether image pixels are ready even if the workflow
+is still waiting. If several turns are visible, compare the full prompt in its
+user bubble with the original and use only the image in that same virtualized
+turn. This probe reports only a count of decoded image previews:
+
+    cdp --browser-mode headed eval '[...document.querySelectorAll("[data-response-body] [data-image-preview-tile][data-web-image-tile] button[data-testid=generated-image-preview] img")].filter(i=>i.complete&&i.naturalWidth>0&&i.naturalHeight>0&&i.alt.startsWith("Generated image")).length' --target FULL_TARGET_ID --jq '.result.value'
+
+Once the exact conversation, matching user turn and terminal generated image
+are established, use the original-image export. An image-only result can carry
+empty text. A deferred direct read can still be recovered through the headed
+viewer. The viewer export currently requires one user turn, one assistant turn
+and one terminal generated image.
+
+    cdp --browser-mode headed workflow agent chatgpt conversations download-attachments CONVERSATION_ID --native-image --output-dir "$PRIVATE_DIR/original" --json >"$PRIVATE_DIR/image.json"
+
+Verify the successful item, manifest, image dimensions and file SHA-256. If
+the viewer workflow cannot run, use the image viewer's Download control on
+the exact owned conversation and verify the original file privately. A screenshot
+or rendition URL cannot establish original-file recovery. A manual viewer
+download alone cannot serve as a native export receipt for reconciliation.
+
+After verifying the requested answer and original, confirm the owner authorized
+closure and that the full target ID and conversation still match. Close only
+that target and confirm `target_gone`. For a completed workflow ask with a
+native export receipt, reconcile the original ask, image, and close receipts:
+
+    cdp --browser-mode headed page close --target FULL_TARGET_ID --wait-gone --json >"$PRIVATE_DIR/close.json"
+    cdp --browser-mode headed workflow agent chatgpt reconcile-cleanup --receipt "$PRIVATE_DIR/ask.json" --image-receipt "$PRIVATE_DIR/image.json" --close-receipt "$PRIVATE_DIR/close.json" --out "$PRIVATE_DIR/reconciled.json" --json
+
 ## Sense, act, verify
 
 Sense the page before acting, choose the narrowest command, then sense again to

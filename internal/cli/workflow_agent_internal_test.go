@@ -29,6 +29,66 @@ func TestChatGPTAttachmentBatchCommandIsDiscoverable(t *testing.T) {
 	}
 }
 
+func TestChatGPTOperatorRecoveryPreservesDispatchAndPointsToExactJob(t *testing.T) {
+	for _, tc := range []struct {
+		code     string
+		class    string
+		wantNext string
+		wantHint string
+	}{
+		{"chatgpt_browser_start_failed", "connection", "cdp --browser-mode headed pages --json", "no earlier attempt is unresolved"},
+		{"chatgpt_attachment_observation_incomplete", "completion", "cdp workflow agent chatgpt job-status RUN_ID --json", "Do not submit again, reattach files, or close the tab"},
+		{"chatgpt_preparation_submission_unknown", "completion", "cdp workflow agent chatgpt job-status RUN_ID --json", "Preserve the exact tab and inspect it read-only"},
+		{"chatgpt_send_dispatch_unknown", "completion", "cdp workflow agent chatgpt job-status RUN_ID --json", "Do not resend or reattach"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			var out bytes.Buffer
+			a := &app{out: &out, opts: options{json: true}}
+			result := chatgpt.UnavailableOperation("test-build", webagent.OperationAsk, tc.code, tc.class, "Synthetic failure")
+			if tc.class == "completion" {
+				result.Error.RetrySafe = false
+				result.Stage = webagent.StageAttached
+				result.Evidence.Target = &webagent.TargetEvidence{TargetID: "synthetic-owned-id", Owned: true, Created: true}
+				result.Evidence.BrowserMode = "headed"
+				result.Cleanup = webagent.CleanupEvidence{State: webagent.CleanupPending, Required: true, TargetID: "synthetic-owned-id"}
+			}
+			if tc.code == "chatgpt_send_dispatch_unknown" {
+				result.Stage = webagent.StageActionDispatched
+				result.Action = &webagent.ActionEvidence{Dispatch: webagent.DispatchUnknown, AttemptCount: 1, RawInputCount: 1, PendingPersisted: true}
+			}
+			if err := a.renderWebAgentResult(context.Background(), "chatgpt ask", result); !errors.As(err, new(*renderedResultExit)) {
+				t.Fatalf("expected rendered operation failure, got %v", err)
+			}
+			var got webagent.Result
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Error == nil || got.Error.Code != tc.code || got.Error.RetrySafe != result.Error.RetrySafe ||
+				!strings.Contains(got.Error.Message, tc.wantHint) || !slices.Contains(got.NextCommands, tc.wantNext) {
+				t.Fatalf("unexpected rendered result: %+v", got)
+			}
+			if (got.Action == nil) != (result.Action == nil) || (got.Action != nil && *got.Action != *result.Action) ||
+				got.Cleanup != result.Cleanup || strings.Contains(strings.Join(got.NextCommands, " "), "synthetic-owned-id") {
+				t.Fatalf("recovery changed dispatch/cleanup or copied target evidence into commands: %+v", got)
+			}
+		})
+	}
+}
+
+func TestChatGPTTerminalImageOffersOriginalExportBeforeAnyClosure(t *testing.T) {
+	result := webagent.NewMetadataResult(webagent.ProviderChatGPT, webagent.OperationAsk,
+		chatgpt.AskData{OutputKind: "image", CompletionState: "terminal"}, "test-build", []string{"cdp workflow agent chatgpt conversations detail synthetic-id --json"})
+	result.State = webagent.StateTerminal
+	result.Conversation = &webagent.ConversationRef{ID: "synthetic-id"}
+	human := chatgptOperatorRecovery(&result, "chatgpt ask: terminal")
+	if !strings.Contains(human, "The generated image is the answer") || len(result.NextCommands) < 2 ||
+		!strings.HasSuffix(result.NextCommands[0], "detail synthetic-id --json") ||
+		!strings.Contains(result.NextCommands[1], "download-attachments CONVERSATION_ID --native-image") ||
+		strings.Contains(strings.Join(result.NextCommands, " "), "page close") {
+		t.Fatalf("human=%q next_commands=%v", human, result.NextCommands)
+	}
+}
+
 func TestChatGPTResearchExportCommandIsDiscoverable(t *testing.T) {
 	root := (&app{out: &bytes.Buffer{}, err: &bytes.Buffer{}}).newRoot()
 	command, _, err := root.Find([]string{

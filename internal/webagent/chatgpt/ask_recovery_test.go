@@ -14,6 +14,15 @@ import (
 )
 
 func TestAskRecoversSelectionControlsBeforePromptMutation(t *testing.T) {
+	testAskAfterSelectionRecovery(t, false)
+}
+
+func TestAskPreservesPreparationSubmissionUncertainty(t *testing.T) {
+	testAskAfterSelectionRecovery(t, true)
+}
+
+func testAskAfterSelectionRecovery(t *testing.T, unexpectedTurn bool) {
+	t.Helper()
 	const (
 		prompt         = "Review ChatGPT live recovery"
 		conversationID = "12345678-1234-1234-1234-123456789abc"
@@ -59,6 +68,12 @@ func TestAskRecoversSelectionControlsBeforePromptMutation(t *testing.T) {
 				"model_menu_open":    false,
 			}, nil
 		case strings.Contains(expression, "send_ready:"):
+			if unexpectedTurn && browser.InsertCount > 0 {
+				return map[string]any{
+					"document_ready_state": "complete", "conversation_id": conversationID,
+					"user_message_count": 1, "assistant_count": 1,
+				}, nil
+			}
 			promptMatches := browser.InsertedText == prompt
 			if browser.InsertedText == "" {
 				promptMatches = true
@@ -90,7 +105,7 @@ func TestAskRecoversSelectionControlsBeforePromptMutation(t *testing.T) {
 		case strings.Contains(expression, "range.selectNodeContents"):
 			return map[string]any{"ok": true}, nil
 		case strings.Contains(expression, "terminal_control_present"):
-			if browser.SendCount == 0 {
+			if browser.SendCount == 0 && !(unexpectedTurn && browser.InsertCount > 0) {
 				return map[string]any{}, nil
 			}
 			return map[string]any{
@@ -147,6 +162,22 @@ func TestAskRecoversSelectionControlsBeforePromptMutation(t *testing.T) {
 		t.Fatal("owned draft identity was not persisted")
 	}
 	data, _ := result.Data.(AskData)
+	if unexpectedTurn {
+		if err := result.Validate(); err != nil {
+			t.Fatalf("preparation recovery receipt is invalid: %v", err)
+		}
+		if result.Error == nil || result.Error.Code != "chatgpt_preparation_submission_unknown" ||
+			result.Error.RetrySafe || result.Action != nil || result.Cleanup.State != webagent.CleanupPending ||
+			result.Conversation == nil || result.Conversation.ID != conversationID ||
+			data.Metadata["send_dispatch"] != "not_performed" || data.Metadata["send_raw_input_count"] != 0 {
+			t.Fatalf("result=%+v data=%+v", result, data)
+		}
+		_, _, _, _, inserts, sends, targets := client.Snapshot()
+		if inserts != 1 || sends != 0 || len(targets) != 2 {
+			t.Fatalf("unexpected mutations: inserts=%d sends=%d targets=%v", inserts, sends, targets)
+		}
+		return
+	}
 	if !result.OK ||
 		result.State != webagent.StateTerminal ||
 		result.Action == nil ||

@@ -69,7 +69,9 @@ func readNativeImageFile(ctx context.Context, path string, maxBytes int64) (atta
 
 func clickNativeImageControl(ctx context.Context, session *cdp.PageSession, conversationID string, viewerOpen bool) error {
 	path, _ := json.Marshal("/c/" + conversationID)
-	selector := `[data-conversation-role="assistant"] img[alt^="Generated image"],[data-chatgpt-search-message-ids] [data-testid="generated-image-gallery"] img[alt^="Generated image"]`
+	selector := `[data-conversation-role="assistant"] img[alt^="Generated image"],` +
+		`[data-chatgpt-search-message-ids] [data-testid="generated-image-gallery"] img[alt^="Generated image"],` +
+		`[data-virtualized-turn] [data-talvt-turn-state="complete"] [data-turn-transcript] [data-response-body] [data-image-preview-tile][data-web-image-tile] button[data-testid="generated-image-preview"] img[alt^="Generated image"]`
 	if viewerOpen {
 		selector = `[role="dialog"] button[aria-label="Download"]`
 	}

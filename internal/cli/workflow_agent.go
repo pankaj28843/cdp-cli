@@ -793,6 +793,9 @@ func (a *app) workflowAgentCapabilitiesData(
 }
 
 func (a *app) renderWebAgentResult(ctx context.Context, human string, result webagent.Result) error {
+	if result.Provider == webagent.ProviderChatGPT {
+		human = chatgptOperatorRecovery(&result, human)
+	}
 	if err := result.Validate(); err != nil {
 		return commandError(
 			"invalid_webagent_result",

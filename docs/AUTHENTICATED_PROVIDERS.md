@@ -34,7 +34,7 @@ Every headed ask follows the same small lifecycle:
 3. Insert the exact prompt and optional attachment.
 4. Perform one raw Send.
 5. Observe the answer and conversation ID.
-6. Close only the tab created by this invocation.
+6. Close only the tab created by this invocation, when cleanup is proven safe.
 
 Independent asks may run concurrently. The browser-input lease serializes only
 the focus-sensitive preparation and Send boundary; it is released before long
@@ -54,12 +54,13 @@ actionable control. Multiple visible model menus fail closed.
 
 Browserflow journal ownership survives invocation expiry and daemon reconnects.
 Generic lease cleanup must preserve those targets because a missing caller can
-leave an unknown submission or a person may have taken over the page. Normal
-completion still closes the exact owned target and verifies its absence. An
-abandoned job requires journal and conversation reconciliation before explicit
-exact-target recovery; keep pending jobs bounded and close reconciled jobs after
-their answer and required artifacts have been persisted. Never reclaim memory by
-closing unrelated or user-owned tabs.
+leave an unknown submission or a person may have taken over the page. A
+terminal text ask with durable conversation identity may close the exact owned
+target and verify its absence. A terminal image ask keeps the target open
+until the original is exported and the owner explicitly authorizes closure.
+See [Recover a ChatGPT ask in the headed browser](../internal/cli/guide.md#recover-a-chatgpt-ask-in-the-headed-browser)
+for acquisition and preparation failures, the exact-target manual path, native
+export during deferred direct reads, and closure receipts.
 
 The command never closes sibling tabs and never reuses a tab from a previous
 ask. It reports whether raw input was attempted, so callers can avoid
